@@ -4750,6 +4750,64 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_se
     ingest.stop();
 }
 
+MACHA_FAST_TEST("hydration_catalogue", test_music_release_names_lose_their_decorations) {
+    // What tags and folders add to a release's title.
+    for (const auto& [tagged, release] : std::vector<std::pair<std::string, std::string>>{
+             {"Night Harbour CDM", "Night Harbour"},
+             {"Night Harbour Vinyl", "Night Harbour"},
+             {"Low Tide WEB", "Low Tide"},
+             {"Hold Fast 2004 CDM", "Hold Fast 2004"},
+             {"Radio Sessions [Disc 1] [Live]", "Radio Sessions"},
+             {"The Complete Wireless Series (Disc 2)", "The Complete Wireless Series"},
+             {"Selections - Export (ABCD-123) CD1", "Selections - Export (ABCD-123)"},
+             {"Northlight III [non-remastered]", "Northlight III"},
+             {"Long Road Home (The Collectors Edition)", "Long Road Home"},
+             {"Terms of Release (Some Label Entertainment, 6 12345 67890 1)", "Terms of Release"},
+             {"Lantern Light The Night E.P.", "Lantern Light The Night"},
+             // Left alone: nothing to remove, or nothing would be left.
+             {"Fermata", "Fermata"},
+             {"The Fence", "The Fence"},
+             {"EP", "EP"},
+             {"Disc 1", "Disc 1"},
+         })
+        CHECK(music_album_without_decorations(tagged) == release);
+
+    CHECK(primary_artist_credit("Artist A;Artist B") == "Artist A");
+    CHECK(primary_artist_credit("Northlight featuring Ada Vale") == "Northlight");
+    CHECK(primary_artist_credit("Northlight feat. Ada Vale") == "Northlight");
+    CHECK(primary_artist_credit("Northlight vs. Ada Vale") == "Northlight");
+    CHECK(primary_artist_credit("Northlight") == "Northlight");
+}
+
+MACHA_TEST("hydration_catalogue", test_musicbrainz_finds_a_release_its_tags_decorate) {
+    // The tags carry a release format and a guest credit that MusicBrainz's
+    // title and artist lack.
+    FakeHttpClient http;
+    http.add(
+        "/ws/2/release?", 200, "application/json",
+        R"json({"releases":[{"id":"rel-nh","title":"Night Harbour","score":100,"artist-credit":[{"name":"Northlight feat. Ada Vale","artist":{"id":"artist-n","name":"Northlight"}}]}]})json");
+    http.add(
+        "/ws/2/release/rel-nh", 200, "application/json",
+        R"json({"id":"rel-nh","title":"Night Harbour","date":"2003-01-01","artist-credit":[{"name":"Northlight feat. Ada Vale","artist":{"id":"artist-n","name":"Northlight"}}],"release-group":{"id":"rg-nh"},"media":[{"position":1,"tracks":[{"position":2,"title":"Night Harbour (Northlight mix)","recording":{"id":"rec-2","title":"Night Harbour (Northlight mix)"}}]}]})json");
+    http.add("coverartarchive.org", 404, "application/json", R"({})");
+    CatalogueMusicBrainzConfig config;
+    config.contact = "https://example.test/macha";
+    MusicBrainzProvider provider(http, config, std::make_shared<ProviderGate>(0ms));
+    MediaProbe probe;
+    probe.kind = MediaProbeKind::track;
+    probe.artist = "Northlight featuring Ada Vale";
+    probe.album = "Night Harbour CDM";
+    probe.title = "Night Harbour (Northlight Mix)";
+    probe.track = 2;
+    probe.media_id = "macha:test-nh";
+    const auto match = provider.lookup(probe);
+    REQUIRE(match.has_value());
+    REQUIRE(match->items.size() == 3);
+    CHECK(match->items[1].title == "Night Harbour");
+    CHECK(http.requests_containing("CDM") == 0);
+    CHECK(http.requests_containing("featuring") == 0);
+}
+
 MACHA_TEST("hydration_catalogue", test_a_stop_ends_the_inventory_walk) {
     // The first build walks the namespace; a later one follows the tree. Each
     // ends when its pause throws, leaving the counts as they stood, and the

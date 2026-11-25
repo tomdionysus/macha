@@ -558,8 +558,8 @@ std::string strip_collection_ordinal(const std::string& value) {
     return std::regex_replace(value, ordinal, "");
 }
 
-// A running number before an episode's series ("10 - Cafe Cafe S2e02"); a
-// series that is a number ("24 - S01E01") has nothing after its dash.
+// A running number before an episode's series ("10 - Some Show S2e02"); a
+// series that is a number ("123 - S01E01") has nothing after its dash.
 std::string strip_episode_ordinal(const std::string& value) {
     static const std::regex ordinal(R"(^\s*[0-9]{1,3}\s+-\s+(?=\S))");
     return std::regex_replace(strip_collection_ordinal(value), ordinal, "");
@@ -2660,16 +2660,46 @@ std::optional<Json> MusicBrainzProvider::release_by_id(std::string_view release_
     return detail;
 }
 
+// MusicBrainz credits guests in the artist ("Artist feat. Guest") and tags join
+// several with ';' ("Artist A;Artist B"); compare on the primary artist.
+std::string primary_artist_credit(const std::string& credit) {
+    static const std::regex secondary(R"(\s*;.*$|\s+(?:feat\.?|ft\.?|featuring|with|&|vs\.?|x)\s+.*$)",
+                                      std::regex::icase);
+    return std::regex_replace(credit, secondary, "");
+}
+
+// What a tag or folder adds to an album's title that the release lacks: a
+// release format ("Some Album CDM"), a disc ("Some Album [Disc 1]"), a live or
+// edition note, or a label and catalogue number ("(Some Label, 6 12345 67890 1)").
+// Unchanged when nothing would be left.
+std::string music_album_without_decorations(const std::string& album) {
+    static const std::regex bracketed(
+        R"(\s*[(\[]\s*(?:(?:disc|disk|cd)\s*\d+|live|(?:non[ -]?)?remaster(?:ed)?|)"
+        R"((?:the\s+)?collector'?s\s+edition|(?:deluxe|special|expanded|anniversary)\s+edition|)"
+        R"([^)\]]*\d{5,}[^)\]]*|[^)\]]*\b(?:records|recordings|entertainment)\b[^)\]]*)\s*[)\]])",
+        std::regex::icase);
+    static const std::regex trailing(
+        R"(\s+(?:(?:cd|disc|disk)\s*\d+|cdm|cds|cdr|cd|web|vinyl|lp|ep|e\.p\.)\s*$)", std::regex::icase);
+    auto out = std::regex_replace(album, bracketed, "");
+    for (std::string before; before != out;) {
+        before = out;
+        out = std::regex_replace(out, trailing, "");
+    }
+    out = trim(out);
+    return out.empty() ? album : out;
+}
+
 std::optional<Json> MusicBrainzProvider::find_release(const MediaProbe& probe) {
     if (probe.musicbrainz_release_id)
         return release_by_id(*probe.musicbrainz_release_id);
     if (probe.artist.empty() || probe.album.empty())
         return {};
-    auto key = normalized(probe.artist) + "|" + normalized(probe.album);
+    const auto album = music_album_without_decorations(probe.album);
+    const auto artist = primary_artist_credit(probe.artist);
+    auto key = normalized(artist) + "|" + normalized(album);
     if (auto it = release_cache_.find(key); it != release_cache_.end())
         return it->second;
-    auto query = "release:\"" + lucene_quote(probe.album) + "\" AND artist:\"" +
-                 lucene_quote(probe.artist) + "\"";
+    auto query = "release:\"" + lucene_quote(album) + "\" AND artist:\"" + lucene_quote(artist) + "\"";
     auto search = api("/release", {{"query", query}, {"limit", "10"}});
     auto releases = search.find("releases");
     if (!releases || !releases->isArray() || releases->asArray().empty()) {
@@ -2680,10 +2710,11 @@ std::optional<Json> MusicBrainzProvider::find_release(const MediaProbe& probe) {
     int best_score = -1;
     for (const auto& candidate : releases->asArray()) {
         int score = 0;
-        if (normalized(json_string(candidate.find("title"))) == normalized(probe.album))
+        if (normalized(music_album_without_decorations(json_string(candidate.find("title")))) ==
+            normalized(album))
             score += 100;
-        if (normalized(artist_credit_name(candidate.find("artist-credit"))) ==
-            normalized(probe.artist))
+        if (normalized(primary_artist_credit(artist_credit_name(candidate.find("artist-credit")))) ==
+            normalized(artist))
             score += 80;
         if (auto provider_score = json_i32(candidate.find("score")))
             score += *provider_score / 10;
@@ -2725,14 +2756,6 @@ static std::string music_title_without_decorations(const std::string& title) {
     while (!stripped.empty() && stripped.front() == ' ')
         stripped.erase(stripped.begin());
     return stripped;
-}
-
-// MusicBrainz credits guests in the artist ("Artist feat. Guest");
-// compare on the primary artist the path carries.
-static std::string primary_artist_credit(const std::string& credit) {
-    static const std::regex secondary(R"(\s+(?:feat\.?|ft\.?|featuring|with|&|vs\.?|x)\s+.*$)",
-                                      std::regex::icase);
-    return std::regex_replace(credit, secondary, "");
 }
 
 std::optional<Json> MusicBrainzProvider::find_recording(const MediaProbe& probe) {
