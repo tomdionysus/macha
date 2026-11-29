@@ -2921,6 +2921,10 @@ MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_node_runs_there) {
 
     // Pinned to node 1 through node 2: the job is node 1's.
     const auto accepted = submit(s2, "{" + path_field + ",\"node_id\":\"" + node1 + "\"}");
+    // Failed once under a full suite, never alone: say what came back.
+    if (accepted.status != 202)
+        std::cout << "pinned submit answered " << accepted.status << ": "
+                  << std::string(accepted.body.begin(), accepted.body.end()) << "\n";
     REQUIRE(accepted.status == 202);
     const auto parsed = body_json(accepted);
     CHECK(parsed.find("node_id")->asString() == node1);
