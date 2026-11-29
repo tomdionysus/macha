@@ -19,6 +19,14 @@ start_ms, end_ms, source}]}`: `kind` `intro` | `recap` | `credits` | `preview`, 
 (`fingerprint` and `manual` follow). An empty list when none; media it cannot place answers as `/profile` does,
 `422 segments_not_applicable` for a book. Served `no-cache`. `/profile`'s `schema_version` becomes 4 (it stores
 the container's chapters); profiles of schema 3 regenerate on next playback, as before. Additive.
+Clear asks first (the maintainer's ruling, 2026-11-29; not yet told): `POST /api/v1/ingest/jobs/{id}/clear` and
+`POST /api/v1/torrents/jobs/{id}/clear` answer `409 failed_files_present` with `failed_files: [{index, source_path,
+error_code, error}]` when the clear would delete an owned source (a torrent payload) with files that failed to
+import. The client asks the person and clears again with `{"source": "keep"}` or `{"source": "delete"}`; any other
+`source` is `400 bad_request`. A client that clears without a body sees the 409 only for such jobs.
+A reclaimed pipeline restarts (2026-11-29; Core told, Tizen told): a fragment of the current generation requested
+after `pipeline_idle_ms` reclaimed its pipeline restarts it at that fragment, on the same timeline, and is held,
+instead of `404`. A transcode restart past `transcode_entitlement_idle_ms` may be refused with its code.
 
 **2026-11-29, Core's answer:** Core reads both catalogue error shapes (`parseErrorEnvelope`, a test pinning both;
 in core's working tree, uncommitted, the maintainer's to commit), and no client reads `kind`, `parent_id`,
