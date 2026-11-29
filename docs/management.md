@@ -177,6 +177,8 @@ The tombstone is a freshness boundary. Pre-reset gossip cannot recreate the inva
 
 Every HTTP route requires a session bearer token from `POST /api/v1/session`. The only routes reachable without one are that route itself, `GET /api/v1/health`, the web client's static files, and capability URLs that carry their own authority in the path or query (playback stream URLs and signed artwork URLs). A session carries the roles of the account behind it, and each route is gated on those roles in one place before dispatch. Hiding a section in a client is presentation; the gate is the enforcement.
 
+A session minted on one node works on every node. It is pushed to the others when it is minted; a node that joins the cluster later, or comes back after being away, is sent every session the others hold, so a token is good on every node whenever it was minted. Until a node new to the cluster has been caught up, which takes moments, it may refuse a token the others accept with `401`; a client should not treat one node's `401` as a sign-out.
+
 Roles are capabilities rather than a ladder - importing does not imply managing, and managing does not imply handing out accounts. There are exactly two implications: `importer`, `manager` and `manage_users` each imply `media_viewer`, and `media_viewer` implies `view_status`.
 
 | role | grants |

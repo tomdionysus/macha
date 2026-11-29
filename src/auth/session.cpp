@@ -230,6 +230,15 @@ std::vector<AuthSession> SessionManager::recent(std::chrono::milliseconds max_ag
     return out;
 }
 
+std::vector<AuthSession> SessionManager::all() const {
+    ReadLock lock(mutex_);
+    std::vector<AuthSession> out;
+    out.reserve(by_token_hash_.size());
+    for (const auto& [_, record] : by_token_hash_)
+        out.push_back(record.session);
+    return out;
+}
+
 void SessionManager::prune_expired(uint64_t now_unix_ms) {
     WriteLock lock(mutex_);
     std::erase_if(by_token_hash_, [&](const auto& item) {

@@ -75,6 +75,8 @@ class Accounts {
     void gossip_loop(const std::stop_token&);
     void gossip_sessions();
     void gossip_users_if_changed();
+    // Sends every session held to each peer owed them, in pages.
+    void send_owed_sessions();
     void request_gossip();
     // On the roster watch's strand: a peer new, or come back as a new
     // incarnation, is gossiped to.
@@ -107,6 +109,12 @@ class Accounts {
     std::set<NodeId> gossiped_session_peers_;
     Clock::time_point gossip_sessions_retry_after_{};
     Clock::time_point gossiped_sessions_at_{};
+    // Peers that joined or came back since they were last sent every session:
+    // the gossip carries only recent ones, so a peer away longer, or new to
+    // the cluster, would otherwise never learn the older sessions.
+    Mutex owed_mutex_;
+    std::set<NodeId> owed_all_sessions_ MACHA_GUARDED_BY(owed_mutex_);
+    Clock::time_point owed_sessions_retry_after_{};
     // Raised by a push that missed a peer; the gossip loop wakes for it.
     std::atomic_uint64_t gossip_demand_{};
     std::vector<MessageType> bound_;
