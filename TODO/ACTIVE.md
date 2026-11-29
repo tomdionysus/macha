@@ -26,50 +26,43 @@ hold the old-to-new maps.
 
 ## Now, in order
 
-1. **Copied video on a transcode session drifts from its playlist** (found-issue 24; a viewer's stutters and slips
-   on live-b, 2026-11-28): a session that transcodes audio and copies video gets the encoder's fixed 4 s plan on
-   every seek and every later session, while the copied video is cut on the source's keyframes; the media ran 340 s
-   ahead of the playlist by fragment 190. Plan: `2026-11-29-copied-video-plan-fix-plan.md`. **Fixed on
-   `feature/copied-video-plan` (`b2bad71d`, local)**, with a third fault found on the way (every fragment opened
-   with the previous GOP's last packet, the interleaving queue undrained at the cut); suites 584 / 30 / 21. Left for
-   the release (the maintainer, 2026-11-29: "we'll cut a release later"): the CHANGELOG entry, the client
-   announcement (`CLIENT-CONTRACTS.md`, before it ships), then rerun `build/stutter/repro.py` on the first node
-   that runs it.
-2. **The catalogue match fixes**, ahead of skip-segments (the maintainer, 2026-11-24). `feature/match-fixes`
-   (`c406a87e`, local, on the port head): a release whose tags carry a format, disc or guest credit is found (the
-   cleaned artist and album in the MusicBrainz query and scoring). Builds and passes 586 / 28 / 21. Next: squash
-   onto the port as a release; then the rest of the classifier work: extras whose title is not in the same import
-   (kept under their show or film, never a film of their own), then `BACKLOG.md`, "Import".
-3. **FUSE: load a file's extents on open, drop them at the last close** (found-issue 23, the maintainer's choice).
-   **Done on `feature/fuse-extents-on-open` (local), suites 585 / 28 / 21**; for the release, then measure the
-   heap on a node (`allocator_in_use` before and after; `extent_lists_loaded` should stay small on an idle mount). The heap profile on live-c (2026-11-25) answered 0.96.2's question: 181 MB of a 793 MB
-   peak is this; the other large users went to Dagda and Dannan with the mechanism.
-4. **Skip intro and credits:** plan accepted, `2026-11-24-skip-segments-plan.md` (Chromaprint; Macha's own work; a
-   `/segments` route per media). Phase 1 started on `feature/skip-segments` (`f5572004`, local, parked): chapters in
-   the probe and the stored profile (schema 4). Next in phase 1: the segment kinds, the route, tests.
-5. **The repin** above, when Dagda 0.5.0 is tagged.
-6. **The release** (`project_release_procedure`): the pre-merge gate on a Pi (`tools/ci.sh --local` with ASan, and the
+1. **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
+   release later). Four branches merged onto the port head, each green alone:
+   - `feature/copied-video-plan`: found-issue 24, the stutters and slips (plan by video transform, plan
+     `2026-11-29-copied-video-plan-fix-plan.md`), and every fragment opening on a sync sample (the interleaver
+     drained at each cut);
+   - `feature/fuse-extents-on-open`: found-issue 23, an idle file's inode holds no extent list;
+   - `feature/match-fixes`: music decorations, extras under their title, film years a year off, `( (` folders,
+     `Unknown Album` tracks by recording; found-issue 25 instrumented;
+   - `feature/skip-segments`: phase 1, the `/segments` route from chapters (profile schema 4).
+   For the release (item 5): the CHANGELOG entry, the client announcement (`CLIENT-CONTRACTS.md`, both items),
+   then on the first node to run it rerun `build/stutter/repro.py` and measure the heap (`allocator_in_use`;
+   `extent_lists_loaded` small on an idle mount).
+2. **Skip intro and credits, phase 2:** Chromaprint (a new dependency on the Pis, then the nodes) and season
+   matching for intros (`2026-11-24-skip-segments-plan.md`), on its own branch from the integration.
+3. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
+4. **The repin** above, when Dagda 0.5.0 is tagged.
+5. **The release** (`project_release_procedure`): the pre-merge gate on a Pi (`tools/ci.sh --local` with ASan, and the
    coverage build); squash the port onto `develop`; GitHub CI green on `develop` (red since 2026-11-13 on the
    ingest/torrent ASan CHECK: ASan's registry overwritten, libtorrent the uninstrumented suspect); debs; tag; merge
    to `main`. Coverage at 0.95.5: 82.8% of lines; per file in `build/evidence/coverage-2026-11-23/list.txt`; untested (JSON `\u` escapes, FUSE chown/truncate/statfs, the remux packet
    path, WebVTT, playback rollback, media error answers, unmatched probing, acquisition file actions, Torznab).
-7. **Report the Dannan and Dagda versions** in Status and the clients (`BACKLOG.md`, "Status and clients"); an API
+6. **Report the Dannan and Dagda versions** in Status and the clients (`BACKLOG.md`, "Status and clients"); an API
    change, announced to Core and every client first. The catalogue's common error envelope (0.95.7) is held the same
    way (`CLIENT-CONTRACTS.md`).
-8. **GoogleTest:** Macha's `MACHA_TEST` cases move on their own branch, one process per case, the count matching
+7. **GoogleTest:** Macha's `MACHA_TEST` cases move on their own branch, one process per case, the count matching
    before and after; GoogleTest from Dannan's `dannan::testing` export.
-9. **The stack audits** (`2026-11-20-duplication-audit.md`, `2026-11-20-no-special-node-audit.md`) and **the deferred
+8. **The stack audits** (`2026-11-20-duplication-audit.md`, `2026-11-20-no-special-node-audit.md`) and **the deferred
    API intents** (`2026-11-18-port-api-announcement.md`): through the coordinating session; on the maintainer's word.
-10. **Macha's defects**, `2026-11-08-found-issues.md` in its order (24 and 23 are items 1 and 3 above). 22 (`hosts_extents: auto` makes a node with disks
-   cache-only when unreachable) waits: the maintainer, 2026-11-24, "revisit later".
+9. **Macha's defects**, `2026-11-08-found-issues.md` in its order (24 and 23 fixed on the integration, item 1). 22 (`hosts_extents: auto` makes a
+   node with disks cache-only when unreachable) waits: the maintainer, 2026-11-24, "revisit later".
 
 **Reopen on sight:** `credit wait abandoned`; `metadata merge recorded a conflict`; `RPC stalled (control)`; heap
 corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Waiting on the maintainer
 
-- Whether the copied-video fix (item 1) goes before the match fixes; where phase 1 of skip intro and credits falls
-  against the rest; the word for the release.
+- The word for the release (item 1, then item 5's gate).
 - Where the Dagda 0.3.3 debs go (built by Dagda, local only).
 - Carried, unchecked: the media-kind import hint; truncated pack records; the `*.pre-migration.*` archives; the
   replica journal reader with no writer left.
