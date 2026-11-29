@@ -1984,8 +1984,8 @@ std::string IngestManager::choose_destination(const std::filesystem::path& sourc
     case MediaProbeKind::track: {
         if (!scanner.music.enabled || scanner.music.roots.empty())
             return {};
-        auto artist = safe_component(probe.artist, "Unknown Artist");
-        auto album = safe_component(probe.album, "Unknown Album");
+        auto artist = safe_component(probe.artist, std::string(unknown_artist_folder));
+        auto album = safe_component(probe.album, std::string(unknown_album_folder));
         return join_namespace(scanner.music.roots.front(), {artist, album, filename});
     }
     case MediaProbeKind::book: {

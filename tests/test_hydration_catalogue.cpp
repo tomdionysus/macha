@@ -756,6 +756,10 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
                  "/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/"
                  "Grey.Prophet.S02E07.Thy.Brother.s.Strife.1080p.WEB-DL.DD5.1.H.264-BTN.mkv",
                  "Grey Prophet", 0, 2, 7, "Thy Brother's Strife"},
+             // A bare year after the series dates it and leaves its name.
+             EpisodeRegression{"/TV/Aftermath 2024 S02E01.mkv", "Aftermath", 2024, 2, 1, ""},
+             EpisodeRegression{"/TV/Aftermath 2024/Season 2/Aftermath 2024 S02E03 Signal.mkv",
+                               "Aftermath", 2024, 2, 3, "Signal"},
          }) {
         auto parsed = probe_media_path(regression.path, fake);
         REQUIRE(parsed.has_value());
@@ -769,6 +773,27 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
         else
             CHECK(!parsed->year.has_value());
     }
+
+    // The bracket a film's year opened goes with the year.
+    const auto bracketed = probe_media_path("/Downloads/Harbour Lights (2010).mkv", fake);
+    REQUIRE(bracketed.has_value());
+    CHECK(bracketed->kind == MediaProbeKind::movie);
+    CHECK(bracketed->title == "Harbour Lights");
+    CHECK(bracketed->year == 2010);
+    const auto ripped = probe_media_path("/Downloads/Harbour Lights (2015 360p re-rip).mp4", fake);
+    REQUIRE(ripped.has_value());
+    CHECK(ripped->title == "Harbour Lights");
+    CHECK(ripped->year == 2015);
+
+    // One file, two episodes.
+    const auto double_episode =
+        probe_media_path("/TV/Some Show/Season 00/Some Show S00E04-E05.mkv", fake);
+    REQUIRE(double_episode.has_value());
+    CHECK(double_episode->kind == MediaProbeKind::episode);
+    CHECK(double_episode->series == "Some Show");
+    CHECK(double_episode->season == 0);
+    CHECK(double_episode->episode == 4);
+    CHECK(double_episode->episode_end == 5);
 
     // A featurette with no series in its name is not an episode of its folder;
     // one that names its series is.
@@ -1191,6 +1216,19 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     movie_http.add(
         "/movie/1007", 200, "application/json",
         R"({"id":1007,"title":"Rogue Comet - Part One: A Child of Ash","release_date":"2023-12-15"})");
+    // Dated by its premiere, a year before TMDB's primary release date: found
+    // a year off, not taken from a remake decades away.
+    movie_http.add("query=Night%20Ferry&language=en-GB&primary_release_year=2014", 200,
+                   "application/json", R"({"results":[]})");
+    movie_http.add(
+        "query=Night%20Ferry&language=en-GB", 200, "application/json",
+        R"({"results":[{"id":1009,"title":"Night Ferry","release_date":"1987-03-02"},{"id":1008,"title":"Night Ferry","release_date":"2015-01-21"}]})");
+    movie_http.add("/movie/1008", 200, "application/json",
+                   R"({"id":1008,"title":"Night Ferry","release_date":"2015-01-21"})");
+    movie_http.add("query=Far%20Tide&language=en-GB&primary_release_year=2014", 200,
+                   "application/json", R"({"results":[]})");
+    movie_http.add("query=Far%20Tide&language=en-GB", 200, "application/json",
+                   R"({"results":[{"id":1010,"title":"Far Tide","release_date":"2009-06-01"}]})");
     TmdbProvider movie_tmdb(movie_http, tmdb_config);
 
     MediaProbe mib_probe;
@@ -1247,6 +1285,19 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     auto alias_match = movie_tmdb.lookup(alias_probe);
     REQUIRE(alias_match.has_value());
     CHECK(alias_match->items.front().title == "Seven Sailors");
+
+    auto premiere_probe = mib_probe;
+    premiere_probe.title = "Night Ferry";
+    premiere_probe.year = 2014;
+    premiere_probe.media_id = "macha:test-night-ferry";
+    auto premiere_match = movie_tmdb.lookup(premiere_probe);
+    REQUIRE(premiere_match.has_value());
+    REQUIRE(premiere_match->items.size() == 1);
+    CHECK(premiere_match->items.front().external_ids.at("tmdb") == "1008");
+    auto far_probe = premiere_probe;
+    far_probe.title = "Far Tide";
+    far_probe.media_id = "macha:test-far-tide";
+    CHECK(!movie_tmdb.lookup(far_probe).has_value());
 
     auto expanded_title_probe = mib_probe;
     expanded_title_probe.title = "Rogue Comet Part One";
@@ -1434,10 +1485,11 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     missing_movie.kind = MediaProbeKind::movie;
     missing_movie.title = "Definitely Missing Movie";
     missing_movie.year = 2026;
+    // A first miss searches with the year and then without it; a repeat asks nothing.
     CHECK(!tmdb_miss.lookup(missing_movie).has_value());
-    CHECK(tmdb_miss_http.requests() == 1);
+    CHECK(tmdb_miss_http.requests() == 2);
     CHECK(!tmdb_miss.lookup(missing_movie).has_value());
-    CHECK(tmdb_miss_http.requests() == 1);
+    CHECK(tmdb_miss_http.requests() == 2);
 
     // Provider validity caches are optional acceleration, not process-lifetime
     // ownership of every title ever inspected.
@@ -4836,6 +4888,27 @@ MACHA_TEST("hydration_catalogue", test_musicbrainz_finds_a_release_its_tags_deco
     CHECK(match->items[1].title == "Night Harbour");
     CHECK(http.requests_containing("CDM") == 0);
     CHECK(http.requests_containing("featuring") == 0);
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_an_imports_unknown_album_folder_names_no_album) {
+    // An import files a track whose tags name no album (or artist) under its own
+    // placeholder folders; read back, those name nothing, so the track is looked
+    // up by its recording rather than a release called "Unknown Album".
+    FsEntry entry;
+    entry.size = 4096;
+    const auto candidates =
+        probe_media_candidates("/Music/Northlight/Unknown Album/03 Low Tide.mp3", entry, "/Music");
+    REQUIRE(!candidates.empty());
+    const auto& track = candidates.front().probe;
+    CHECK(track.kind == MediaProbeKind::track);
+    CHECK(track.artist == "Northlight");
+    CHECK(track.album.empty());
+    CHECK(track.title == "Low Tide");
+    const auto anonymous = probe_media_candidates(
+        "/Music/Unknown Artist/Unknown Album/03 Low Tide.mp3", entry, "/Music");
+    REQUIRE(!anonymous.empty());
+    CHECK(anonymous.front().probe.artist.empty());
+    CHECK(anonymous.front().probe.album.empty());
 }
 
 MACHA_TEST("hydration_catalogue", test_a_stop_ends_the_inventory_walk) {
