@@ -29,8 +29,12 @@ hold the old-to-new maps.
 1. **Copied video on a transcode session drifts from its playlist** (found-issue 24; a viewer's stutters and slips
    on live-b, 2026-11-28): a session that transcodes audio and copies video gets the encoder's fixed 4 s plan on
    every seek and every later session, while the copied video is cut on the source's keyframes; the media ran 340 s
-   ahead of the playlist by fragment 190. Plan written, `2026-11-29-copied-video-plan-fix-plan.md`; not started.
-   Placed first as the viewer-facing defect; its place against item 2 is the maintainer's to confirm.
+   ahead of the playlist by fragment 190. Plan: `2026-11-29-copied-video-plan-fix-plan.md`. **Fixed on
+   `feature/copied-video-plan` (`b2bad71d`, local)**, with a third fault found on the way (every fragment opened
+   with the previous GOP's last packet, the interleaving queue undrained at the cut); suites 584 / 30 / 21. Left for
+   the release (the maintainer, 2026-11-29: "we'll cut a release later"): the CHANGELOG entry, the client
+   announcement (`CLIENT-CONTRACTS.md`, before it ships), then rerun `build/stutter/repro.py` on the first node
+   that runs it.
 2. **The catalogue match fixes**, ahead of skip-segments (the maintainer, 2026-11-24). `feature/match-fixes`
    (`c406a87e`, local, on the port head): a release whose tags carry a format, disc or guest credit is found (the
    cleaned artist and album in the MusicBrainz query and scoring). Builds and passes 586 / 28 / 21. Next: squash

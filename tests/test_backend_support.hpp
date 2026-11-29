@@ -168,6 +168,11 @@ class FakeMediaEngine : public MediaEngine {
         vod.source_duration_seconds = duration_seconds;
         vod.seek_segment_seconds = segment;
         vod.reusable_seek = true;
+        // Copied video always carries the source's keyframe index, as from the real
+        // engine; one a second keeps whole-second seeks exact.
+        if (plan.video == MediaTransform::copy)
+            for (double seconds = 0.0; seconds < duration_seconds; seconds += 1.0)
+                vod.video_random_access_points.push_back(seconds);
         double left = duration_seconds - plan.seek.count() / 1000.0;
         while (left > segment + 0.001) {
             vod.segment_durations.push_back(segment);

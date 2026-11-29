@@ -414,7 +414,8 @@ class TwoAudioFakeMediaEngine final : public FakeMediaEngine {
 };
 
 // A remux engine with a keyframe every 10 s, so an off-keyframe seek lands
-// before the request (FakeMediaEngine's empty index makes every offset zero).
+// before the request (FakeMediaEngine's keyframe a second keeps whole-second
+// seeks exact).
 class KeyframedRemuxMediaEngine final : public FakeMediaEngine {
   public:
     HlsVodPlan prepare_hls_vod(const MediaSource& source, const PlaybackPlan& plan,
@@ -424,6 +425,7 @@ class KeyframedRemuxMediaEngine final : public FakeMediaEngine {
         auto vod =
             FakeMediaEngine::prepare_hls_vod(source, plan, duration_seconds, segment_duration,
                                              allow_video_transcode_fallback, timeout);
+        vod.video_random_access_points.clear();
         for (double seconds = 0.0; seconds < duration_seconds; seconds += 10.0)
             vod.video_random_access_points.push_back(seconds);
         const auto requested_ms = media_vod::clamp_seek_ms(plan.seek.count(), duration_seconds);
@@ -1005,11 +1007,31 @@ MACHA_FAST_TEST("media_playback", test_vod_plans_follow_the_keyframe_index) {
     REQUIRE(past_last_keyframe.has_value());
     CHECK(past_last_keyframe->playback.seek == 6500s);
 
+    // Copied video under a transcode mode (only the audio is encoded) is cut on
+    // the source's keyframes, so it is planned from them exactly as a remux is:
+    // the mode does not decide the plan, the video transform does.
+    HlsVodPlan audio_only_transcode = remux;
+    audio_only_transcode.playback.mode = PlaybackMode::transcode;
+    audio_only_transcode.playback.audio = MediaTransform::transcode;
+    auto copied_seek = reseek_hls_vod(audio_only_transcode, 61s);
+    REQUIRE(copied_seek.has_value());
+    CHECK(copied_seek->playback.seek == 60s);
+    CHECK(copied_seek->playback.seek_offset == 1s);
+    CHECK(copied_seek->segment_durations == remux_seek->segment_durations);
+
     // A decline names the precondition that failed.
     HlsVodPlan unavailable;
     std::string reason;
     CHECK(!reseek_hls_vod(unavailable, 10s, &reason).has_value());
     CHECK(reason == "plan-not-reusable");
+
+    // Copied video without a keyframe index is never given the encoder's fixed
+    // cadence: the caller prepares a plan afresh.
+    HlsVodPlan copied_without_index = audio_only_transcode;
+    copied_without_index.video_random_access_points.clear();
+    reason.clear();
+    CHECK(!reseek_hls_vod(copied_without_index, 61s, &reason).has_value());
+    CHECK(reason == "no-keyframe-index");
 }
 
 MACHA_FAST_TEST("media_playback", test_media_vocabulary_names_containers_codecs_and_subtitles) {

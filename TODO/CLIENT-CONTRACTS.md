@@ -4,6 +4,17 @@ Contracts settled with the client sessions (from 2026-09-13), kept here
 because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
+**The next release, from `feature/copied-video-plan` (not yet announced: no Core or client session was running
+on 2026-11-29; announce before it ships to the live nodes).** A playback session whose video is copied and whose
+audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
+a create that reuses a cached plan, and a seek-only `PATCH`. `seek_ms` is the keyframe at or before the request and
+`seek_offset_ms` the remainder, so the offset can now be non-zero for `mode: transcode` (before, only the first
+session for a media and its preferences behaved so; the rest published the request and offset 0 while the media
+began elsewhere). `seek_ms + seek_offset_ms == seek_requested_ms` holds as documented. The playlist's `EXTINF`s follow
+the source's GOPs, so they vary (as for remux) rather than reading 2 then 4 s. A client that attaches at
+`seek_offset_ms` within the first fragment needs no change; one that assumed offset 0 for `mode: transcode` plays the
+pre-roll from the keyframe. Every fragment now opens on a video sync sample.
+
 **Held until announced (the maintainer, 2026-11-23: change it, announce first; built as 0.95.7, then taken out
 of 0.95.9 so the fixes could ship).** Every `/api/v1/catalogue` route, and the `404 not_found` for an `/api/v1`
 path no route claims, answers errors in the common envelope `{"status": code, "error": {"code", "message",
