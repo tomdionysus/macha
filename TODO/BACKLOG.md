@@ -175,13 +175,16 @@ directory (`ingest.cpp:405`); `admit_deferred` scans every inode
   - **Filing:** every episode to `/TV/<Show>/Season NN/`; seen instead: the file name used as the show folder,
     loose episodes at `/TV`'s top, `Season 1` and `Season 01` side by side, the same file stored twice. Same-name
     shows of different years stay apart by year (All Beasts Large and Little 1978 and 2020).
-  - **Parsing:** a bare year after the series (`Aftermath 2024 S02E01`); release tags; multi-episode files
-    (`S00E04-E05`).
-  - **Matching:** well-parsed episodes still `no_provider_match` (SST S04E07, cause unknown); specials numbered
-    differently from TMDB's season 0 (match by title, which needs a season's episode list from the provider; the
-    API cannot give one); music albums with format suffixes (`CDM`, `CDR`, `WEB`, `Vinyl`), artists joined with `;`
-    or `featuring`, `(Disc N)` and catalogue numbers in album names; match a whole album folder to one release by
-    its track list; tracks with no album tag need a recording match the API lacks.
+  - **Parsing:** a bare year after the series and two-episode files parse right (regressions on
+    `feature/match-fixes`, 2026-11-29). Left: release tags.
+  - **Matching** (live-a's 551 unmatched, 2026-11-29: 389 music, 119 films, 35 TV, 6 TV with no candidate):
+    done on `feature/match-fixes`: format suffixes, `;` and featuring credits, `(Disc N)` and catalogue numbers in
+    album names; tracks under the import's `Unknown Album` (95) by recording; a film a year off TMDB's date;
+    `( (2010)` folder names. The earlier SST S04E07 case now matches. Left: episodes filed as films
+    (`Show 01 Title` miniseries numbering, `Show Jail E01 Title` with no season, `Show S05 Title`, `S08M01`),
+    Christmas specials and two-part TV films by title (which needs a season's episode list); letter-suffixed
+    pilots (`S01E00a`); soundtracks filed under the film's name as artist; spoken-word releases; match a whole
+    album folder to one release by its track list.
   - **Samples and trailers:** skipped at import (`ignore_terms` keeps them out of the catalogue only).
 
 - Whether an owned source should survive `clear` and `remove_after_ms` while a job has failed
