@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue/media_information.hpp"
+#include "media/fingerprint_alignment.hpp"
 #include "media/media_containers.hpp"
 #include "playback/segment_holds.hpp"
 #include "stepped_time.hpp"
@@ -1071,6 +1072,132 @@ MACHA_FAST_TEST("media_playback", test_vod_plans_follow_the_keyframe_index) {
     reason.clear();
     CHECK(!reseek_hls_vod(copied_without_index, 61s, &reason).has_value());
     CHECK(reason == "no-keyframe-index");
+}
+
+namespace {
+
+// Deterministic words standing in for audio no other file shares.
+struct FingerprintWords {
+    uint64_t state;
+    uint32_t next() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return static_cast<uint32_t>(state >> 16);
+    }
+    AudioFingerprint take(size_t n) {
+        AudioFingerprint out(n);
+        for (auto& word : out)
+            word = next();
+        return out;
+    }
+};
+
+// `before` unrelated items, the shared ones (every `noise_every`th with
+// `noise_bits` bits flipped: the same audio fingerprints to many identical words
+// and some near ones), then `after` unrelated items.
+AudioFingerprint with_shared(FingerprintWords& words, size_t before, const AudioFingerprint& shared,
+                             size_t after, unsigned noise_bits = 0, size_t noise_every = 2) {
+    auto out = words.take(before);
+    for (size_t i = 0; i < shared.size(); ++i) {
+        auto noisy = shared[i];
+        if (i % noise_every == noise_every - 1)
+            for (unsigned bit = 0; bit < noise_bits; ++bit)
+                noisy ^= 1u << (words.next() % 32);
+        out.push_back(noisy);
+    }
+    const auto tail = words.take(after);
+    out.insert(out.end(), tail.begin(), tail.end());
+    return out;
+}
+
+} // namespace
+
+MACHA_FAST_TEST("media_playback", test_fingerprints_find_the_audio_two_files_share) {
+    FingerprintWords words{0x9e3779b97f4a7c15ULL};
+    const auto intro = words.take(200);
+
+    // Every pair of placements in a grid, with noise inside the tolerance: found
+    // exactly, at both offsets.
+    for (size_t a_at = 0; a_at <= 300; a_at += 75)
+        for (size_t b_at = 0; b_at <= 300; b_at += 60) {
+            const auto a = with_shared(words, a_at, intro, 150, 3);
+            const auto b = with_shared(words, b_at, intro, 90, 3);
+            const auto run = longest_shared_run(a, b);
+            REQUIRE(run.has_value());
+            CHECK(run->a_start == a_at);
+            CHECK(run->b_start == b_at);
+            CHECK(run->length == intro.size());
+        }
+
+    // Nothing shared: nothing found.
+    const auto lone_a = words.take(500);
+    const auto lone_b = words.take(500);
+    CHECK(!longest_shared_run(lone_a, lone_b).has_value());
+    CHECK(!longest_shared_run({}, lone_b).has_value());
+
+    // A short corruption inside the shared stretch is bridged; a long one splits it.
+    auto bridged = with_shared(words, 40, intro, 40);
+    for (size_t i = 140; i < 144; ++i)
+        bridged[i] = ~bridged[i];
+    const auto whole = longest_shared_run(bridged, with_shared(words, 10, intro, 10));
+    REQUIRE(whole.has_value());
+    CHECK(whole->length == intro.size());
+    auto split = with_shared(words, 40, intro, 40);
+    for (size_t i = 140; i < 150; ++i)
+        split[i] = ~split[i];
+    const auto piece = longest_shared_run(split, with_shared(words, 10, intro, 10));
+    REQUIRE(piece.has_value());
+    CHECK(piece->a_start == 40);
+    CHECK(piece->length == 100);
+
+    // Noise past the tolerance in every word is not a match.
+    const auto noisy = longest_shared_run(with_shared(words, 20, intro, 20, 12, 1),
+                                          with_shared(words, 30, intro, 30));
+    CHECK((!noisy || noisy->length < 20));
+}
+
+MACHA_FAST_TEST("media_playback", test_a_season_finds_the_intro_its_episodes_share) {
+    FingerprintWords words{0x2545f4914f6cdd1dULL};
+    const auto intro = words.take(150);
+    constexpr size_t min_items = 121; // 15 s of 124 ms items
+
+    // Cold opens of different lengths before the shared intro; the fifth episode
+    // has none of it.
+    const std::vector<size_t> cold_open{40, 0, 95, 210};
+    std::vector<AudioFingerprint> season;
+    for (const auto before : cold_open)
+        season.push_back(with_shared(words, before, intro, 300, 2));
+    season.push_back(words.take(600));
+    const auto ranges = season_shared_ranges(season, min_items);
+    REQUIRE(ranges.size() == season.size());
+    for (size_t e = 0; e < cold_open.size(); ++e) {
+        REQUIRE(ranges[e].has_value());
+        CHECK(ranges[e]->start == cold_open[e]);
+        CHECK(ranges[e]->length == intro.size());
+    }
+    CHECK(!ranges[4].has_value());
+
+    // Shared with only one sibling: not an intro, whatever its length.
+    std::vector<AudioFingerprint> pair{with_shared(words, 10, intro, 100),
+                                       with_shared(words, 50, intro, 100), words.take(400),
+                                       words.take(400)};
+    for (const auto& range : season_shared_ranges(pair, min_items))
+        CHECK(!range.has_value());
+
+    // Shared by all but shorter than the minimum: nothing.
+    const auto jingle = words.take(60);
+    std::vector<AudioFingerprint> short_season;
+    for (size_t e = 0; e < 4; ++e)
+        short_season.push_back(with_shared(words, 30 * e, jingle, 200));
+    for (const auto& range : season_shared_ranges(short_season, min_items))
+        CHECK(!range.has_value());
+
+    // Too few episodes to have two siblings each: nothing.
+    std::vector<AudioFingerprint> two{with_shared(words, 0, intro, 50),
+                                      with_shared(words, 0, intro, 50)};
+    for (const auto& range : season_shared_ranges(two, min_items))
+        CHECK(!range.has_value());
 }
 
 MACHA_FAST_TEST("media_playback", test_media_vocabulary_names_containers_codecs_and_subtitles) {
