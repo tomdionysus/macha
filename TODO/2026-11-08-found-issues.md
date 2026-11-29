@@ -206,8 +206,9 @@ Ordered by what they cost a user.
     session for the same media the encoder's fixed 4 s grid, while `FragmentCuts` cuts the copied video on the
     source's keyframes. Once a GOP longer than 4 s puts the cut time behind, every keyframe is a cut: the media was
     340 s ahead of the playlist by fragment 190, and the playlist promises fragments never produced. Delivery was not
-    involved (segments answered in 0 to 2 ms, the fetch cadence exact). The fix:
-    `2026-11-29-copied-video-plan-fix-plan.md`.
+    involved (segments answered in 0 to 2 ms, the fetch cadence exact). The same path opens a generation mid-GOP.
+    And on every path, remux included, each fragment after the first opened with the previous GOP's last packet,
+    left in the muxer's interleaving queue at the cut. The fix: `2026-11-29-copied-video-plan-fix-plan.md`.
 
 ## The live cluster
 

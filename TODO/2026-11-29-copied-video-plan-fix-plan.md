@@ -1,7 +1,16 @@
 # Copied video on a transcode session: the plan stops predicting the output
 
 Plan, 2026-11-29. Found from a viewer's report of stutters and slips on live-b on 2026-11-28, reproduced on live-b
-the next day. Not started.
+the next day. In progress on `feature/copied-video-plan`.
+
+**Step 1's answer (2026-11-29, on live-b, first-sample flags read from each fragment's `trun`):** yes. A generation
+on the fixed grid opened mid-GOP: its first fragment's first sync sample was sample 24. And a third fault, on every
+path, remux included: every fragment after the first opened with one non-sync sample, the keyframe at index 1.
+`write_mux_packet` uses `av_interleaved_write_frame`, which holds packets until every stream has caught up;
+`cut_fragment` flushed only the muxer (`av_write_frame(out, nullptr)`), so the previous GOP's last packet, still in
+the interleaving queue, opened the next fragment. Linear playback mostly survives it; a fragment is not decodable
+alone, although the playlist declares `EXT-X-INDEPENDENT-SEGMENTS`. The early moov flush already drained the queue
+before its cut; the ordinary cut did not. Fixed alongside: `cut_fragment` drains the interleaver before every cut.
 
 ## What happens
 
@@ -63,9 +72,10 @@ stays what it is (a description of the session); nothing branches on it for plan
    `seek_offset_ms` the remainder, the same as remux today (and what the first session of this kind already
    publishes). Transcoded video: exactly the request, offset 0. Audio only: the request, offset 0.
 4. **The cutter checks the plan.** The plan's promise is an invariant, so make a breach visible rather than
-   silent: when a copied-video cut lands more than a small tolerance away from its planned boundary, count it in
-   `diagnostics` and log one WARN per generation with the media id and the drift. No correction at run time: a
-   correct plan is the fix, the counter is how we would know of the next breach.
+   silent: when a cut lands more than 0.1 s past its planned boundary, log one WARN at the generation's first such
+   cut (media id, fragment, planned and actual time) and a count with the largest miss when the generation ends.
+   No correction at run time: a correct plan is the fix, the log is how we would know of the next breach. (Built as
+   logs rather than a Status counter: the journal is where a viewer's report is investigated.)
 5. **Tests**, in `tests/test_transcode_timeline.cpp` beside the existing "plan predicts the output exactly" cases,
    with a generated fixture whose GOPs are irregular and some longer than the 4 s target:
    - audio transcode with video copy: fresh preparation, plan cache hit at another seek, and seek fast-path; each

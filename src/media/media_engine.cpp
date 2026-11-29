@@ -692,12 +692,19 @@ class FragmentWriter {
     }
 };
 
+// A cut further than this from its planned boundary means the plan no longer
+// predicts the output; the playlist, built from the plan, is then wrong.
+constexpr double kCutPlanToleranceSeconds = 0.1;
+
 class FragmentCuts {
+    std::string media_id_;
     std::vector<double> durations_;
     size_t next_force_{};
     size_t next_cut_{};
     double force_time_{};
     double cut_time_{};
+    size_t off_plan_cuts_{};
+    double largest_off_plan_seconds_{};
 
     static void advance(const std::vector<double>& durations, size_t& next, double& time) {
         ++next;
@@ -706,7 +713,8 @@ class FragmentCuts {
     }
 
   public:
-    explicit FragmentCuts(std::vector<double> durations) : durations_(std::move(durations)) {
+    FragmentCuts(std::string media_id, std::vector<double> durations)
+        : media_id_(std::move(media_id)), durations_(std::move(durations)) {
         if (durations_.size() > 1)
             force_time_ = cut_time_ = durations_.front();
     }
@@ -725,8 +733,24 @@ class FragmentCuts {
             return false;
         if (seconds + 0.002 < cut_time_)
             return false;
+        const double off_plan = seconds - cut_time_;
+        if (off_plan > kCutPlanToleranceSeconds) {
+            if (off_plan_cuts_ == 0)
+                Log::warn("libav fragment cut off its planned boundary media=" + media_id_ +
+                          " fragment=" + std::to_string(next_cut_ + 1) + " planned_s=" +
+                          std::to_string(cut_time_) + " cut_s=" + std::to_string(seconds));
+            ++off_plan_cuts_;
+            largest_off_plan_seconds_ = std::max(largest_off_plan_seconds_, off_plan);
+        }
         advance(durations_, next_cut_, cut_time_);
         return true;
+    }
+
+    size_t off_plan_cuts() const {
+        return off_plan_cuts_;
+    }
+    double largest_off_plan_seconds() const {
+        return largest_off_plan_seconds_;
     }
 };
 
@@ -738,9 +762,12 @@ int output_write(void* opaque, const uint8_t* buffer, int size) {
     }
 }
 
-// Close the current fragment before a keyframe: flush the muxer (fMP4
-// moof/mdat, or buffered TS packets); for MPEG-TS, publish the bytes.
+// Close the current fragment before a keyframe: drain the interleaving queue
+// first, so every packet written before the keyframe lands in this fragment
+// rather than opening the next one, then flush the muxer (fMP4 moof/mdat, or
+// buffered TS packets); for MPEG-TS, publish the bytes.
 void cut_fragment(AVFormatContext* output) {
+    av_require(av_interleaved_write_frame(output, nullptr), "drain the interleaver");
     av_require(av_write_frame(output, nullptr), "flush VOD fragment");
     avio_flush(output->pb);
     if (auto* writer = static_cast<FragmentWriter*>(output->pb->opaque))
@@ -1456,7 +1483,7 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
             throw std::runtime_error("playback plan contains no output streams");
 
         FragmentWriter writer(std::move(store), segment_duration, vod_plan.segment_durations);
-        FragmentCuts cuts(vod_plan.segment_durations);
+        FragmentCuts cuts(source.media_id, vod_plan.segment_durations);
         OutputIo output_io(writer);
         out->pb = output_io.get();
         out->flags |= AVFMT_FLAG_CUSTOM_IO;
@@ -1601,9 +1628,8 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                     // and the moov written now, before any real boundary; spending a real
                     // boundary on it would double the first fragment.
                     moov_flushed = true;
-                    // The interleaving queue first: a stream's first packet may still wait
-                    // there, and the moov must be written knowing where it starts.
-                    av_require(av_interleaved_write_frame(out, nullptr), "drain the interleaver");
+                    // cut_fragment drains the interleaving queue first: a stream's first
+                    // packet may still wait there, and the moov must know where it starts.
                     const auto before = writer.published();
                     cut_fragment(out);
                     if (writer.published() != before)
@@ -1634,6 +1660,10 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                 for (auto& pipe : pipelines)
                     if (pipe->transform == MediaTransform::transcode)
                         flush_encoder(*pipe, out, encoded.get());
+                if (cuts.off_plan_cuts() > 0)
+                    Log::warn("libav fragments cut off their planned boundaries media=" +
+                              source.media_id + " cuts=" + std::to_string(cuts.off_plan_cuts()) +
+                              " largest_s=" + std::to_string(cuts.largest_off_plan_seconds()));
                 av_require(av_write_trailer(out),
                            mpegts ? "write MPEG-TS trailer" : "write fragmented MP4 trailer");
                 avio_flush(out->pb);
