@@ -304,7 +304,7 @@ Bytes TorrentManager::handle_job_action(std::span<const uint8_t> request_payload
         else if (action == "cancel")
             changed = cancel(job_id);
         else if (action == "clear")
-            changed = clear(job_id);
+            changed = clear(job_id, ClearSource::as_configured);
     }
     out["changed"] = changed;
     if (auto updated = job(job_id))
@@ -937,7 +937,7 @@ bool TorrentManager::cancel(std::string_view id) {
     return true;
 }
 
-bool TorrentManager::clear(std::string_view id) {
+bool TorrentManager::clear(std::string_view id, ClearSource source) {
     TorrentJob terminal_job;
     {
         Lock lock(mutex_);
@@ -957,13 +957,24 @@ bool TorrentManager::clear(std::string_view id) {
     bool linked_cleared = false;
     if (terminal_job.ingest_job_id) {
         if (auto linked = ingest_.job(*terminal_job.ingest_job_id)) {
-            if (!ingest_.clear(*terminal_job.ingest_job_id))
+            auto cleared = ingest_.clear(*terminal_job.ingest_job_id, source);
+            // The API asks before recording a clear whose import failed files;
+            // one that could not ask keeps the payload rather than guess.
+            if (!cleared.cleared && !cleared.failed_files.empty()) {
+                Log::warn("torrent clear keeps the payload id=" + terminal_job.id +
+                          ": its import has " + std::to_string(cleared.failed_files.size()) +
+                          " failed files and the clear did not say");
+                cleared = ingest_.clear(*terminal_job.ingest_job_id, ClearSource::keep);
+            }
+            if (!cleared.cleared)
                 return false;
             linked_cleared = true;
         }
     }
-    if (!linked_cleared && ingest_.delete_owned_source_on_clear() &&
-        !ingest_.staging().discard(terminal_job.save_path)) {
+    const bool delete_payload =
+        source == ClearSource::remove ||
+        (source == ClearSource::as_configured && ingest_.delete_owned_source_on_clear());
+    if (!linked_cleared && delete_payload && !ingest_.staging().discard(terminal_job.save_path)) {
         std::error_code ec;
         std::filesystem::remove_all(terminal_job.save_path, ec);
         if (ec)

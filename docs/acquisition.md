@@ -153,17 +153,18 @@ Each item is an [ingest job](#the-ingest-job-object) without `files` and without
 
 ### Actions
 
-`POST /api/v1/ingest/jobs/{id}/{action}`, where `action` is `pause`, `resume`, `cancel` or `clear`. No body.
+`POST /api/v1/ingest/jobs/{id}/{action}`, where `action` is `pause`, `resume`, `cancel` or `clear`. No body, except that `clear` takes an optional `{"source": "keep"}` or `{"source": "delete"}` (see [What clear and cancel delete](#what-clear-and-cancel-delete)).
 
 - `pause`, `resume` and `cancel` answer `200` with the job as it now stands on the node that owns it, including `node_id`. That is the owning node's own answer, not a guess by the node that relayed it.
-- `clear` removes the job and answers `200` with `{"status": "ok", "cleared": true}`.
+- `clear` removes the job and answers `200` with `{"status": "ok", "cleared": true}`. It is refused with `409 failed_files_present` when it would delete an owned source with files that failed to import, unless the body says `keep` or `delete`.
 - A pause or cancel accepted while the job's worker is busy stands over whatever the worker then meets, a failure included: the job stays `paused` or `cancelled` and the failure is logged on its node.
 
 | status | code | when |
 |---|---|---|
 | 404 | `not_found` | the action is not one of the four, or no reachable node has the job |
 | 409 | `invalid_state` | the job exists but the action is not allowed in its state (see the table below) |
-| 400 | `bad_request` | the action failed on this node, for example a source it was told to delete could not be removed |
+| 409 | `failed_files_present` | `clear` would delete the job's owned source with files that failed to import; `failed_files` names them |
+| 400 | `bad_request` | the action failed on this node, for example a source it was told to delete could not be removed, or `source` is not `keep` or `delete` |
 | 503 | `node_unreachable` | the owning node cannot be reached |
 
 ### One file of a job
@@ -350,6 +351,16 @@ An error belonging to one file fails that file, with these on its `error_code`, 
 ### What clear and cancel delete
 
 `clear` always removes the job's partial files and its catalogue hints. It deletes the source only when `delete_source_on_clear` is true **and** the job is `completed` or its source is owned. For an external (operator's) source it deletes only the files the job actually imported, then any directories under the submitted path that this left empty; files it did not recognise are left in place.
+
+**An owned source is never deleted with files that failed to import unless the request says so.** A `clear` that would delete one, because `delete_source_on_clear` is true, answers `409 failed_files_present` instead and changes nothing:
+
+```json
+{"status": "failed_files_present",
+ "error": {"code": "failed_files_present", "message": "..."},
+ "failed_files": [{"index": 1, "source_path": "...", "error_code": "destination_conflict", "error": "..."}]}
+```
+
+`index` is the file's place in the job's `files`. The client asks the person and clears again with a body: `{"source": "keep"}` removes the job and leaves the source, `{"source": "delete"}` removes both. Either answer also overrides `delete_source_on_clear` for any other clear; `delete` still never deletes an external source of a job that did not complete.
 
 `cancel` removes partial files. For an owned source it also deletes the source when `ingest.cleanup.delete_owned_source_on_cancel` is true. An external source is never deleted by `cancel`.
 
@@ -683,6 +694,8 @@ A failure before handover (`torrent_error`, `torrent_fault`, `ingest_submit_fail
 The payload is moved into the staging area's `.trash` at once and deleted in the background, so the request returns promptly however large the payload; it counts against `ingest.staging_limit` until it is gone.
 
 `clear` on a linked job clears the linked ingest, which deletes the payload under the ingest rules (it is an owned source, so `ingest.cleanup.delete_owned_source_on_clear` decides). On a job with no ingest, `clear` deletes the payload when `ingest.cleanup.delete_owned_source_on_clear` is true.
+
+A torrent `clear` asks as an ingest `clear` does: when its linked ingest has files that failed to import and would lose its payload, it answers `409 failed_files_present` with the same `failed_files`, and the client clears again with `{"source": "keep"}` or `{"source": "delete"}`. The answer is recorded with the clear and the owning node applies it. When the answering node cannot see the linked ingest's files (its node is unreachable), the clear is recorded without an answer, and the owner then keeps the payload of an ingest with failed files and logs it.
 
 ## Cluster-wide behaviour
 

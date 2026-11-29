@@ -123,6 +123,32 @@ HttpResponse outcome_error(const TorrentCoordinator::Outcome& outcome) {
     return http_error(outcome.status, outcome.code, outcome.message);
 }
 
+// A clear's optional body: {"source": "keep"|"delete"}. Absent: as configured.
+std::optional<ClearSource> clear_source_of(const HttpRequest& request, std::string& error) {
+    const auto body = parse_body(request);
+    const auto* word = body.find("source");
+    if (!word)
+        return ClearSource::as_configured;
+    if (word->isString())
+        if (auto source = parse_clear_source(word->asString()))
+            return source;
+    error = "source must be \"keep\" or \"delete\"";
+    return std::nullopt;
+}
+
+// 409 failed_files_present: the clear would delete an owned source with files
+// that failed to import; the client asks and clears again with `source`.
+HttpResponse failed_files_error(const std::vector<IngestFailedFile>& files) {
+    Json::Object root;
+    root["status"] = std::string("failed_files_present");
+    root["error"] = Json::Object{
+        {"code", std::string("failed_files_present")},
+        {"message", std::string("the job's source would be deleted with files that failed to "
+                                "import; clear again with source keep or delete")}};
+    root["failed_files"] = ingest_failed_files_json(files);
+    return http_json(409, Json(std::move(root)).dump());
+}
+
 HttpResponse unreachable_error() {
     return http_error(503, "node_unreachable",
                       "the node that owns this job cannot be reached from this node");
@@ -135,6 +161,40 @@ HttpResponse action_error(bool exists) {
 }
 
 } // namespace
+
+std::vector<IngestFailedFile> AcquisitionApi::linked_failed_files(std::string_view torrent_id) {
+    std::vector<IngestFailedFile> out;
+    const auto request = torrents_.request(torrent_id);
+    if (!request || request->ingest_job_id.empty())
+        return out;
+    const auto detail = jobs_.ingest_job_detail(request->ingest_job_id);
+    if (!detail)
+        return out;
+    const auto flag = [&](const char* key) {
+        const auto* value = detail->find(key);
+        return value && value->isBool() && value->asBool();
+    };
+    if (!flag("source_owned") || !flag("delete_source_on_clear"))
+        return out;
+    const auto* files = detail->find("files");
+    if (!files || !files->isArray())
+        return out;
+    const auto& items = files->asArray();
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto* code = items[i].find("error_code");
+        if (!code || !code->isString() || code->asString().empty())
+            continue;
+        IngestFailedFile file;
+        file.index = i;
+        file.error_code = code->asString();
+        if (const auto* path = items[i].find("source_path"); path && path->isString())
+            file.source_path = path->asString();
+        if (const auto* error = items[i].find("error"); error && error->isString())
+            file.error = error->asString();
+        out.push_back(std::move(file));
+    }
+    return out;
+}
 
 std::map<NodeId, uint64_t> AcquisitionApi::live_ages() const {
     std::map<NodeId, uint64_t> out;
@@ -308,8 +368,14 @@ HttpResponse AcquisitionApi::handle(const HttpRequest& request) {
             }
             if (request.method == "POST") {
                 IngestActionResult result;
-                if (target->second == "pause" || target->second == "resume" ||
-                    target->second == "cancel" || target->second == "clear") {
+                if (target->second == "clear") {
+                    std::string error;
+                    const auto source = clear_source_of(request, error);
+                    if (!source)
+                        return http_error(400, "bad_request", error);
+                    result = jobs_.ingest_action(target->first, target->second, {}, *source);
+                } else if (target->second == "pause" || target->second == "resume" ||
+                           target->second == "cancel") {
                     result = jobs_.ingest_action(target->first, target->second);
                 } else if (auto file = file_action(target->second)) {
                     result =
@@ -319,6 +385,8 @@ HttpResponse AcquisitionApi::handle(const HttpRequest& request) {
                 }
                 if (result.unreachable)
                     return unreachable_error();
+                if (!result.failed_files.empty())
+                    return failed_files_error(result.failed_files);
                 if (!result.changed)
                     return action_error(result.exists);
                 if (target->second == "clear") {
@@ -520,7 +588,20 @@ HttpResponse AcquisitionApi::handle(const HttpRequest& request) {
                 if (action != "pause" && action != "resume" && action != "retry" &&
                     action != "cancel" && action != "clear")
                     return http_error(404, "not_found", "unknown torrent action");
-                const auto outcome = torrents_.act(target->first, action);
+                auto source = ClearSource::as_configured;
+                if (action == "clear") {
+                    std::string error;
+                    const auto asked = clear_source_of(request, error);
+                    if (!asked)
+                        return http_error(400, "bad_request", error);
+                    source = *asked;
+                    if (source == ClearSource::as_configured) {
+                        const auto failed = linked_failed_files(target->first);
+                        if (!failed.empty())
+                            return failed_files_error(failed);
+                    }
+                }
+                const auto outcome = torrents_.act(target->first, action, source);
                 if (outcome.status != 202)
                     return outcome_error(outcome);
                 if (action == "clear") {

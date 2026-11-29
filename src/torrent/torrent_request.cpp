@@ -8,7 +8,10 @@
 namespace macha {
 namespace {
 
+// Format 2 adds clear_source. A record without one is still written as format
+// 1, so nodes that read only format 1 read every ordinary record.
 constexpr uint8_t request_format = 1;
+constexpr uint8_t request_format_clear_source = 2;
 
 void write_node(Writer& w, const NodeId& node) {
     w.fixed(node.bytes);
@@ -97,7 +100,8 @@ std::string_view torrent_desired_name(TorrentDesired desired) noexcept {
 }
 
 void encode_torrent_request(Writer& w, const TorrentRequest& r) {
-    w.u8(request_format);
+    const bool answered = r.clear_source != ClearSource::as_configured;
+    w.u8(answered ? request_format_clear_source : request_format);
     w.string(r.id);
     w.string(r.info_hash);
     w.string(r.source);
@@ -128,10 +132,13 @@ void encode_torrent_request(Writer& w, const TorrentRequest& r) {
     w.string(r.error);
     w.u64(r.completed_unix_ms);
     w.u64(r.removed_unix_ms);
+    if (answered)
+        w.u8(static_cast<uint8_t>(r.clear_source));
 }
 
 TorrentRequest decode_torrent_request(Reader& rd) {
-    if (rd.u8() != request_format)
+    const auto format = rd.u8();
+    if (format != request_format && format != request_format_clear_source)
         throw DecodeError("unknown torrent request format");
     TorrentRequest r;
     r.id = rd.string(max_torrent_request_text);
@@ -174,6 +181,12 @@ TorrentRequest decode_torrent_request(Reader& rd) {
     r.error = rd.string(max_torrent_request_text);
     r.completed_unix_ms = rd.u64();
     r.removed_unix_ms = rd.u64();
+    if (format == request_format_clear_source) {
+        const auto source = rd.u8();
+        if (source > static_cast<uint8_t>(ClearSource::remove))
+            throw DecodeError("bad torrent request clear source");
+        r.clear_source = static_cast<ClearSource>(source);
+    }
     return r;
 }
 
@@ -217,7 +230,11 @@ TorrentRequest merge_torrent_request(const TorrentRequest& a, const TorrentReque
     out.error = owner.error;
     out.completed_unix_ms = owner.completed_unix_ms;
 
-    out.removed_unix_ms = std::max(a.removed_unix_ms, b.removed_unix_ms);
+    // The clear's answer travels with its tombstone.
+    const auto& removal = *later(a, std::make_tuple(a.removed_unix_ms, a.clear_source), b,
+                                 std::make_tuple(b.removed_unix_ms, b.clear_source));
+    out.removed_unix_ms = removal.removed_unix_ms;
+    out.clear_source = removal.clear_source;
     return out;
 }
 

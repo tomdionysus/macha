@@ -448,7 +448,8 @@ std::string TorrentCoordinator::desired_blocked_reason(const TorrentRequest& req
     return {};
 }
 
-TorrentCoordinator::Outcome TorrentCoordinator::act(std::string_view id, std::string_view action) {
+TorrentCoordinator::Outcome TorrentCoordinator::act(std::string_view id, std::string_view action,
+                                                    ClearSource source) {
     Outcome out;
     auto current = request(id);
     if (!current) {
@@ -514,6 +515,7 @@ TorrentCoordinator::Outcome TorrentCoordinator::act(std::string_view id, std::st
                     throw Unchanged{};
                 auto updated = found->second;
                 updated.removed_unix_ms = unix_ms();
+                updated.clear_source = source;
                 put(snapshot, delta, updated);
                 cleared = updated;
             });
@@ -1028,7 +1030,7 @@ void TorrentCoordinator::pass() {
             if (job && local) {
                 if (!torrent_phase_terminal(torrent_phase_of(job->state)))
                     (void)local->cancel(id);
-                (void)local->clear(id);
+                (void)local->clear(id, r.clear_source);
             }
             continue;
         }
@@ -1040,7 +1042,7 @@ void TorrentCoordinator::pass() {
                           " owner=" + to_string(r.claim->node_id));
                 if (!torrent_phase_terminal(torrent_phase_of(job->state)))
                     (void)local->cancel(id);
-                (void)local->clear(id);
+                (void)local->clear(id, ClearSource::as_configured);
             }
             if (local && r.desired == TorrentDesired::active &&
                 (r.phase == TorrentPhase::awaiting_node ||
@@ -1116,7 +1118,7 @@ void TorrentCoordinator::pass() {
         }
         if (r.phase == TorrentPhase::completed && r.remove_after_ms &&
             now >= r.completed_unix_ms + *r.remove_after_ms) {
-            if (local->clear(id)) {
+            if (local->clear(id, ClearSource::as_configured)) {
                 updated.removed_unix_ms = now;
                 Log::info("torrent removed after completion id=" + id);
             }

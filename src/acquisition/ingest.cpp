@@ -176,6 +176,48 @@ Json file_json(const IngestFileProgress& file) {
     return o;
 }
 
+} // namespace
+
+namespace {
+Json failed_file_json(const IngestFailedFile& file) {
+    Json::Object o;
+    o["index"] = static_cast<uint64_t>(file.index);
+    o["source_path"] = file.source_path;
+    o["error_code"] = file.error_code;
+    o["error"] = file.error;
+    return o;
+}
+} // namespace
+
+Json ingest_failed_files_json(const std::vector<IngestFailedFile>& files) {
+    Json::Array out;
+    out.reserve(files.size());
+    for (const auto& file : files)
+        out.push_back(failed_file_json(file));
+    return out;
+}
+
+std::vector<IngestFailedFile> parse_ingest_failed_files(const Json& value) {
+    std::vector<IngestFailedFile> out;
+    if (!value.isArray())
+        return out;
+    for (const auto& item : value.asArray()) {
+        IngestFailedFile file;
+        if (const auto* index = item.find("index"); index && index->isNumber())
+            file.index = static_cast<size_t>(index->asUInt64());
+        if (const auto* path = item.find("source_path"); path && path->isString())
+            file.source_path = path->asString();
+        if (const auto* code = item.find("error_code"); code && code->isString())
+            file.error_code = code->asString();
+        if (const auto* error = item.find("error"); error && error->isString())
+            file.error = error->asString();
+        out.push_back(std::move(file));
+    }
+    return out;
+}
+
+namespace {
+
 Json job_json(const IngestJob& job) {
     Json::Object o;
     o["id"] = job.id;
@@ -711,6 +753,7 @@ Bytes IngestManager::handle_jobs_query(std::span<const uint8_t> request_payload)
 Bytes IngestManager::handle_job_action(std::span<const uint8_t> request_payload) {
     std::string job_id, action;
     std::optional<size_t> file;
+    auto source = ClearSource::as_configured;
     try {
         const std::string text(reinterpret_cast<const char*>(request_payload.data()),
                                request_payload.size());
@@ -721,12 +764,15 @@ Bytes IngestManager::handle_job_action(std::span<const uint8_t> request_payload)
             action = act->asString();
         if (const auto* index = request.find("file"); index && index->isNumber())
             file = static_cast<size_t>(index->asUInt64());
+        if (const auto* word = request.find("source"); word && word->isString())
+            source = parse_clear_source(word->asString()).value_or(ClearSource::as_configured);
     } catch (const std::exception& error) {
         Log::debug("ingest job action request unreadable: " + std::string(error.what()));
     }
     Json::Object out;
     bool exists = job(job_id).has_value();
     bool changed = false;
+    std::vector<IngestFailedFile> failed_files;
     if (exists && file) {
         const auto result = file_action(job_id, *file, action);
         exists = result.exists;
@@ -738,11 +784,16 @@ Bytes IngestManager::handle_job_action(std::span<const uint8_t> request_payload)
             changed = resume(job_id);
         else if (action == "cancel")
             changed = cancel(job_id);
-        else if (action == "clear")
-            changed = clear(job_id);
+        else if (action == "clear") {
+            auto cleared = clear(job_id, source);
+            changed = cleared.cleared;
+            failed_files = std::move(cleared.failed_files);
+        }
     }
     out["exists"] = exists;
     out["changed"] = changed;
+    if (!failed_files.empty())
+        out["failed_files"] = ingest_failed_files_json(failed_files);
     if (auto updated = job(job_id))
         out["job"] = ingest_job_wire_json(*updated);
     else
@@ -1174,25 +1225,40 @@ bool IngestManager::cancel(std::string_view id) {
     return true;
 }
 
-bool IngestManager::clear(std::string_view id) {
+IngestManager::ClearOutcome IngestManager::clear(std::string_view id, ClearSource source) {
+    ClearOutcome outcome;
     IngestJob terminal_job;
     bool active = false;
     {
         Lock lock(mutex_);
         auto it = jobs_.find(std::string(id));
         if (it == jobs_.end())
-            return false;
+            return outcome;
         if (it->second.state != IngestJobState::completed &&
             it->second.state != IngestJobState::cancelled &&
             it->second.state != IngestJobState::failed)
-            return false;
+            return outcome;
         terminal_job = it->second;
         active = active_job_ids_.contains(it->first);
     }
 
+    // A source is only ever deleted when the job completed or owns it.
+    const bool deletable =
+        terminal_job.state == IngestJobState::completed || terminal_job.source_owned;
     const bool delete_source =
-        terminal_job.delete_source_on_clear &&
-        (terminal_job.state == IngestJobState::completed || terminal_job.source_owned);
+        deletable && (source == ClearSource::remove || (source == ClearSource::as_configured &&
+                                                        terminal_job.delete_source_on_clear));
+    // An owned source would take files that never arrived with it: ask first.
+    if (delete_source && source == ClearSource::as_configured && terminal_job.source_owned) {
+        for (size_t i = 0; i < terminal_job.files.size(); ++i)
+            if (const auto& file = terminal_job.files[i]; file.failed())
+                outcome.failed_files.push_back({i, file.source_path, file.error_code, file.error});
+        if (!outcome.failed_files.empty()) {
+            Log::info("ingest clear refused id=" + terminal_job.id +
+                      " failed_files=" + std::to_string(outcome.failed_files.size()));
+            return outcome;
+        }
+    }
     // A cancelled job's worker owns its files until it lets go at its next
     // control check.
     if (!active) {
@@ -1207,9 +1273,9 @@ bool IngestManager::clear(std::string_view id) {
         Lock lock(mutex_);
         auto it = jobs_.find(std::string(id));
         if (it == jobs_.end())
-            return false;
+            return outcome;
         if (it->second.state != terminal_job.state)
-            return false;
+            return outcome;
         jobs_.erase(it);
         save_state_locked();
         if (active) {
@@ -1226,7 +1292,8 @@ bool IngestManager::clear(std::string_view id) {
     }
     Log::info("ingest cleared id=" + terminal_job.id +
               (delete_source ? " source_deleted=true" : " source_deleted=false"));
-    return true;
+    outcome.cleared = true;
+    return outcome;
 }
 
 IngestManager::FileActionResult IngestManager::file_action(std::string_view id, size_t index,

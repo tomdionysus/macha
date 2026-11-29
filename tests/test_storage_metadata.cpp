@@ -3912,11 +3912,34 @@ MACHA_FAST_TEST("storage_metadata", test_torrent_requests_join_without_conflicts
         full.ingest_job_id = "ingest";
         full.error_code = "code";
         full.removed_unix_ms = 9;
+        full.clear_source = ClearSource::remove;
         encode_torrent_request(w, full);
         const auto bytes = w.take();
+        CHECK(bytes.front() == 2); // carries a clear's answer
         Reader r(bytes);
         CHECK(decode_torrent_request(r) == full);
         r.finish();
+    }
+    {
+        // Without an answer, the format every node reads.
+        Writer w;
+        encode_torrent_request(w, base);
+        const auto bytes = w.take();
+        CHECK(bytes.front() == 1);
+        Reader r(bytes);
+        CHECK(decode_torrent_request(r) == base);
+        r.finish();
+        auto forged = bytes;
+        forged.front() = 2;
+        forged.push_back(9); // no such answer
+        Reader bad(forged);
+        bool refused = false;
+        try {
+            (void)decode_torrent_request(bad);
+        } catch (const DecodeError&) {
+            refused = true;
+        }
+        CHECK(refused);
     }
 
     auto paused = base;
@@ -3941,9 +3964,14 @@ MACHA_FAST_TEST("storage_metadata", test_torrent_requests_join_without_conflicts
     takeover.progress_unix_ms = 900;
     auto removed = base;
     removed.removed_unix_ms = 1000;
+    auto removed_kept = removed;
+    removed_kept.clear_source = ClearSource::keep;
+    auto removed_later = base;
+    removed_later.removed_unix_ms = 1001;
+    removed_later.clear_source = ClearSource::remove;
 
-    const std::vector<TorrentRequest> variants{base,  paused,   cancelled, claimed,
-                                               rival, takeover, removed};
+    const std::vector<TorrentRequest> variants{base,     paused,  cancelled,    claimed,      rival,
+                                               takeover, removed, removed_kept, removed_later};
     for (const auto& x : variants) {
         CHECK(merge_torrent_request(x, x) == x);
         for (const auto& y : variants) {
@@ -3958,6 +3986,9 @@ MACHA_FAST_TEST("storage_metadata", test_torrent_requests_join_without_conflicts
     CHECK(merge_torrent_request(claimed, takeover).claim->epoch == 2);
     CHECK(merge_torrent_request(claimed, takeover).phase_epoch == 2);
     CHECK(merge_torrent_request(claimed, removed).removed_unix_ms == 1000);
+    // A clear's answer travels with its tombstone: the later one's.
+    CHECK(merge_torrent_request(claimed, removed_kept).clear_source == ClearSource::keep);
+    CHECK(merge_torrent_request(removed_kept, removed_later).clear_source == ClearSource::remove);
 
     // Collections: a tombstone erased on one side stays erased unless the
     // other changed it; two live requests for one torrent keep the earlier.

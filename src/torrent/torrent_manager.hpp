@@ -181,7 +181,7 @@ class TorrentManager final : public TorrentService {
     bool resume(std::string_view id) override;
     bool retry(std::string_view id) override;
     bool cancel(std::string_view id) override;
-    bool clear(std::string_view id) override;
+    bool clear(std::string_view id, ClearSource source) override;
 
     Placement place(std::string_view magnet_or_uri, bool search_result) override;
     Resolved resolve(std::string_view uri, bool search_result) override;

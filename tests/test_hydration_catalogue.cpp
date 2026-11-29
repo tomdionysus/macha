@@ -2569,8 +2569,11 @@ class TableTorrentService final : public TorrentService {
     bool cancel(std::string_view id) override {
         return set_state(id, TorrentJobState::cancelled);
     }
-    bool clear(std::string_view id) override {
+    // The answer the last clear carried.
+    std::optional<ClearSource> last_clear_source;
+    bool clear(std::string_view id, ClearSource source) override {
         std::lock_guard lock(mutex_);
+        last_clear_source = source;
         const auto found = jobs_.find(id);
         if (found == jobs_.end())
             return false;
@@ -2877,6 +2880,183 @@ MACHA_TEST("hydration_catalogue",
         CHECK(!torrents->job(lapsed.id).has_value());
         CHECK(coordinator.request(lapsed.id)->claim->node_id == gone);
     }
+    registry.withdraw_torrent(torrents.get());
+}
+
+namespace {
+
+// Defined with the torrent plugin's fixtures below.
+void write_jobs_file(const std::filesystem::path& path, uint64_t version, Json::Array jobs);
+
+// An owned import recorded as completed, its payload in staging. With
+// `failed`, its second file failed to import.
+Json::Object recorded_owned_import(const std::filesystem::path& staging, const std::string& id,
+                                   bool failed) {
+    const auto payload = staging / "torrents" / id;
+    (void)write_host_file(payload / "Lantern Field 2019.mkv", pattern(4096, 3));
+    (void)write_host_file(payload / "Quiet Harbour 2020.mkv", pattern(4096, 4));
+    const auto file = [&](const std::string& name, bool completed, const std::string& code) {
+        Json::Object out;
+        out["source_path"] = (payload / name).string();
+        out["destination_path"] = "/Movies/" + name;
+        out["temporary_path"] = std::string();
+        out["size"] = static_cast<uint64_t>(4096);
+        out["copied"] = static_cast<uint64_t>(completed ? 4096 : 0);
+        out["completed"] = completed;
+        out["skipped"] = false;
+        out["catalogue_candidate"] = true;
+        if (!code.empty()) {
+            out["error_code"] = code;
+            out["error"] = "a file is already at the destination";
+        }
+        return Json(std::move(out));
+    };
+    Json::Object job;
+    job["id"] = id;
+    job["source_type"] = "torrent";
+    job["source_ref"] = id;
+    job["display_name"] = id;
+    job["source_path"] = payload.string();
+    job["source_owned"] = true;
+    job["delete_source_on_clear"] = true;
+    job["state"] = "completed";
+    job["bytes_total"] = static_cast<uint64_t>(2 * 4096);
+    job["bytes_completed"] = static_cast<uint64_t>(failed ? 4096 : 2 * 4096);
+    job["files_total"] = static_cast<uint64_t>(2);
+    job["files_completed"] = static_cast<uint64_t>(failed ? 1 : 2);
+    job["files_failed"] = static_cast<uint64_t>(failed ? 1 : 0);
+    job["created_unix_ms"] = static_cast<uint64_t>(1);
+    job["updated_unix_ms"] = static_cast<uint64_t>(2);
+    job["files"] =
+        Json::Array{file("Lantern Field 2019.mkv", true, ""),
+                    file("Quiet Harbour 2020.mkv", !failed, failed ? "destination_conflict" : "")};
+    return job;
+}
+
+} // namespace
+
+MACHA_TEST("hydration_catalogue", test_a_clear_asks_before_an_owned_source_goes_with_failed_files) {
+    // Clearing an import whose owned source it would delete, with files that
+    // never arrived, is refused naming them; the request then says keep or
+    // delete. A torrent clear asks the same of its import and carries the
+    // answer in its request to the node that owns it.
+    TestNode fixture("clear-failed-files");
+    fixture.prepare();
+    const auto state_path = fixture.config().state_path;
+    const auto staging = fixture.path() / "staging";
+    {
+        Json::Array ingests;
+        for (const auto* id : {"kept", "deleted", "wire", "linked"})
+            ingests.emplace_back(recorded_owned_import(staging, id, true));
+        ingests.emplace_back(recorded_owned_import(staging, "clean", false));
+        write_jobs_file(state_path / "ingest" / "jobs.json", 2, std::move(ingests));
+    }
+    fixture.start();
+    const auto self = fixture.node().node_id();
+
+    CatalogueHintQueue hints(state_path / "catalogue-hints");
+    IngestConfig ingest_config;
+    ingest_config.enabled = true;
+    ingest_config.staging_path = staging;
+    ingest_config.delete_owned_source_on_clear = true;
+    IngestManager ingest(fixture.node(), fixture.filesystem(), hints, ingest_config);
+    TorrentConfig torrent_config;
+    torrent_config.enabled = true;
+    TorrentSearchManager search(torrent_config);
+    SubsystemRegistry registry;
+    ClusterJobView cluster_jobs(fixture.node(), ingest, registry);
+    TorrentCoordinator coordinator(fixture.node(), fixture.metadata(), registry, cluster_jobs,
+                                   state_path);
+    AcquisitionApi acquisition(ingest, registry, search, cluster_jobs, coordinator);
+    const auto call = [&](std::string path, std::string body = {}) {
+        HttpRequest request;
+        request.method = "POST";
+        request.path = std::move(path);
+        request.body = Bytes(body.begin(), body.end());
+        return acquisition.handle(request);
+    };
+    const auto payload = [&](const std::string& id) { return staging / "torrents" / id; };
+
+    // As configured, the source would go with a file that never arrived.
+    const auto refused = call("/api/v1/ingest/jobs/kept/clear");
+    CHECK(refused.status == 409);
+    const auto body = api_body(refused);
+    CHECK(body.find("status")->asString() == "failed_files_present");
+    CHECK(body.find("error")->find("code")->asString() == "failed_files_present");
+    CHECK(!body.find("error")->find("message")->asString().empty());
+    const auto& failed = body.find("failed_files")->asArray();
+    REQUIRE(failed.size() == 1);
+    CHECK(failed[0].find("index")->asUInt64() == 1);
+    CHECK(failed[0].find("error_code")->asString() == "destination_conflict");
+    CHECK(failed[0].find("source_path")->asString().ends_with("Quiet Harbour 2020.mkv"));
+    CHECK(!failed[0].find("error")->asString().empty());
+    CHECK(ingest.job("kept").has_value());
+    CHECK(std::filesystem::exists(payload("kept")));
+    CHECK(call("/api/v1/ingest/jobs/kept/clear", R"({"source":"later"})").status == 400);
+    CHECK(call("/api/v1/ingest/jobs/kept/clear", R"({"source":true})").status == 400);
+    CHECK(call("/api/v1/ingest/jobs/missing/clear", R"({"source":"keep"})").status == 404);
+
+    // Keep: the job goes and the source stays. Delete: both go.
+    CHECK(call("/api/v1/ingest/jobs/kept/clear", R"({"source":"keep"})").status == 200);
+    CHECK(!ingest.job("kept").has_value());
+    CHECK(std::filesystem::exists(payload("kept")));
+    CHECK(call("/api/v1/ingest/jobs/deleted/clear", R"({"source":"delete"})").status == 200);
+    CHECK(!ingest.job("deleted").has_value());
+    CHECK(!std::filesystem::exists(payload("deleted")));
+    // Nothing failed: as configured, with no question.
+    CHECK(call("/api/v1/ingest/jobs/clean/clear").status == 200);
+    CHECK(!std::filesystem::exists(payload("clean")));
+
+    // The cluster RPC carries the answer and the refusal.
+    const auto rpc = [&](std::string request) {
+        const auto reply = ingest.handle_job_action(
+            std::span(reinterpret_cast<const uint8_t*>(request.data()), request.size()));
+        return Json::parse(std::string(reply.begin(), reply.end()));
+    };
+    const auto asked = rpc(R"({"job_id":"wire","action":"clear"})");
+    CHECK(!asked.find("changed")->asBool());
+    const auto wired = parse_ingest_failed_files(*asked.find("failed_files"));
+    REQUIRE(wired.size() == 1);
+    CHECK(wired[0].index == 1);
+    CHECK(wired[0].error_code == "destination_conflict");
+    CHECK(parse_ingest_failed_files(Json(nullptr)).empty());
+    CHECK(rpc(R"({"job_id":"wire","action":"clear","source":"keep"})").find("changed")->asBool());
+    CHECK(std::filesystem::exists(payload("wire")));
+
+    // A torrent's clear asks of its import before recording the clear.
+    auto torrents = std::make_shared<TableTorrentService>();
+    registry.publish_torrent(torrents);
+    TorrentRequest linked;
+    linked.id = std::string(32, 'd');
+    linked.info_hash = std::string(40, 'd');
+    linked.source = "magnet:?xt=urn:btih:" + linked.info_hash;
+    linked.created_unix_ms = 1;
+    linked.claim = TorrentClaim{self, 1, 1};
+    linked.phase = TorrentPhase::completed;
+    linked.phase_epoch = 1;
+    linked.ingest_job_id = "linked";
+    fixture.metadata().mutate_delta([&](MetadataSnapshot& snapshot, MetadataDelta& delta) {
+        snapshot.torrent_requests[linked.id] = linked;
+        delta.upsert_torrent_requests[linked.id] = linked;
+    });
+    TorrentJob job;
+    job.id = linked.id;
+    job.info_hash = linked.info_hash;
+    job.source_uri = linked.source;
+    job.state = TorrentJobState::completed;
+    job.ingest_job_id = "linked";
+    torrents->put(job);
+    const auto torrent_clear = "/api/v1/torrents/jobs/" + linked.id + "/clear";
+    const auto torrent_refused = call(torrent_clear);
+    CHECK(torrent_refused.status == 409);
+    CHECK(api_body(torrent_refused).find("failed_files")->asArray().size() == 1);
+    CHECK(coordinator.request(linked.id).has_value());
+    CHECK(call(torrent_clear, R"({"source":"maybe"})").status == 400);
+    CHECK(call(torrent_clear, R"({"source":"keep"})").status == 202);
+    CHECK(!coordinator.request(linked.id).has_value());
+    coordinator.pass_now(); // the owner applies the clear with its answer
+    CHECK(torrents->last_clear_source == ClearSource::keep);
+    CHECK(!torrents->job(linked.id).has_value());
     registry.withdraw_torrent(torrents.get());
 }
 
@@ -3601,7 +3781,7 @@ MACHA_TEST("hydration_catalogue",
         CHECK(holding == 1);
         REQUIRE(torrents.cancel(first.job_id));
         CHECK(torrents.place(magnet, false).reason == "torrent_already_added");
-        REQUIRE(torrents.clear(first.job_id));
+        REQUIRE(torrents.clear(first.job_id, ClearSource::as_configured));
         const auto replaced = torrents.place(magnet, false);
         CHECK(replaced.placed);
         CHECK(replaced.job_id != first.job_id);
