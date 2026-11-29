@@ -595,7 +595,8 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     fake.type = EntryType::file;
     fake.size = 123456;
 
-    auto episode = probe_media_path("/TV/The Widening/Season 02/The.Widening.S02E05.Home.mkv", fake);
+    auto episode =
+        probe_media_path("/TV/The Widening/Season 02/The.Widening.S02E05.Home.mkv", fake);
     REQUIRE(episode.has_value());
     CHECK(episode->kind == MediaProbeKind::episode);
     CHECK(episode->series == "The Widening");
@@ -725,10 +726,9 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
                  "/TV/Cafe Cafe 1984 Season 1 to 3 Complete DVDRip x264 [i_c]/Cafe Cafe 1984 "
                  "Season 2/10 - Cafe Cafe S2e02 - The Courting Of Widow Marchand.mkv",
                  "Cafe Cafe", 0, 2, 2, "The Courting Of Widow Marchand"},
-             EpisodeRegression{
-                 "/TV/The Altos - The Complete Series (Season 1, 2, 3, 4, 5 & 6) + "
-                 "Extras/Season 1/The Altos Season 1 Episode 01 - Pilot.avi",
-                 "The Altos", 0, 1, 1, "Pilot"},
+             EpisodeRegression{"/TV/The Altos - The Complete Series (Season 1, 2, 3, 4, 5 & 6) + "
+                               "Extras/Season 1/The Altos Season 1 Episode 01 - Pilot.avi",
+                               "The Altos", 0, 1, 1, "Pilot"},
              EpisodeRegression{"/TV/Portal Expanse/Portal Expanse Season 2 Episode 20 - "
                                "Crucible.avi",
                                "Portal Expanse", 0, 2, 20, "Crucible"},
@@ -746,8 +746,9 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
              EpisodeRegression{
                  "/TV/Grey.Prophet.S01.1080p.AMZN.WEBRip.DDP5.1.x264-Cinefeel[rartv]/S01E01.mkv",
                  "Grey Prophet", 0, 1, 1, ""},
-             EpisodeRegression{"/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/S02E01.mkv",
-                               "Grey Prophet", 0, 2, 1, ""},
+             EpisodeRegression{
+                 "/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/S02E01.mkv",
+                 "Grey Prophet", 0, 2, 1, ""},
              EpisodeRegression{"/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/"
                                "Grey.Prophet.S02E05.Rusty.Rudi.s.1080p.WEB-DL.DD5.1.H.264-BTN.mkv",
                                "Grey Prophet", 0, 2, 5, "Rusty Rudi's"},
@@ -772,8 +773,7 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     // A featurette with no series in its name is not an episode of its folder;
     // one that names its series is.
     for (const auto& candidate : probe_media_candidates(
-             "/TV/Dunmore Paranormal (2018)/Featurettes/Season 2 - Episode 1 Breakdown.mkv",
-             fake))
+             "/TV/Dunmore Paranormal (2018)/Featurettes/Season 2 - Episode 1 Breakdown.mkv", fake))
         CHECK(candidate.probe.kind != MediaProbeKind::episode);
     auto bundled = probe_media_path("/TV/Other Show (2020) + Extras/Other Show S01E01.mkv", fake);
     REQUIRE(bundled.has_value());
@@ -830,7 +830,8 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     CHECK(track->track == 1);
     CHECK(track->title == "Speak to Us");
 
-    auto disc_track = probe_media_path("/Music/Amber Fold/The Fence/CD 2/03 - Hey There.flac", fake);
+    auto disc_track =
+        probe_media_path("/Music/Amber Fold/The Fence/CD 2/03 - Hey There.flac", fake);
     REQUIRE(disc_track.has_value());
     CHECK(disc_track->artist == "Amber Fold");
     CHECK(disc_track->album == "The Fence");
@@ -838,10 +839,11 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     CHECK(disc_track->track == 3);
     CHECK(disc_track->title == "Hey There");
 
-    auto discography_track = probe_media_path(
-        "/Music/A Band Called Venture Discography @ 320 (8 Albums)(RAP)(by dragan09)/1990 - Peoples "
-        "Intuitive Journeys And The Road/16 Can I Toss It_ (Extended Bollerho.mp3",
-        fake);
+    auto discography_track =
+        probe_media_path("/Music/A Band Called Venture Discography @ 320 (8 Albums)(RAP)(by "
+                         "dragan09)/1990 - Peoples "
+                         "Intuitive Journeys And The Road/16 Can I Toss It_ (Extended Bollerho.mp3",
+                         fake);
     REQUIRE(discography_track.has_value());
     CHECK(discography_track->artist == "A Band Called Venture");
     CHECK(discography_track->album == "Peoples Intuitive Journeys And The Road");
@@ -3763,8 +3765,8 @@ MACHA_TEST("hydration_catalogue", test_ingest_plans_destinations_and_imports_fil
     auto& fs = node.filesystem();
     node.mkdir("/Movies");
     node.mkdir("/Movies/The Lunarian (2015)");
-    fs.create_file("/Movies/The Lunarian (2015)/The.Lunarian.2015.EXTENDED.1080p.mkv", 0644, getuid(),
-                   getgid());
+    fs.create_file("/Movies/The Lunarian (2015)/The.Lunarian.2015.EXTENDED.1080p.mkv", 0644,
+                   getuid(), getgid());
 
     const auto external = node.path() / "external-import";
     const auto media = write_host_file(external / "Queue Test Movie 2024.mkv", pattern(512 * 1024));
@@ -4669,10 +4671,11 @@ MACHA_TEST("hydration_catalogue", test_a_files_actions_work_on_a_failed_job) {
 }
 
 MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_series) {
-    // A file in an extras folder of a title that has episodes goes under that
-    // series, keeping its folders below the title, and is not sent to the
-    // catalogue as a movie. A film's extras, and a title with no episodes, are
-    // not this rule's.
+    // A file in an extras folder goes under its title, keeping its folders
+    // below the title, and is never sent to the catalogue as a film of its own:
+    // under the series whose episodes came with it; else under the film of the
+    // same import in the folder above it; else under a show the library already
+    // has by that folder's name; else under that name read as a film.
     CatalogueNode node("ingest-extras", [](Config& config) {
         config.catalogue.scanner.tv.enabled = true;
         config.catalogue.scanner.tv.roots = {"/TV"};
@@ -4697,13 +4700,23 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_se
     (void)write_host_file(single / "Solo Show S01E01.mkv", pattern(4096, 10));
     (void)write_host_file(single / "Extras/Making Of Solo.mkv", pattern(4096, 11));
 
+    // Extras alone, of shows the library already has: one import of the show's
+    // folder, one of its Extras folder itself.
+    node.mkdir("/TV/Kept Show");
+    node.mkdir("/TV/Rooted Show");
+    const auto kept = node.path() / "Kept Show (2018)";
+    (void)write_host_file(kept / "Extras/Interview.mkv", pattern(4096, 12));
+    const auto rooted = node.path() / "Rooted Show" / "Extras";
+    (void)write_host_file(rooted / "Commentary.mkv", pattern(4096, 13));
+
     IngestConfig config;
     config.enabled = true;
     config.staging_path = node.path() / "staging";
-    config.source_roots = {library, single};
+    config.source_roots = {library, single, kept, rooted};
     IngestManager ingest(node.node(), node.filesystem(), node.hints(), config);
     ingest.start();
-    const auto ids = std::vector{ingest.submit_path(library), ingest.submit_path(single)};
+    const auto ids = std::vector{ingest.submit_path(library), ingest.submit_path(single),
+                                 ingest.submit_path(kept), ingest.submit_path(rooted)};
     REQUIRE(wait_until([&] { return all_imports_copied(ingest, ids); }, 60s));
 
     std::vector<IngestFileProgress> files;
@@ -4742,11 +4755,28 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_se
     CHECK(file_at("Solo Show/Extras/Making Of Solo.mkv").destination_path ==
           solo + "/Extras/Making Of Solo.mkv");
 
-    CHECK(file_at("A Film (2015)/Featurettes/Making Of The Film.mkv")
-              .destination_path.starts_with("/Movies/"));
-    CHECK(file_at("A Film (2015)/Featurettes/Making Of The Film.mkv").catalogue_candidate);
-    CHECK(file_at("Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv")
-              .destination_path.starts_with("/Movies/"));
+    // A film's extras go under the film's own folder.
+    const auto film =
+        std::filesystem::path(file_at("A Film (2015)/A Film (2015).mkv").destination_path)
+            .parent_path()
+            .string();
+    CHECK(film.starts_with("/Movies/"));
+    CHECK(file_at("A Film (2015)/Featurettes/Making Of The Film.mkv").destination_path ==
+          film + "/Featurettes/Making Of The Film.mkv");
+    CHECK(!file_at("A Film (2015)/Featurettes/Making Of The Film.mkv").catalogue_candidate);
+    CHECK(file_at("A Film (2015)/A Film (2015).mkv").catalogue_candidate);
+
+    // A title neither a show nor a film of the import: its name, as a film.
+    CHECK(file_at("Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv").destination_path ==
+          "/Movies/Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv");
+    CHECK(!file_at("Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv").catalogue_candidate);
+
+    // Shows the library has, with no episodes in the import.
+    CHECK(file_at("Kept Show (2018)/Extras/Interview.mkv").destination_path ==
+          "/TV/Kept Show/Extras/Interview.mkv");
+    CHECK(!file_at("Kept Show (2018)/Extras/Interview.mkv").catalogue_candidate);
+    CHECK(file_at("Rooted Show/Extras/Commentary.mkv").destination_path ==
+          "/TV/Rooted Show/Extras/Commentary.mkv");
     ingest.stop();
 }
 
@@ -7176,8 +7206,8 @@ MACHA_TEST("hydration_catalogue",
     REQUIRE(by_author.status == 200);
     CHECK((ids(by_author) ==
            std::set<std::string>{"book:isbn:9780552134620", "book:fair-portents:neil-garrow"}));
-    auto by_series =
-        call("GET", "/api/v1/catalogue/items", {{"type", "book"}, {"series", "series:harbour-guard"}});
+    auto by_series = call("GET", "/api/v1/catalogue/items",
+                          {{"type", "book"}, {"series", "series:harbour-guard"}});
     REQUIRE(by_series.status == 200);
     CHECK((ids(by_series) == std::set<std::string>{"book:isbn:9780552134620"}));
     auto searched = call("GET", "/api/v1/catalogue/search",
@@ -7395,7 +7425,8 @@ MACHA_FAST_TEST("hydration_catalogue",
     CHECK(local->artwork.empty());
     MediaProbe no_isbn = probe;
     no_isbn.isbn.reset();
-    CHECK(book_match_from_probe(no_isbn)->items.back().id == "book:lanterns-lanterns:tessa-pembrooke");
+    CHECK(book_match_from_probe(no_isbn)->items.back().id ==
+          "book:lanterns-lanterns:tessa-pembrooke");
 }
 
 MACHA_TEST("hydration_catalogue",
@@ -7438,8 +7469,7 @@ MACHA_TEST("hydration_catalogue",
         R"(<dc:title>Hob</dc:title><dc:creator opf:role="aut">Tessa Pembrooke</dc:creator>)"
         R"(<meta name="calibre:series" content="Fenmoor"/><meta name="calibre:series_index" content="4"/>)"
         R"(</metadata></package>)";
-    (void)node.write("/Books/Tessa Pembrooke/Hob (12)/metadata.opf",
-                     Bytes(opf.begin(), opf.end()));
+    (void)node.write("/Books/Tessa Pembrooke/Hob (12)/metadata.opf", Bytes(opf.begin(), opf.end()));
     const std::string hand = "/Books/Hand/Someone/Hand - Someone.pdf";
     const auto hand_id = node.write(hand, pattern(4096, 5));
 
@@ -7688,7 +7718,8 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_book_under_its_first_autho
     CHECK((destinations ==
            std::set<std::string>{"/Books/Tessa Pembrooke/Lanterns! Lanterns!/lanterns.epub",
                                  "/Books/Neil Garrow/Elsewhen/Neil Garrow - Elsewhen.pdf"}));
-    CHECK(fs.getattr("/Books/Tessa Pembrooke/Lanterns! Lanterns!/lanterns.epub").size == text.size());
+    CHECK(fs.getattr("/Books/Tessa Pembrooke/Lanterns! Lanterns!/lanterns.epub").size ==
+          text.size());
     ingest.stop();
 }
 

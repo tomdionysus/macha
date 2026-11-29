@@ -166,8 +166,10 @@ directory (`ingest.cpp:405`); `admit_deferred` scans every inode
 - **The classifier and matcher, from the diskA clean-up** (the maintainer, 2026-11-24: greatly improve them; 0.96.1
   did the first part). On live-a the import's gaps were filled by scripts (`build/diska-audit/`: `tv_parse.py`,
   `tv_match.py`, `tv_plan.py`, `music_match.py`), which show what the code must do itself. Left:
-  - **Extras** (the maintainer: kept, always under their show or film, never a film of their own): an extras folder
-    whose title's episodes are not in the same import is filed as a film today.
+  - **Extras:** done on `feature/match-fixes` (2026-11-29): with no series of its import, an extra goes under the
+    film of the same import beside it, else a show the library has by its title folder's name, else that name as a
+    film; never catalogued. Left: an extras folder whose show is in neither the import nor the library is filed as
+    that title's film folder.
   - **Category:** films filed under a show (`Star Voyage (2009)` in the TNG folder, Clubhouse under `/TV`); an
     episode name or a season folder means TV.
   - **Filing:** every episode to `/TV/<Show>/Season NN/`; seen instead: the file name used as the show folder,
