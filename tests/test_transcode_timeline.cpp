@@ -9,6 +9,7 @@
 
 #include "test_backend_support.hpp"
 
+#include "media/fingerprint_alignment.hpp"
 #include "media/media_engine.hpp"
 
 extern "C" {
@@ -1071,6 +1072,123 @@ RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
 }
 
 } // namespace
+
+namespace {
+
+// A mono 16-bit WAV of `samples` at `rate`.
+Bytes wav_bytes(const std::vector<int16_t>& samples, uint32_t rate) {
+    Bytes out;
+    const auto put = [&](uint32_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i)
+            out.push_back(static_cast<uint8_t>(value >> (8 * i)));
+    };
+    const auto data_bytes = static_cast<uint32_t>(samples.size() * 2);
+    out.insert(out.end(), {'R', 'I', 'F', 'F'});
+    put(36 + data_bytes, 4);
+    out.insert(out.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+    put(16, 4);
+    put(1, 2); // PCM
+    put(1, 2); // mono
+    put(rate, 4);
+    put(rate * 2, 4);
+    put(2, 2);
+    put(16, 2);
+    out.insert(out.end(), {'d', 'a', 't', 'a'});
+    put(data_bytes, 4);
+    for (const auto sample : samples)
+        put(static_cast<uint16_t>(sample), 2);
+    return out;
+}
+
+// A run of notes, a quarter second each, chosen by `seed`: audio whose chroma
+// changes as music does, the same every time for the same seed.
+std::vector<int16_t> notes(uint64_t seed, double seconds, uint32_t rate) {
+    std::vector<int16_t> out;
+    const auto note_samples = static_cast<size_t>(rate / 4);
+    const auto count = static_cast<size_t>(seconds * 4);
+    for (size_t n = 0; n < count; ++n) {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        const double frequency = 220.0 * std::pow(2.0, static_cast<double>(seed % 24) / 12.0);
+        for (size_t i = 0; i < note_samples; ++i) {
+            const double t = static_cast<double>(i) / rate;
+            const double v = 0.4 * std::sin(2 * M_PI * frequency * t) +
+                             0.2 * std::sin(2 * M_PI * frequency * 1.5 * t);
+            out.push_back(static_cast<int16_t>(v * 32767 * 0.8));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+MACHA_HEAVY_TEST("transcode_timeline", test_episodes_sharing_an_intro_fingerprint_to_it) {
+    // Episodes of a season whose cold opens differ in length before the same 20 s
+    // intro: each one's fingerprint finds the intro where it lies, within a
+    // second, and a little short of its length (the words at its edges depend on
+    // the audio around it); an episode without it finds nothing.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    constexpr uint32_t rate = 22050;
+    const auto intro = notes(0x1234567, 20.0, rate);
+    const std::vector<double> cold_opens{5.0, 0.0, 12.0, 30.0};
+    std::vector<Bytes> clips;
+    for (size_t e = 0; e < cold_opens.size(); ++e) {
+        auto samples = notes(0xabc0 + e, cold_opens[e], rate);
+        samples.insert(samples.end(), intro.begin(), intro.end());
+        const auto tail = notes(0xdef0 + e, 40.0, rate);
+        samples.insert(samples.end(), tail.begin(), tail.end());
+        clips.push_back(wav_bytes(samples, rate));
+    }
+    clips.push_back(wav_bytes(notes(0x777, 90.0, rate), rate));
+
+    std::vector<AudioFingerprint> season;
+    double item_ms = 0;
+    for (size_t e = 0; e < clips.size(); ++e) {
+        Synthesized clip;
+        clip.bytes = clips[e];
+        auto source = memory_source(clip, "macha:fingerprint-" + std::to_string(e));
+        source.logical_path = "/TV/Show/Season 01/Show S01E0" + std::to_string(e + 1) + ".wav";
+        const auto fingerprint = engine->audio_fingerprint(source, 0, 600'000);
+        if (!fingerprint) {
+            std::cout << "skipped: this build has no Chromaprint\n";
+            return;
+        }
+        CHECK(fingerprint->start_ms == 0);
+        item_ms = fingerprint->item_ms;
+        season.push_back(fingerprint->words);
+    }
+    REQUIRE(item_ms > 100.0);
+    REQUIRE(item_ms < 150.0);
+    const auto min_items = static_cast<size_t>(15'000 / item_ms);
+    const auto ranges = season_shared_ranges(season, min_items);
+    for (size_t e = 0; e < cold_opens.size(); ++e) {
+        REQUIRE(ranges[e].has_value());
+        const double start_s = ranges[e]->start * item_ms / 1000.0;
+        const double length_s = ranges[e]->length * item_ms / 1000.0;
+        std::cout << "episode " << e + 1 << ": intro at " << start_s << " s for " << length_s
+                  << " s (cold open " << cold_opens[e] << " s)\n";
+        CHECK(std::fabs(start_s - cold_opens[e]) <= 1.0);
+        CHECK(std::fabs(length_s - 20.0) <= 2.0);
+    }
+    CHECK(!ranges[4].has_value());
+
+    // A window later in a file starts where its first fed audio lay.
+    Synthesized later;
+    later.bytes = clips[3];
+    const auto window =
+        engine->audio_fingerprint(memory_source(later, "macha:fingerprint-window"), 30'000, 20'000);
+    REQUIRE(window.has_value());
+    CHECK(std::llabs(window->start_ms - 30'000) <= 100);
+    // Chromaprint's filters span several items, so a window yields a little less
+    // than its length in words.
+    const double covered_ms = static_cast<double>(window->words.size()) * window->item_ms;
+    std::cout << "a 20 s window: " << window->words.size() << " words, " << covered_ms << " ms\n";
+    CHECK(covered_ms >= 16'000.0);
+    CHECK(covered_ms <= 20'200.0);
+}
 
 MACHA_TEST("media_engine",
            test_a_remux_copies_every_packet_into_fragments_cut_at_planned_keyframes) {

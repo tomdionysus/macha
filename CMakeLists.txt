@@ -212,6 +212,18 @@ endif()
 pkg_check_modules(LIBAV QUIET IMPORTED_TARGET
     libavformat>=60 libavcodec>=60 libavutil>=58 libswscale>=7 libswresample>=4)
 
+# Audio fingerprints, for the intros and credits a season shares. Optional: Debian's
+# libavformat already links the library; without it the engine fingerprints
+# nothing and skip segments come from chapters alone.
+pkg_check_modules(CHROMAPRINT QUIET IMPORTED_TARGET libchromaprint>=1.4)
+function(macha_link_media_engine target)
+    target_link_libraries(${target} PRIVATE PkgConfig::LIBAV)
+    if(TARGET PkgConfig::CHROMAPRINT)
+        target_link_libraries(${target} PRIVATE PkgConfig::CHROMAPRINT)
+        target_compile_definitions(${target} PRIVATE MACHA_HAVE_CHROMAPRINT=1)
+    endif()
+endfunction()
+
 # BitTorrent acquisition is optional at build time. Prefer libtorrent's native
 # CMake package: it carries the exact compile definitions and transitive Boost,
 # OpenSSL and platform-framework requirements used to build the installed
@@ -456,7 +468,8 @@ if(MACHA_BUILD_SERVER)
         src/media/media_engine.cpp
         src/media/media_metadata_ffmpeg.cpp
         src/service/service_config.cpp)
-    target_link_libraries(macha PRIVATE macha_core ${MACHA_YAML_TARGET} PkgConfig::LIBAV)
+    target_link_libraries(macha PRIVATE macha_core ${MACHA_YAML_TARGET})
+    macha_link_media_engine(macha)
     set_target_properties(macha PROPERTIES
         INSTALL_RPATH "${MACHA_RPATH_ORIGIN}/${MACHA_BINDIR_TO_PRIVATE_LIBDIR}"
         BUILD_WITH_INSTALL_RPATH FALSE)
@@ -696,8 +709,8 @@ if(MACHA_BUILD_TESTS)
             src/media/ffmpeg_log.cpp
             src/media/media_engine.cpp
             src/media/media_metadata_ffmpeg.cpp)
-        target_link_libraries(macha-tests-runtime PRIVATE
-            macha_core ${MACHA_YAML_TARGET} PkgConfig::LIBAV)
+        target_link_libraries(macha-tests-runtime PRIVATE macha_core ${MACHA_YAML_TARGET})
+        macha_link_media_engine(macha-tests-runtime)
         target_compile_definitions(macha-tests-runtime PRIVATE
             MACHA_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
         if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
