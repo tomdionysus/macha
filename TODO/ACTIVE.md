@@ -27,7 +27,8 @@ hold the old-to-new maps.
 ## Now, in order
 
 1. **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
-   release later). Four branches merged onto the port head, each green alone:
+   release later). Four branches merged onto the port head, green alone and together (suites 590 / 30 / 21,
+   2026-11-29):
    - `feature/copied-video-plan`: found-issue 24, the stutters and slips (plan by video transform, plan
      `2026-11-29-copied-video-plan-fix-plan.md`), and every fragment opening on a sync sample (the interleaver
      drained at each cut);
