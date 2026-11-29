@@ -200,6 +200,14 @@ Ordered by what they cost a user.
     and drop them at the last close**; after the match fixes. The profile's other large users went to their
     sessions with the mechanism: Dagda (`LocalStore::list()` from the availability survey, 184 MB; repair's
     concatenated lack lists, about 120 MB) and Dannan (the assembler joining very large messages, 103 MB).
+24. **Copied video on a transcode session drifts from its playlist without bound** (run: a viewer's stutters and
+    slips on live-b, 2026-11-28; reproduced there 2026-11-29). With audio transcoded and video copied the session's
+    mode is `transcode`, and `reseek_hls_vod` (`media_engine_common.cpp:59`) gives every seek and every later
+    session for the same media the encoder's fixed 4 s grid, while `FragmentCuts` cuts the copied video on the
+    source's keyframes. Once a GOP longer than 4 s puts the cut time behind, every keyframe is a cut: the media was
+    340 s ahead of the playlist by fragment 190, and the playlist promises fragments never produced. Delivery was not
+    involved (segments answered in 0 to 2 ms, the fetch cadence exact). The fix:
+    `2026-11-29-copied-video-plan-fix-plan.md`.
 
 ## The live cluster
 

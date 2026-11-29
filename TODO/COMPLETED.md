@@ -1,6 +1,20 @@
 # Completed and tested
 
-Last updated: 2026-11-24. Documents named below without a path are in `archive/`.
+Last updated: 2026-11-29. Documents named below without a path are in `archive/`.
+
+## 2026-11-24 to 11-29 -- 0.96.2, the heap profile, the history purge, a playback diagnosis (`port/dannan-dagda`)
+
+- 0.96.2 (`9e14c4a4`): glibc's own account of the heap in the observation log (`allocator_*` gauges); live on all
+  three nodes from 2026-11-24 19:35Z. It showed 630 to 990 MiB of live heap no gauge counted, not fragmentation.
+- The heap profile (heaptrack on live-c, 2026-11-25): the FUSE frontend's doubled extent lists, 181 MB of a 793 MB
+  peak (found-issue 23, fix chosen); the other large users sent to Dagda and Dannan with the mechanism.
+- The history purge (2026-11-25, the maintainer: no copyrightable material): all 1,148 commits and 180 tags
+  rewritten with invented titles, names and metadata, binary fixtures rebuilt (`lanterns.epub`,
+  `cup-full-of-ink.mobi`); the rewritten tree built and passed 586 / 28 / 21 on a Pi; a scan of every blob and
+  message found no real name left (a public-domain play excepted); force-pushed. Backup bundle and old-to-new maps
+  with the maintainer.
+- The stutters and slips a viewer reported on live-b (2026-11-28) traced to copied video planned as a transcode
+  (found-issue 24), with delivery, the uplink and live-b's undervoltage ruled out by its logs; plan written.
 
 ## 2026-11-22 to 11-24 -- 0.95.2 to 0.96.1, the diskA clean-up, a third live node (`port/dannan-dagda`)
 
@@ -13,7 +27,7 @@ Last updated: 2026-11-24. Documents named below without a path are in `archive/`
   envelope was taken out again (held for Core, `CLIENT-CONTRACTS.md`).
 - 0.96.0: repinned onto Dannan 0.11.1 and Dagda 0.4.0 (repair's transfer buffers from Dannan's pool, bounded at a
   third of the retained-memory budget).
-- 0.96.1 (`370170d2`, from `feature/classifier`): `Season N Episode NN` and `S01 - E02` are episodes; running numbers
+- 0.96.1 (`e3462962`, from `feature/classifier`): `Season N Episode NN` and `S01 - E02` are episodes; running numbers
   before a series dropped; bundle folder names cleaned; a span of years dated by its first; an extras folder never
   names a series. Suite 584/584.
 - The diskA audit and import on live-a: 13,791 media files audited; the missing imported; samples, trailers and
