@@ -4,6 +4,13 @@ Contracts settled with the client sessions (from 2026-09-13), kept here
 because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
+**A release from `feature/skip-segments` (not yet announced; an API addition, announce before it ships).**
+`GET /api/v1/catalogue/media/{media_id}/segments` answers `{"status": "ok", "media_id", "segments": [{kind,
+start_ms, end_ms, source}]}`: `kind` `intro` | `recap` | `credits` | `preview`, `source` `chapter` for now
+(`fingerprint` and `manual` follow). An empty list when none; media it cannot place answers as `/profile` does,
+`422 segments_not_applicable` for a book. Served `no-cache`. `/profile`'s `schema_version` becomes 4 (it stores
+the container's chapters); profiles of schema 3 regenerate on next playback, as before. Additive.
+
 **Held until announced (the maintainer, 2026-11-23: change it, announce first; built as 0.95.7, then taken out
 of 0.95.9 so the fixes could ship).** Every `/api/v1/catalogue` route, and the `404 not_found` for an `/api/v1`
 path no route claims, answers errors in the common envelope `{"status": code, "error": {"code", "message",

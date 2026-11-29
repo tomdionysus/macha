@@ -43,8 +43,14 @@ GET /api/v1/catalogue/media/{media_id}/segments
 
 | Phase | Delivers | Main tests |
 |---|---|---|
-| 1 | Segment storage, the `/segments` route, chapter segments | title mapping; storage round trip; route answers |
+| 1 | The `/segments` route, chapter segments (**done on `feature/skip-segments`, 2026-11-29**) | title mapping; route answers |
 | 2 | Chromaprint (new direct dependency); season matching for intros | alignment on synthetic fingerprints, exhaustive; generated clips sharing an intro |
 | 3 | Credits by fingerprint; the "up next" point | as phase 2, at the end |
 | 4 | Manual overrides on the manage API | precedence; roles |
 | 5 | Film credits heuristic (optional) | after measuring 1 to 4 on the real library |
+
+**Phase 1 as built (2026-11-29):** chapter segments are derived from the stored profile (schema 4 keeps the
+chapters) on each request, not stored again: a second copy of derived data would be a second definition. The
+shard map beside `media_profiles` arrives with phase 2, whose fingerprint segments are the first that cannot be
+derived from the profile. A chapter names a segment by its title from the first word, with at most a qualifier
+after, so "The Opening Move" is a chapter of the story; `OP` and `ED` only as the whole title.

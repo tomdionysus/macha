@@ -413,7 +413,8 @@ std::vector<MediaChapter> probe_chapters(const AVFormatContext* format) {
         item.end_ms = av_rescale_q(chapter->end, chapter->time_base, AVRational{1, 1000});
         if (item.start_ms < 0 || item.end_ms <= item.start_ms)
             continue;
-        if (const auto* tag = av_dict_get(chapter->metadata, "title", nullptr, 0); tag && tag->value)
+        if (const auto* tag = av_dict_get(chapter->metadata, "title", nullptr, 0);
+            tag && tag->value)
             item.title = tag->value;
         out.push_back(std::move(item));
     }
