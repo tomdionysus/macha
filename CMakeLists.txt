@@ -329,6 +329,7 @@ set(MACHA_CORE_SOURCES
     src/media/media_segments.cpp
     src/media/media_timestamps.cpp
     src/media/media_vod.cpp
+    src/media/fingerprint_alignment.cpp
     src/media/subtitle_text.cpp
     src/media/media_containers.cpp
     src/media/media_engine_common.cpp
