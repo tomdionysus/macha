@@ -380,7 +380,18 @@ struct FuseFrontend::State {
         mutable IoMutex mutex;
         // Set before the inode is shared.
         uint64_t id{};
+        // The committed content. Its extent list is held only while the inode is
+        // in use (open, dirty, publishing or awaiting confirmation); idle, it is
+        // dropped and loaded again from the namespace view when next needed. The
+        // fingerprint and count stand for the list meanwhile.
         FsEntry base MACHA_GUARDED_BY(mutex);
+        bool base_extents_held MACHA_GUARDED_BY(mutex){true};
+        // Whether the namespace view can supply the list again: false for a base
+        // recovered from the journal alone, whose list is then never dropped.
+        bool base_reloadable MACHA_GUARDED_BY(mutex){};
+        uint64_t base_extents_fingerprint MACHA_GUARDED_BY(mutex){};
+        size_t base_extent_count MACHA_GUARDED_BY(mutex){};
+        // What callers see: attributes only, never extents.
         FsEntry visible MACHA_GUARDED_BY(mutex);
         std::string current_path MACHA_GUARDED_BY(mutex);
         std::optional<std::string> published_path MACHA_GUARDED_BY(mutex);
@@ -887,6 +898,10 @@ struct FuseFrontend::State {
     std::atomic_uint64_t journal_recovery_quarantined_bytes{};
     std::atomic_uint64_t recovery_dropped_operations{};
     std::atomic_uint64_t publications_abandoned{};
+    // Idle inodes hold no extent list: how often one was loaded for use and
+    // dropped again.
+    std::atomic_uint64_t extent_lists_loaded{};
+    std::atomic_uint64_t extent_lists_released{};
     // Earliest backed-off inode due time (steady-clock ns; 0 = none); the idle
     // data loop sleeps to it.
     std::atomic<int64_t> deferred_retry_due_ns{0};
@@ -1733,7 +1748,7 @@ struct FuseFrontend::State {
         payload.u8(inode->published_path ? 1 : 0);
         if (const auto published = inode->published_path)
             payload.string(*published);
-        encode_fuse_entry(payload, inode->base);
+        encode_fuse_entry(payload, journal_base_locked(*inode));
         encode_fuse_entry(payload, inode->visible);
         payload.u64(inode->namespace_sequence);
         payload.u64(inode->next_data_sequence);
@@ -2615,6 +2630,133 @@ struct FuseFrontend::State {
         return ids;
     }
 
+    // Stands for an extent list while it is not held: equal lists, equal
+    // fingerprints. Empty is 0, an inode's starting value.
+    static uint64_t extents_fingerprint(const std::vector<ExtentRef>& extents) {
+        if (extents.empty())
+            return 0;
+        uint64_t hash = 0xcbf29ce484222325ULL;
+        const auto mix = [&hash](const void* data, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            for (size_t i = 0; i < size; ++i) {
+                hash ^= bytes[i];
+                hash *= 0x100000001b3ULL;
+            }
+        };
+        for (const auto& extent : extents) {
+            mix(&extent.offset, sizeof extent.offset);
+            mix(&extent.length, sizeof extent.length);
+            mix(extent.id.bytes.data(), extent.id.bytes.size());
+            const uint8_t hole = extent.hole ? 1 : 0;
+            mix(&hole, sizeof hole);
+        }
+        return hash;
+    }
+
+    // An entry's attributes, without copying its extent list.
+    static FsEntry attributes_of(const FsEntry& entry) {
+        FsEntry out;
+        out.type = entry.type;
+        out.mode = entry.mode;
+        out.uid = entry.uid;
+        out.gid = entry.gid;
+        out.size = entry.size;
+        out.ctime_ns = entry.ctime_ns;
+        out.mtime_ns = entry.mtime_ns;
+        out.version = entry.version;
+        out.provenance = entry.provenance;
+        return out;
+    }
+
+    static bool inode_in_use_locked(const Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        return inode.open_handles != 0 || !inode.data_ops.empty() ||
+               inode.durability_pending != 0 || inode.unconfirmed_data_entry || inode.data_queued ||
+               inode.data_running || inode.data_enqueue_pending || inode.data_deferred ||
+               inode.data_publication;
+    }
+
+    // Whether `entry` holds the inode's committed content, extents compared by
+    // fingerprint when the list is not held.
+    static bool same_base_content_locked(const Inode& inode, const FsEntry& entry)
+        MACHA_REQUIRES(inode.mutex) {
+        if (inode.base.type != entry.type || inode.base.size != entry.size)
+            return false;
+        if (inode.base_extents_held)
+            return inode.base.extents == entry.extents;
+        return inode.base_extent_count == entry.extents.size() &&
+               inode.base_extents_fingerprint == extents_fingerprint(entry.extents);
+    }
+
+    // The inode takes `entry` as its committed content; an idle inode keeps only
+    // its attributes and the list's fingerprint, unless the namespace view
+    // cannot supply the list again (`reloadable` false).
+    static void set_base_locked(Inode& inode, const FsEntry& entry, bool reloadable = true)
+        MACHA_REQUIRES(inode.mutex) {
+        inode.base_extents_fingerprint = extents_fingerprint(entry.extents);
+        inode.base_extent_count = entry.extents.size();
+        inode.base_reloadable = reloadable;
+        if (!reloadable || entry.extents.empty() || inode_in_use_locked(inode)) {
+            inode.base = entry;
+            inode.base_extents_held = true;
+            return;
+        }
+        inode.base = attributes_of(entry);
+        inode.base_extents_held = false;
+    }
+
+    // Drops the extent list once nothing needs it.
+    void release_base_extents_if_idle_locked(Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        if (!inode.base_extents_held || !inode.base_reloadable || !inode.published_path ||
+            inode.base.extents.empty() || inode_in_use_locked(inode))
+            return;
+        std::vector<ExtentRef>{}.swap(inode.base.extents);
+        inode.base_extents_held = false;
+        extent_lists_released.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Loads the extent list for use from the accepted namespace view. A view
+    // holding other content at the inode's path holds newer content, which the
+    // idle inode adopts as a namespace refresh would.
+    void hold_base_extents_locked(Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        if (inode.base_extents_held)
+            return;
+        const auto path = inode.published_path;
+        if (!path)
+            throw FsError(ENOENT, "FUSE file is no longer in the namespace");
+        std::optional<FsEntry> entry;
+        if (auto view = fs.available_snapshot_view())
+            entry = snapshot_entry(*view->snapshot, fs.namespace_nodes(), *path);
+        if (!entry || entry->type != inode.base.type)
+            throw FsError(ENOENT, "FUSE file is no longer in the namespace");
+        if (!same_base_content_locked(inode, *entry)) {
+            inode.visible = attributes_of(*entry);
+            inode.admitted_size = entry->size;
+        }
+        inode.base_extents_fingerprint = extents_fingerprint(entry->extents);
+        inode.base_extent_count = entry->extents.size();
+        inode.base = std::move(*entry);
+        inode.base_extents_held = true;
+        inode.base_reloadable = true;
+        extent_lists_loaded.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // The base a journal descriptor records: with its extents, which recovery
+    // may publish from. An idle inode's list is fetched for the record and not
+    // kept; if the view no longer holds its content (the file left or changed
+    // under it), the record carries attributes only and recovery reads the view.
+    FsEntry journal_base_locked(const Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        if (inode.base_extents_held || !inode.published_path)
+            return inode.base;
+        auto out = inode.base;
+        if (auto view = fs.available_snapshot_view()) {
+            auto entry =
+                snapshot_entry(*view->snapshot, fs.namespace_nodes(), *inode.published_path);
+            if (entry && same_base_content_locked(inode, *entry))
+                out.extents = std::move(entry->extents);
+        }
+        return out;
+    }
+
     void note_inode_inserted_locked() MACHA_REQUIRES(namespace_mutex) {
         const auto current = inode_count.fetch_add(1, std::memory_order_relaxed) + 1;
         auto peak = peak_inode_count.load(std::memory_order_relaxed);
@@ -3090,7 +3232,7 @@ struct FuseFrontend::State {
                     found->second->published_path = op.from;
                     if (snapshot) {
                         if (auto entry = snapshot_entry(*snapshot, fs.namespace_nodes(), op.from))
-                            found->second->base = *entry;
+                            set_base_locked(*found->second, *entry);
                     }
                 }
             }
@@ -3529,6 +3671,7 @@ struct FuseFrontend::State {
             refresh_retained_owners_locked(*inode);
             if (inode->data_ops.empty())
                 spool_clean = retire_spool_locked(*inode);
+            release_base_extents_if_idle_locked(*inode);
         }
         if (journal_idle && spool_clean)
             reset_journal_if_idle();
@@ -3628,6 +3771,7 @@ struct FuseFrontend::State {
                         std::max(inode->published_data_sequence, snapshot.target_sequence);
                     if (inode->data_ops.empty() && !inode->durability_pending)
                         spool_clean = retire_spool_locked(*inode);
+                    release_base_extents_if_idle_locked(*inode);
                 }
                 if (journal_idle && spool_clean)
                     reset_journal_if_idle();
@@ -3829,7 +3973,7 @@ struct FuseFrontend::State {
             Lock lock(inode->mutex);
             if (published_dot)
                 inode->published_dot = *published_dot;
-            inode->base = committed;
+            set_base_locked(*inode, committed);
             inode->published_data_sequence =
                 std::max(inode->published_data_sequence, snapshot.target_sequence);
             inode->unconfirmed_data_sequence = snapshot.target_sequence;
@@ -4262,6 +4406,7 @@ struct FuseFrontend::State {
                            !inode->unconfirmed_data_entry) {
                     inode->data_deferred = true;
                 }
+                release_base_extents_if_idle_locked(*inode);
             }
             {
                 Lock lock(data_queue_mutex);
@@ -4778,8 +4923,8 @@ struct FuseFrontend::State {
                                          auto inode = std::make_shared<Inode>();
                                          Lock inode_lock(inode->mutex);
                                          inode->id = path == "/" ? 1 : next_inode++;
-                                         inode->base = entry;
-                                         inode->visible = entry;
+                                         set_base_locked(*inode, entry);
+                                         inode->visible = attributes_of(entry);
                                          inode->current_path = path;
                                          inode->published_path = path;
                                          paths[key] = inode;
@@ -4805,10 +4950,12 @@ struct FuseFrontend::State {
                 std::optional<FsEntry> committed;
                 if (rpaths.published)
                     committed = snapshot_entry(snapshot, fs.namespace_nodes(), *rpaths.published);
-                inode->base = committed ? *committed : descriptor.base;
-                inode->visible = inode->base;
+                // A base only the journal holds cannot be loaded again.
+                set_base_locked(*inode, committed ? *committed : descriptor.base,
+                                committed.has_value());
+                inode->visible = attributes_of(inode->base);
                 if (!committed && descriptor.visible.type == inode->base.type)
-                    inode->visible = descriptor.visible;
+                    inode->visible = attributes_of(descriptor.visible);
                 auto operations = recovery.data_ops.find(id);
                 const auto done = recovery.data_done[id];
                 if (operations != recovery.data_ops.end()) {
@@ -4843,7 +4990,7 @@ struct FuseFrontend::State {
                     inode->published_data_sequence = published->second.first;
                     inode->unconfirmed_data_sequence = published->second.first;
                     inode->unconfirmed_data_entry = published->second.second;
-                    inode->base = published->second.second;
+                    set_base_locked(*inode, published->second.second, false);
                 } else {
                     inode->published_data_sequence = done;
                 }
@@ -5046,9 +5193,9 @@ struct FuseFrontend::State {
             if (path) {
                 auto entry = snapshot_entry(snapshot, fs.namespace_nodes(), *path);
                 if (entry)
-                    inode->base = *entry;
+                    set_base_locked(*inode, *entry);
             } else {
-                inode->base = expected;
+                set_base_locked(*inode, expected, false);
             }
             inode->data_ops.erase(
                 std::remove_if(inode->data_ops.begin(), inode->data_ops.end(),
@@ -5068,6 +5215,7 @@ struct FuseFrontend::State {
             more = inode->requested_data_sequence > inode->published_data_sequence;
             if (more)
                 inode->data_deferred = true;
+            release_base_extents_if_idle_locked(*inode);
         }
         if (journal_idle && spool_clean)
             reset_journal_if_idle();
@@ -5213,8 +5361,8 @@ struct FuseFrontend::State {
                     auto inode = std::make_shared<Inode>();
                     Lock inode_lock(inode->mutex);
                     inode->id = path == "/" ? 1 : next_inode++;
-                    inode->base = entry;
-                    inode->visible = entry;
+                    set_base_locked(*inode, entry);
+                    inode->visible = attributes_of(entry);
                     inode->current_path = path;
                     inode->published_path = path;
                     paths[key] = inode;
@@ -5241,7 +5389,7 @@ struct FuseFrontend::State {
                     deferred_adoptions.insert(path);
                     return;
                 }
-                const bool content_changed = !same_file_content(inode->base, entry);
+                const bool content_changed = !same_base_content_locked(*inode, entry);
                 // Snapshots carry no stable inode id. A dirty or open inode whose
                 // path now holds replacement content is detached, so old writes
                 // cannot commit into the new file. For an open read-only inode,
@@ -5258,8 +5406,8 @@ struct FuseFrontend::State {
                     auto replacement = std::make_shared<Inode>();
                     Lock replacement_lock(replacement->mutex);
                     replacement->id = next_inode++;
-                    replacement->base = entry;
-                    replacement->visible = entry;
+                    set_base_locked(*replacement, entry);
+                    replacement->visible = attributes_of(entry);
                     replacement->current_path = path;
                     replacement->published_path = path;
                     found->second = replacement;
@@ -5270,8 +5418,8 @@ struct FuseFrontend::State {
                 inode->published_path = path;
                 if (inode->data_ops.empty() && !inode->durability_pending &&
                     !inode->unconfirmed_data_entry) {
-                    inode->base = entry;
-                    inode->visible = entry;
+                    set_base_locked(*inode, entry);
+                    inode->visible = attributes_of(entry);
                     inode->admitted_size = entry.size;
                 }
             };
@@ -6020,6 +6168,8 @@ FuseOpenHandle FuseFrontend::open(std::string_view path, bool readable, bool wri
             inode->visible.ctime_ns = now;
             inode->admitted_size = 0;
         }
+        // Reads need the extent list; an idle file did not hold it.
+        state_->hold_base_extents_locked(*inode);
         ++inode->open_handles;
         if (writable) {
             ++inode->writable_handles;
@@ -6130,6 +6280,9 @@ size_t FuseFrontend::read_impl(uint64_t inode_id,
                 Lock lock(inode->mutex);
                 if (inode->visible.type != EntryType::file)
                     throw FsError(EISDIR, "directory");
+                // A read without an open handle can find an idle inode; loading
+                // may adopt newer content, so it precedes every size read here.
+                state_->hold_base_extents_locked(*inode);
                 visible_size = inode->visible.size;
                 if (offset >= visible_size || output.empty())
                     return size_t{0};
@@ -6526,6 +6679,7 @@ void FuseFrontend::release(uint64_t inode_id, bool writable) {
                      }
                      if (writable && inode->writable_handles)
                          --inode->writable_handles;
+                     state_->release_base_extents_if_idle_locked(*inode);
                  }
                  if (writable && closed) {
                      state_->open_writers.fetch_sub(1, std::memory_order_relaxed);
@@ -6786,6 +6940,8 @@ FuseFrontendDiagnostics FuseFrontend::diagnostics() const noexcept {
         state_->journal_recovery_quarantined_bytes.load(std::memory_order_relaxed),
         state_->recovery_dropped_operations.load(std::memory_order_relaxed),
         state_->publications_abandoned.load(std::memory_order_relaxed),
+        state_->extent_lists_loaded.load(std::memory_order_relaxed),
+        state_->extent_lists_released.load(std::memory_order_relaxed),
     };
 }
 

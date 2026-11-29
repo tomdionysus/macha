@@ -36,8 +36,9 @@ hold the old-to-new maps.
    cleaned artist and album in the MusicBrainz query and scoring). Builds and passes 586 / 28 / 21. Next: squash
    onto the port as a release; then the rest of the classifier work: extras whose title is not in the same import
    (kept under their show or film, never a film of their own), then `BACKLOG.md`, "Import".
-3. **FUSE: load a file's extents on open, drop them at the last close** (found-issue 23, the maintainer's choice),
-   after the match fixes. The heap profile on live-c (2026-11-25) answered 0.96.2's question: 181 MB of a 793 MB
+3. **FUSE: load a file's extents on open, drop them at the last close** (found-issue 23, the maintainer's choice).
+   **Done on `feature/fuse-extents-on-open` (local), suites 585 / 28 / 21**; for the release, then measure the
+   heap on a node (`allocator_in_use` before and after; `extent_lists_loaded` should stay small on an idle mount). The heap profile on live-c (2026-11-25) answered 0.96.2's question: 181 MB of a 793 MB
    peak is this; the other large users went to Dagda and Dannan with the mechanism.
 4. **Skip intro and credits:** plan accepted, `2026-11-24-skip-segments-plan.md` (Chromaprint; Macha's own work; a
    `/segments` route per media). Phase 1 started on `feature/skip-segments` (`f5572004`, local, parked): chapters in

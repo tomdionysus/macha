@@ -1822,6 +1822,74 @@ MACHA_TEST("filesystem_fuse", test_fuse_frontend_local_semantics) {
 // coalescing, closed-file and nearest-retirement priority, fair byte-bounded
 // quanta, worker concurrency, yielding to loader admission, retry cursors,
 // the progress counter and interrupted fsync waits.
+// An idle file's inode holds no extent list: the mount loads none, an open or a
+// read loads the one it needs from the namespace view, and the last close, or
+// the confirmation of what it wrote, drops it again. Reads stay right
+// throughout, and a file changed under an idle inode is read as changed.
+MACHA_TEST("filesystem_fuse", test_an_idle_file_holds_its_extent_list_only_while_in_use) {
+    FilesystemNode node("idle-extents");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    const auto first = pattern(3 * extent + 100, 11);
+    const auto second = pattern(2 * extent + 7, 12);
+    write_file(fs, "/first.bin", first);
+    write_file(fs, "/second.bin", second);
+
+    auto frontend = node.frontend(node.fuse("idle-extents"));
+    CHECK(frontend->getattr("/first.bin").size == first.size());
+    const auto mounted = frontend->diagnostics();
+    CHECK(mounted.extent_lists_loaded == 0);
+    CHECK(mounted.extent_lists_released == 0);
+
+    // An open loads the list; the last close drops it.
+    auto reading = frontend->open("/first.bin", true, false, false, false);
+    CHECK(frontend->diagnostics().extent_lists_loaded == 1);
+    CHECK(fuse_read(*frontend, reading.inode, first.size()) == first);
+    auto again = frontend->open("/first.bin", true, false, false, false);
+    CHECK(frontend->diagnostics().extent_lists_loaded == 1);
+    frontend->release(reading.inode, false);
+    CHECK(frontend->diagnostics().extent_lists_released == 0);
+    frontend->release(again.inode, false);
+    CHECK(frontend->diagnostics().extent_lists_released == 1);
+
+    // A read without an open handle loads it too, and reads right.
+    const auto second_inode = *frontend->inode_for_path("/second.bin");
+    CHECK(fuse_read(*frontend, second_inode, second.size()) == second);
+    CHECK(frontend->diagnostics().extent_lists_loaded == 2);
+
+    // Changed under an idle inode: the reopened file reads the new content.
+    const auto replaced = pattern(4 * extent + 3, 13);
+    write_file(fs, "/first.bin", replaced);
+    CHECK(frontend->getattr("/first.bin").size == replaced.size());
+    auto reopened = frontend->open("/first.bin", true, false, false, false);
+    CHECK(fuse_read(*frontend, reopened.inode, replaced.size()) == replaced);
+    frontend->release(reopened.inode, false);
+
+    // A write through the frontend: held while open and publishing, dropped
+    // once the publication is confirmed, and the file holds what was written.
+    auto writing = frontend->open("/first.bin", true, true, false, false);
+    const auto patch = pattern(extent / 2, 14);
+    REQUIRE(frontend->write(writing.inode, extent, patch) == patch.size());
+    frontend->flush(writing.inode);
+    frontend->release(writing.inode, true);
+    REQUIRE(frontend->wait_for_idle(10s));
+    auto expected = replaced;
+    std::copy(patch.begin(), patch.end(), expected.begin() + static_cast<ptrdiff_t>(extent));
+    CHECK(read_back(fs, "/first.bin", expected.size()) == expected);
+    const auto idle = frontend->diagnostics();
+    CHECK(idle.extent_lists_released >= 3);
+    CHECK(fuse_read(*frontend, writing.inode, expected.size()) == expected);
+
+    // A chmod on an idle file journals its descriptor without keeping the list.
+    const auto before_chmod = frontend->diagnostics();
+    frontend->chmod("/second.bin", 0600);
+    REQUIRE(frontend->wait_for_idle(10s));
+    CHECK(frontend->diagnostics().extent_lists_loaded == before_chmod.extent_lists_loaded);
+    CHECK(fs.getattr("/second.bin").mode == 0600);
+    CHECK(read_back(fs, "/second.bin", second.size()) == second);
+    frontend->stop();
+}
+
 MACHA_TEST("filesystem_fuse", test_fuse_publication_scheduling) {
     FilesystemNode node("fuse-publication-scheduling");
     auto& fs = node.fs();
@@ -4160,6 +4228,8 @@ MACHA_TEST("filesystem_fuse", test_management_api_reports_and_acts_on_fuse_state
                                   "inode_count",
                                   "peak_inode_count",
                                   "reclaimed_inode_count",
+                                  "extent_lists_loaded",
+                                  "extent_lists_released",
                                   "data_publication_requests",
                                   "data_publication_notifications_suppressed",
                                   "spool_pressure_publication_sweeps",

@@ -149,6 +149,15 @@ counters that do not repeatedly read the same prefixes, and a peak no greater
 than `fuse.publication_inflight_bytes`. Metadata visibility remains whole-file:
 a yielded provisional generation is not visible to viewers.
 
+The mount keeps an inode for every file in the namespace, but a file's extent
+list only while the file is in use: open, read, written, or with a publication
+not yet confirmed. An idle inode keeps the file's attributes and a fingerprint
+of its extents; an open or a read loads the list from the namespace view, and
+the inode drops it when it goes idle again. A library of a million files
+therefore costs inodes, not their extent lists. `extent_lists_loaded` and
+`extent_lists_released` under `diagnostics.filesystem` count the two: on an
+idle mount they stay close together.
+
 Recovery publication is event-driven. The worker drains compatible operations
 in bounded ordered batches (by default at most 256 operations and 256 KiB of
 encoded operation data), publishes the largest valid prefix, and groups journal

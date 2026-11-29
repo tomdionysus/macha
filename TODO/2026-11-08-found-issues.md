@@ -197,7 +197,12 @@ Ordered by what they cost a user.
     2026-11-25, 181 MB of a 793 MB peak; output on build-3, `/home/maintainer/heap/peaks.txt`). At mount, every
     namespace entry becomes an inode whose `base` and `visible` are full `FsEntry` copies, extents included
     (`fuse_frontend.cpp:4769-4787`); about 1.6 million extents, twice. **The maintainer: load a file's extents on open
-    and drop them at the last close**; after the match fixes. The profile's other large users went to their
+    and drop them at the last close**; after the match fixes. **Fixed on `feature/fuse-extents-on-open`
+    (2026-11-29, local):** an idle inode keeps attributes and a fingerprint of its extents; `visible` never carries
+    extents; open, read and the journal descriptor load or fetch the list from the namespace view; it is dropped
+    when the inode goes idle (closed, nothing dirty, publishing or unconfirmed). A base only the journal holds is
+    never dropped. `extent_lists_loaded` / `extent_lists_released` in Status. Suites 585 / 28 / 21; the heap
+    saving is to be measured on the first node that runs it. The profile's other large users went to their
     sessions with the mechanism: Dagda (`LocalStore::list()` from the availability survey, 184 MB; repair's
     concatenated lack lists, about 120 MB) and Dannan (the assembler joining very large messages, 103 MB).
 24. **Copied video on a transcode session drifts from its playlist without bound** (run: a viewer's stutters and
