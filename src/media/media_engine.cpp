@@ -22,6 +22,9 @@ extern "C" {
 #include <libavutil/version.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+#if MACHA_HAVE_CHROMAPRINT
+#include <chromaprint.h>
+#endif
 }
 
 #include <algorithm>
@@ -2189,6 +2192,163 @@ class LibavMediaEngine final : public MediaEngine {
         Log::debug("playback probe end media=" + source.media_id + " elapsed_ms=" +
                    std::to_string(elapsed) + " streams=" + std::to_string(result.streams.size()));
         return result;
+    }
+
+    std::optional<MediaAudioFingerprint>
+    audio_fingerprint(const MediaSource& source, int64_t start_ms, int64_t length_ms,
+                      std::chrono::milliseconds timeout) override {
+#if !MACHA_HAVE_CHROMAPRINT
+        (void)source;
+        (void)start_ms;
+        (void)length_ms;
+        (void)timeout;
+        return std::nullopt;
+#else
+        if (length_ms <= 0)
+            return std::nullopt;
+        start_ms = std::max<int64_t>(0, start_ms);
+        if (timeout.count() <= 0)
+            timeout = config_.probe_timeout;
+        InputContext input(source, MediaReadPurpose::probe, source.cancelled, config_.probe_bytes,
+                           config_.probe_analyze_duration, timeout);
+        auto* format = input.get();
+        const auto info_rc = avformat_find_stream_info(format, nullptr);
+        if (info_rc < 0) {
+            if (input.timed_out())
+                throw MediaError(MediaFailure::timed_out, "fingerprint probe timed out after " +
+                                                              std::to_string(timeout.count()) +
+                                                              " ms");
+            if (!input.read_error().empty())
+                throw MediaError(MediaFailure::unreadable, "read media: " + input.read_error());
+            throw MediaError(MediaFailure::unsupported,
+                             "read stream information: " + av_error(info_rc));
+        }
+        // The deadline bounds discovery; the window's decode runs to its end or to
+        // cancellation.
+        input.clear_deadline();
+        const int audio = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        if (audio < 0)
+            return std::nullopt;
+        auto* stream = format->streams[audio];
+        const auto* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+        if (!codec)
+            throw MediaError(MediaFailure::unsupported,
+                             "no decoder for " +
+                                 std::string(avcodec_get_name(stream->codecpar->codec_id)));
+        AvCodecContextOwner decoder(avcodec_alloc_context3(codec));
+        if (!decoder)
+            throw std::bad_alloc();
+        av_require(avcodec_parameters_to_context(decoder.get(), stream->codecpar),
+                   "copy fingerprint decoder parameters");
+        decoder->pkt_timebase = stream->time_base;
+        decoder->thread_count = 1;
+        av_require(avcodec_open2(decoder.get(), codec, nullptr), "open fingerprint decoder");
+
+        const int64_t input_start_us =
+            format->start_time == AV_NOPTS_VALUE ? 0 : format->start_time;
+        if (start_ms > 0) {
+            const auto target_us =
+                input_start_us + av_rescale_q(start_ms, AVRational{1, 1000}, AV_TIME_BASE_Q);
+            const auto target = av_rescale_q(target_us, AV_TIME_BASE_Q, stream->time_base);
+            av_require(avformat_seek_file(format, audio, std::numeric_limits<int64_t>::min(),
+                                          target, std::numeric_limits<int64_t>::max(),
+                                          AVSEEK_FLAG_BACKWARD),
+                       "seek fingerprint window");
+            avcodec_flush_buffers(decoder.get());
+        }
+
+        // Mono 16-bit at Chromaprint's own rate, so it resamples nothing itself.
+        constexpr int rate = 11025;
+        const std::unique_ptr<ChromaprintContext, void (*)(ChromaprintContext*)> chromaprint(
+            chromaprint_new(CHROMAPRINT_ALGORITHM_DEFAULT), chromaprint_free);
+        if (!chromaprint || !chromaprint_start(chromaprint.get(), rate, 1))
+            throw std::runtime_error("start Chromaprint");
+        const auto free_swr = [](SwrContext* context) { swr_free(&context); };
+        std::unique_ptr<SwrContext, decltype(free_swr)> swr(nullptr, free_swr);
+        std::vector<int16_t> samples;
+        const int64_t wanted = length_ms * rate / 1000;
+        int64_t fed = 0;
+        std::optional<int64_t> first_ms;
+
+        const auto feed = [&](AVFrame* frame) {
+            const auto pts = frame->best_effort_timestamp;
+            const int64_t frame_ms =
+                pts == AV_NOPTS_VALUE
+                    ? (first_ms ? *first_ms + fed * 1000 / rate : start_ms)
+                    : av_rescale_q(av_rescale_q(pts, stream->time_base, AV_TIME_BASE_Q) -
+                                       input_start_us,
+                                   AV_TIME_BASE_Q, AVRational{1, 1000});
+            const int64_t frame_end_ms =
+                frame_ms + (frame->sample_rate > 0
+                                ? int64_t{frame->nb_samples} * 1000 / frame->sample_rate
+                                : 0);
+            // Pre-roll from the seek: whole frames before the window are skipped.
+            if (!first_ms && frame_end_ms <= start_ms)
+                return;
+            if (!swr) {
+                SwrContext* raw = nullptr;
+                AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
+                av_require(swr_alloc_set_opts2(&raw, &mono, AV_SAMPLE_FMT_S16, rate,
+                                               &frame->ch_layout,
+                                               static_cast<AVSampleFormat>(frame->format),
+                                               frame->sample_rate, 0, nullptr),
+                           "configure fingerprint resampler");
+                swr.reset(raw);
+                av_require(swr_init(swr.get()), "open fingerprint resampler");
+            }
+            if (!first_ms)
+                first_ms = frame_ms;
+            const auto room = swr_get_out_samples(swr.get(), frame->nb_samples);
+            if (room <= 0)
+                return;
+            samples.resize(static_cast<size_t>(room));
+            auto* out = reinterpret_cast<uint8_t*>(samples.data());
+            const auto converted =
+                swr_convert(swr.get(), &out, room,
+                            const_cast<const uint8_t**>(frame->extended_data), frame->nb_samples);
+            av_require(converted, "resample fingerprint audio");
+            const auto take = static_cast<int>(std::min<int64_t>(converted, wanted - fed));
+            if (take > 0 && !chromaprint_feed(chromaprint.get(), samples.data(), take))
+                throw std::runtime_error("feed Chromaprint");
+            fed += std::max(0, take);
+        };
+
+        auto packet = make_av_packet();
+        auto frame = make_av_frame();
+        int rc = 0;
+        while (fed < wanted && (rc = av_read_frame(format, packet.get())) >= 0) {
+            if (source.cancelled && source.cancelled->load())
+                throw std::runtime_error("fingerprint cancelled");
+            if (packet->stream_index != audio) {
+                av_packet_unref(packet.get());
+                continue;
+            }
+            rc = avcodec_send_packet(decoder.get(), packet.get());
+            av_packet_unref(packet.get());
+            if (rc < 0 && rc != AVERROR(EAGAIN))
+                continue; // a damaged packet: the window carries on without it
+            while (fed < wanted && avcodec_receive_frame(decoder.get(), frame.get()) >= 0) {
+                feed(frame.get());
+                av_frame_unref(frame.get());
+            }
+        }
+        if (!input.read_error().empty())
+            throw MediaError(MediaFailure::unreadable, "read media: " + input.read_error());
+        if (!first_ms)
+            return std::nullopt;
+        if (!chromaprint_finish(chromaprint.get()))
+            throw std::runtime_error("finish Chromaprint");
+        uint32_t* raw = nullptr;
+        int size = 0;
+        if (!chromaprint_get_raw_fingerprint(chromaprint.get(), &raw, &size))
+            throw std::runtime_error("read Chromaprint fingerprint");
+        MediaAudioFingerprint out;
+        out.start_ms = *first_ms;
+        out.item_ms = 1000.0 * chromaprint_get_item_duration(chromaprint.get()) / rate;
+        out.words.assign(raw, raw + std::max(0, size));
+        chromaprint_dealloc(raw);
+        return out;
+#endif
     }
 
     std::optional<MediaKeyframeIndex> keyframe_index(const MediaSource& source,

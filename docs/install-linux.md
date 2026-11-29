@@ -26,6 +26,10 @@ Macha requires:
 
 FUSE 3 is required for the mounted filesystem. libtorrent-rasterbar 2.0 or
 later is optional at build time, but is needed for BitTorrent acquisition.
+Chromaprint 1.4 or later (`libchromaprint`) is optional too: with it, the
+intros a season's episodes share become skip segments; without it, skip
+segments come from container chapters alone. Debian's FFmpeg already installs
+the library, so only its development headers are extra.
 UPnP port mapping is Dannan's and needs nothing extra. CMake reports clearly
 when any optional feature is unavailable.
 
@@ -49,7 +53,7 @@ sudo apt install build-essential cmake pkg-config \
   libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
-  libswscale-dev libswresample-dev \
+  libswscale-dev libswresample-dev libchromaprint-dev \
   libboost-dev libtorrent-rasterbar-dev
 ```
 
@@ -68,7 +72,7 @@ sudo apt install build-essential cmake pkg-config \
   libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
-  libswscale-dev libswresample-dev \
+  libswscale-dev libswresample-dev libchromaprint-dev \
   libboost-dev libtorrent-rasterbar-dev
 ```
 
@@ -79,7 +83,7 @@ Ubuntu 22.04's standard FFmpeg 4.4 packages do not meet Macha's requirement.
 ```bash
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config \
   openssl-devel libcurl-devel yaml-cpp-devel zlib-devel \
-  fuse3 fuse3-devel ffmpeg-free-devel \
+  fuse3 fuse3-devel ffmpeg-free-devel libchromaprint-devel \
   boost-devel rb_libtorrent-devel
 ```
 

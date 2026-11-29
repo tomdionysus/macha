@@ -340,9 +340,29 @@ struct MediaKeyframeIndex {
     std::vector<Stream> streams;
 };
 
+// A stretch of a media's audio as Chromaprint's raw fingerprint: one word per
+// `item_ms` of audio, the first from `start_ms` (where the first decoded sample
+// fed lay, at or just before the start asked for).
+struct MediaAudioFingerprint {
+    int64_t start_ms{};
+    double item_ms{};
+    std::vector<uint32_t> words;
+};
+
 class MediaEngine {
   public:
     virtual ~MediaEngine() = default;
+    // The fingerprint of the media's main audio over [start_ms, start_ms + length_ms),
+    // or less where the audio ends. Empty when this build has no Chromaprint or the
+    // media has no audio. Background work; throws MediaError when it cannot be read.
+    virtual std::optional<MediaAudioFingerprint>
+    audio_fingerprint(const MediaSource&, int64_t start_ms, int64_t length_ms,
+                      std::chrono::milliseconds timeout = {}) {
+        (void)start_ms;
+        (void)length_ms;
+        (void)timeout;
+        return std::nullopt;
+    }
     // Empty unless the container is MP4 or Matroska. Throws MediaError when
     // the source cannot be read.
     virtual std::optional<MediaKeyframeIndex>

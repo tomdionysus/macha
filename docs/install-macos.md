@@ -38,9 +38,13 @@ runtime dependencies:
 ```bash
 brew update
 brew install cmake pkgconf openssl@3 curl yaml-cpp \
-  boost ffmpeg@7 libtorrent-rasterbar
+  boost ffmpeg@7 libtorrent-rasterbar chromaprint
 brew install --cask macfuse
 ```
+
+`chromaprint` is optional: with it, the intros a season's episodes share
+become skip segments; without it, skip segments come from container chapters
+alone.
 
 `ffmpeg@7` is keg-only. Macha's CMake configuration detects its Homebrew
 prefix on both `/usr/local` Intel installations and `/opt/homebrew` Apple
