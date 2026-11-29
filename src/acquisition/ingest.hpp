@@ -281,6 +281,14 @@ class IngestManager {
     void cleanup_source(const IngestJob&);
     // `kind`, when a destination is chosen, is what the file probed as.
     std::string choose_destination(const std::filesystem::path&, uint64_t, MediaProbeKind& kind);
+    // Where a file in an extras folder goes when no series in its import claims
+    // it: under the title the folder above the extras folder names. A film of the
+    // same import in that folder, by its destination folder; else a show the
+    // library already has; else that folder's name read as a film. Nothing if
+    // the file is in no extras folder.
+    std::optional<std::string>
+    title_extra_destination(const std::filesystem::path& root, const std::filesystem::path& source,
+                            const std::map<std::filesystem::path, std::string>& film_folders);
     std::string with_existing_case(const std::string& destination);
     bool exists_ignoring_case(const std::string& path);
     bool allowed_external_source(const std::filesystem::path&) const;

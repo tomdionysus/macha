@@ -302,6 +302,19 @@ IngestJob parse_job(const Json& value) {
 
 namespace {
 
+// The nearest folder of extras holding `source`, at or below `root`'s own
+// folder (an import of a show's Extras folder alone has it as its root).
+std::optional<std::filesystem::path> extras_folder_of(const std::filesystem::path& root,
+                                                      const std::filesystem::path& source) {
+    for (auto folder = source.parent_path(); !folder.empty(); folder = folder.parent_path()) {
+        if (media_extras_folder(folder.filename().string()))
+            return folder;
+        if (folder == root || folder == folder.parent_path())
+            break;
+    }
+    return {};
+}
+
 // By folder of the job's source: the series of the episodes under it, counted.
 using SeriesBelow = std::map<std::filesystem::path, std::map<std::string, size_t>>;
 
@@ -1764,6 +1777,8 @@ bool IngestManager::plan_job(IngestJob& job, const std::stop_token& stop) {
     };
     std::vector<Probed> probed;
     SeriesBelow series_below;
+    // A film's source folder to its destination folder, for the extras beside it.
+    std::map<std::filesystem::path, std::string> film_folders;
     for (const auto& source : host_files) {
         std::error_code size_error;
         const auto size = std::filesystem::file_size(source, size_error);
@@ -1784,15 +1799,21 @@ bool IngestManager::plan_job(IngestJob& job, const std::stop_token& stop) {
                     break;
             }
         }
+        if (kind == MediaProbeKind::movie && !extras_folder_of(job.source_path, source))
+            film_folders.emplace(source.parent_path(),
+                                 std::filesystem::path(destination).parent_path().generic_string());
         probed.push_back({source, size, std::move(destination), kind});
     }
 
     for (auto& [source, size, chosen, kind] : probed) {
         std::string destination = chosen;
-        // Probing as a film, it is an extra of the series it came with.
-        const auto extra = kind == MediaProbeKind::movie
-                               ? series_extra_destination(job.source_path, source, series_below)
-                               : std::nullopt;
+        // Probing as a film, it is an extra of the series it came with, or else of
+        // the title the folder above its extras folder names: never a film of its own.
+        auto extra = kind == MediaProbeKind::movie
+                         ? series_extra_destination(job.source_path, source, series_below)
+                         : std::nullopt;
+        if (!extra && kind == MediaProbeKind::movie)
+            extra = title_extra_destination(job.source_path, source, film_folders);
         if (extra)
             destination = with_existing_case(*extra);
 
@@ -1878,6 +1899,57 @@ bool IngestManager::plan_job(IngestJob& job, const std::stop_token& stop) {
     return true;
 }
 
+std::optional<std::string> IngestManager::title_extra_destination(
+    const std::filesystem::path& root, const std::filesystem::path& source,
+    const std::map<std::filesystem::path, std::string>& film_folders) {
+    const auto extras = extras_folder_of(root, source);
+    if (!extras)
+        return {};
+    const auto title_folder = extras->parent_path();
+    // The extras folder and any folders below it keep their names.
+    std::string below;
+    for (const auto& part : source.parent_path().lexically_relative(title_folder))
+        if (part != ".")
+            below += "/" + safe_component(part.string());
+    below += "/" + safe_component(source.filename().string(), "media");
+
+    if (const auto film = film_folders.find(title_folder); film != film_folders.end())
+        return normalize_path(film->second + below);
+
+    const auto name = title_folder.filename().string();
+    if (name.empty())
+        return {};
+    const auto& scanner = node_.config().catalogue.scanner;
+    // The names the probe would give the folder: a show's (as an episode's series
+    // folder) and a film's (as a film's own name).
+    FsEntry media;
+    media.size = 1;
+    if (scanner.tv.enabled && !scanner.tv.roots.empty()) {
+        const auto as_episode =
+            probe_media_candidates((title_folder / "S01E01.mkv").generic_string(), media);
+        if (!as_episode.empty() && as_episode.front().probe.kind == MediaProbeKind::episode &&
+            !as_episode.front().probe.series.empty()) {
+            const auto show = join_namespace(scanner.tv.roots.front(),
+                                             {safe_component(as_episode.front().probe.series)});
+            // The caller spells the destination as the library already does.
+            if (exists_ignoring_case(show))
+                return normalize_path(show + below);
+        }
+    }
+    if (scanner.movies.enabled && !scanner.movies.roots.empty()) {
+        const auto as_film =
+            probe_media_candidates((title_folder / (name + ".mkv")).generic_string(), media);
+        if (!as_film.empty() && as_film.front().probe.kind == MediaProbeKind::movie &&
+            !as_film.front().probe.title.empty()) {
+            auto title = safe_component(as_film.front().probe.title, name);
+            if (as_film.front().probe.year)
+                title += " (" + std::to_string(*as_film.front().probe.year) + ")";
+            return normalize_path(join_namespace(scanner.movies.roots.front(), {title}) + below);
+        }
+    }
+    return {};
+}
+
 std::string IngestManager::choose_destination(const std::filesystem::path& source, uint64_t size,
                                               MediaProbeKind& kind) {
     auto candidates = probe_host_media_candidates(source, size);
@@ -1912,8 +1984,8 @@ std::string IngestManager::choose_destination(const std::filesystem::path& sourc
     case MediaProbeKind::track: {
         if (!scanner.music.enabled || scanner.music.roots.empty())
             return {};
-        auto artist = safe_component(probe.artist, "Unknown Artist");
-        auto album = safe_component(probe.album, "Unknown Album");
+        auto artist = safe_component(probe.artist, std::string(unknown_artist_folder));
+        auto album = safe_component(probe.album, std::string(unknown_album_folder));
         return join_namespace(scanner.music.roots.front(), {artist, album, filename});
     }
     case MediaProbeKind::book: {

@@ -450,6 +450,8 @@ std::string clean_episode_title(std::string value) {
 }
 
 std::string clean_music_artist_directory(std::string value) {
+    if (value == unknown_artist_folder)
+        return {};
     static const std::regex discography_suffix(R"(^\s*(.+?)\s+[ ._-]*discography(?:[ ._@\[(].*)?$)",
                                                std::regex::icase);
     std::smatch match;
@@ -459,6 +461,8 @@ std::string clean_music_artist_directory(std::string value) {
 }
 
 std::string clean_music_album_directory(std::string value, std::optional<int32_t>& year) {
+    if (value == unknown_album_folder)
+        return {};
     static const std::regex year_prefix(R"(^\s*((?:19|20)[0-9]{2})\s*[ ._-]+\s*(.+?)\s*$)",
                                         std::regex::icase);
     std::smatch match;
@@ -470,6 +474,13 @@ std::string clean_music_album_directory(std::string value, std::optional<int32_t
     return clean_title(value);
 }
 
+// A title cut where its year began keeps no bracket the year opened ("Some
+// Film (2010)", "Some Film [2015 rip]").
+std::string without_opened_bracket(std::string value) {
+    static const std::regex opened(R"([\s._\-]*[(\[{][\s._\-]*$)");
+    return std::regex_replace(value, opened, "");
+}
+
 std::string movie_title_before_year(std::string value, const std::optional<int32_t>& year) {
     if (year) {
         auto pos = value.find(std::to_string(*year));
@@ -479,6 +490,7 @@ std::string movie_title_before_year(std::string value, const std::optional<int32
             else
                 value.resize(pos);
         }
+        value = without_opened_bracket(std::move(value));
     }
     value = strip_release_noise(std::move(value));
 
@@ -558,8 +570,8 @@ std::string strip_collection_ordinal(const std::string& value) {
     return std::regex_replace(value, ordinal, "");
 }
 
-// A running number before an episode's series ("10 - Cafe Cafe S2e02"); a
-// series that is a number ("24 - S01E01") has nothing after its dash.
+// A running number before an episode's series ("10 - Some Show S2e02"); a
+// series that is a number ("123 - S01E01") has nothing after its dash.
 std::string strip_episode_ordinal(const std::string& value) {
     static const std::regex ordinal(R"(^\s*[0-9]{1,3}\s+-\s+(?=\S))");
     return std::regex_replace(strip_collection_ordinal(value), ordinal, "");
@@ -635,6 +647,7 @@ std::string title_for_movie_year(std::string core, const YearPosition& year) {
         core.erase(0, year.length);
     } else {
         core.resize(year.pos);
+        core = without_opened_bracket(std::move(core));
     }
     core = strip_collection_ordinal(core);
     return clean_title(core);
@@ -2239,6 +2252,19 @@ std::optional<ProviderMatch> TmdbProvider::lookup(const MediaProbe& probe) {
                 q.emplace_back("primary_release_year", std::to_string(*probe.year));
             auto search = api("/search/movie", q);
             auto found = best_result(search, probe.title, "title", probe.year, "release_date");
+            // A file dated by its premiere can be a year off TMDB's primary release
+            // date: once more without the year, accepting the title a year either side.
+            std::optional<Json> unfiltered;
+            if (!found && probe.year) {
+                unfiltered =
+                    api("/search/movie", {{"query", probe.title}, {"language", config_.language}});
+                found = best_result(*unfiltered, probe.title, "title", probe.year, "release_date",
+                                    true);
+                const auto found_year =
+                    found ? json_year(found->find("release_date")) : std::optional<int32_t>{};
+                if (!found_year || std::abs(*found_year - *probe.year) > 1)
+                    found = nullptr;
+            }
             if (!found) {
                 provider_cache_store(movie_cache_, cache_bytes_, key, std::optional<Json>{});
                 return {};
@@ -2660,16 +2686,48 @@ std::optional<Json> MusicBrainzProvider::release_by_id(std::string_view release_
     return detail;
 }
 
+// MusicBrainz credits guests in the artist ("Artist feat. Guest") and tags join
+// several with ';' ("Artist A;Artist B"); compare on the primary artist.
+std::string primary_artist_credit(const std::string& credit) {
+    static const std::regex secondary(
+        R"(\s*;.*$|\s+(?:feat\.?|ft\.?|featuring|with|&|vs\.?|x)\s+.*$)", std::regex::icase);
+    return std::regex_replace(credit, secondary, "");
+}
+
+// What a tag or folder adds to an album's title that the release lacks: a
+// release format ("Some Album CDM"), a disc ("Some Album [Disc 1]"), a live or
+// edition note, or a label and catalogue number ("(Some Label, 6 12345 67890 1)").
+// Unchanged when nothing would be left.
+std::string music_album_without_decorations(const std::string& album) {
+    static const std::regex bracketed(
+        R"(\s*[(\[]\s*(?:(?:disc|disk|cd)\s*\d+|live|(?:non[ -]?)?remaster(?:ed)?|)"
+        R"((?:the\s+)?collector'?s\s+edition|(?:deluxe|special|expanded|anniversary)\s+edition|)"
+        R"([^)\]]*\d{5,}[^)\]]*|[^)\]]*\b(?:records|recordings|entertainment)\b[^)\]]*)\s*[)\]])",
+        std::regex::icase);
+    static const std::regex trailing(
+        R"(\s+(?:(?:cd|disc|disk)\s*\d+|cdm|cds|cdr|cd|web|vinyl|lp|ep|e\.p\.)\s*$)",
+        std::regex::icase);
+    auto out = std::regex_replace(album, bracketed, "");
+    for (std::string before; before != out;) {
+        before = out;
+        out = std::regex_replace(out, trailing, "");
+    }
+    out = trim(out);
+    return out.empty() ? album : out;
+}
+
 std::optional<Json> MusicBrainzProvider::find_release(const MediaProbe& probe) {
     if (probe.musicbrainz_release_id)
         return release_by_id(*probe.musicbrainz_release_id);
     if (probe.artist.empty() || probe.album.empty())
         return {};
-    auto key = normalized(probe.artist) + "|" + normalized(probe.album);
+    const auto album = music_album_without_decorations(probe.album);
+    const auto artist = primary_artist_credit(probe.artist);
+    auto key = normalized(artist) + "|" + normalized(album);
     if (auto it = release_cache_.find(key); it != release_cache_.end())
         return it->second;
-    auto query = "release:\"" + lucene_quote(probe.album) + "\" AND artist:\"" +
-                 lucene_quote(probe.artist) + "\"";
+    auto query =
+        "release:\"" + lucene_quote(album) + "\" AND artist:\"" + lucene_quote(artist) + "\"";
     auto search = api("/release", {{"query", query}, {"limit", "10"}});
     auto releases = search.find("releases");
     if (!releases || !releases->isArray() || releases->asArray().empty()) {
@@ -2680,10 +2738,11 @@ std::optional<Json> MusicBrainzProvider::find_release(const MediaProbe& probe) {
     int best_score = -1;
     for (const auto& candidate : releases->asArray()) {
         int score = 0;
-        if (normalized(json_string(candidate.find("title"))) == normalized(probe.album))
+        if (normalized(music_album_without_decorations(json_string(candidate.find("title")))) ==
+            normalized(album))
             score += 100;
-        if (normalized(artist_credit_name(candidate.find("artist-credit"))) ==
-            normalized(probe.artist))
+        if (normalized(primary_artist_credit(
+                artist_credit_name(candidate.find("artist-credit")))) == normalized(artist))
             score += 80;
         if (auto provider_score = json_i32(candidate.find("score")))
             score += *provider_score / 10;
@@ -2725,14 +2784,6 @@ static std::string music_title_without_decorations(const std::string& title) {
     while (!stripped.empty() && stripped.front() == ' ')
         stripped.erase(stripped.begin());
     return stripped;
-}
-
-// MusicBrainz credits guests in the artist ("Artist feat. Guest");
-// compare on the primary artist the path carries.
-static std::string primary_artist_credit(const std::string& credit) {
-    static const std::regex secondary(R"(\s+(?:feat\.?|ft\.?|featuring|with|&|vs\.?|x)\s+.*$)",
-                                      std::regex::icase);
-    return std::regex_replace(credit, secondary, "");
 }
 
 std::optional<Json> MusicBrainzProvider::find_recording(const MediaProbe& probe) {

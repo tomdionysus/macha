@@ -215,6 +215,12 @@ Ordered by what they cost a user.
     And on every path, remux included, each fragment after the first opened with the previous GOP's last packet,
     left in the muxer's interleaving queue at the cut. The fix: `2026-11-29-copied-video-plan-fix-plan.md`.
 
+25. **`rpc_cluster/test_ingest_job_pinned_to_a_node_runs_there` failed once** (run, 2026-11-29, a full suite on
+    build-2 at `--jobs 2`): a submit pinned to the other node through node 2 did not answer `202`, just after the
+    two nodes saw each other as members. Not reproduced: 200 runs alone and 129 of the RPC group repeated all
+    passed. The test now prints the status and body when it fails; the suspicion is that membership precedes the
+    route the forward needs, and the forward's honest `503` is what the test then sees.
+
 ## The live cluster
 
 - **Replication is slow by policy, not stalled.** Repair's credit is `bandwidth x idle_bandwidth_fraction x

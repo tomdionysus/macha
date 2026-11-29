@@ -11,9 +11,9 @@
 
 - `Show Season 1 Episode 02` and `S01 - E02 - Title` are read as episodes; both were imported
   under `/Movies` as films of their own.
-- A running number before the series (`10 - Cafe Cafe S2e02`) is no longer part of its name, so
+- A running number before the series (`10 - Some Show S2e02`) is no longer part of its name, so
   each episode no longer starts a show of its own.
-- A folder named for a bundle (`Mr. Plum - The Complete Collection (1990-2007)`) gives the series
+- A folder named for a bundle (`Some Show - The Complete Collection (1990-2007)`) gives the series
   without the description, and a span of years dates the series by its first.
 - A file in a folder of extras is never an episode of a series named after that folder.
 
