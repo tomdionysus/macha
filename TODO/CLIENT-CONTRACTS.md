@@ -4,8 +4,7 @@ Contracts settled with the client sessions (from 2026-09-13), kept here
 because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
-**The next release (not yet announced: no Core or client session was running on 2026-11-29; announce both items
-before it ships to the live nodes).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
+**The next release (told to Core 2026-11-29, which reads each item against the docs; the other clients not yet).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
 audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
 a create that reuses a cached plan, and a seek-only `PATCH`. `seek_ms` is the keyframe at or before the request and
 `seek_offset_ms` the remainder, so the offset can now be non-zero for `mode: transcode` (before, only the first
@@ -28,8 +27,7 @@ path no route claims, answers errors in the common envelope `{"status": code, "e
 `parent_id`, `parent_kind`, `reference_id`, `reference_kind`) move inside `error`. Codes and HTTP statuses do not
 change. It returns in a release of its own once Core and every client have been told.
 
-**0.95.3 (not yet announced: no Core or client session was running on 2026-11-22; announce before it
-ships to the live nodes).** Each `nodes[]` entry in `GET /api/v1/status` gains `dannan_version` and
+**0.95.3 (told to Core 2026-11-29, live since 2026-11-22; the other clients not yet).** Each `nodes[]` entry in `GET /api/v1/status` gains `dannan_version` and
 `dagda_version`, strings in full x.y.z (`0.9.2`, `0.3.3`), or `null` when that node has sent no telemetry
 or runs a release that does not report them. Additive; nothing else changes. The maintainer's request
 (2026-11-21): the clients show them beside `version`. **0.95.4**, same announcement: each `nodes[]` entry
