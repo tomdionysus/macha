@@ -39,8 +39,13 @@ hold the old-to-new maps.
    For the release (item 5): the CHANGELOG entry, the client announcement (`CLIENT-CONTRACTS.md`, both items),
    then on the first node to run it rerun `build/stutter/repro.py` and measure the heap (`allocator_in_use`;
    `extent_lists_loaded` small on an idle mount).
-2. **Skip intro and credits, phase 2:** Chromaprint (a new dependency on the Pis, then the nodes) and season
-   matching for intros (`2026-11-24-skip-segments-plan.md`), on its own branch from the integration.
+2. **Skip intro and credits, phase 2** (`2026-11-24-skip-segments-plan.md`), on
+   `feature/skip-segments-fingerprints` from the integration. Done: slice A, the season alignment (`9110413c`);
+   slice B, a window's Chromaprint fingerprint in the engine (`f04c9eb3`; Chromaprint optional at build, already
+   on every node through libavformat; headers installed on build-2 and build-3). A generated season finds its
+   intro within half a second. Next, slice C: fingerprints stored as DATA objects beside the keyframe indexes,
+   scheduled after the profile once per media id, a season's matches into a segments map, and `/segments`
+   merging chapter and fingerprint segments (chapters first).
 3. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
 4. **The repin** above, when Dagda 0.5.0 is tagged.
 5. **The release** (`project_release_procedure`): the pre-merge gate on a Pi (`tools/ci.sh --local` with ASan, and the
