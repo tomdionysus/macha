@@ -68,6 +68,14 @@ class MediaInformationService {
     // same file waits here, then finds it stored. Guards nothing; held across
     // the media read, keyframe probe and catalogue commit.
     IoMutex keyframe_index_mutex_;
+    // Skip segments from fingerprints: swept on start and after each new profile,
+    // one fingerprint or one season's match per turn, between hints.
+    bool skip_sweep_requested_ MACHA_GUARDED_BY(mutex_){true};
+    // The worker's own: media it could not fingerprint (unreadable, no audio, no
+    // Chromaprint), not tried again until restart; each season's fingerprints as
+    // last matched.
+    std::set<std::string, std::less<>> fingerprint_attempted_;
+    std::map<std::string, std::string, std::less<>> season_matched_;
 
     std::optional<std::pair<std::string, FsEntry>> source_for(std::string_view media_id) const;
     bool media_is_live(std::string_view media_id) const;
@@ -77,6 +85,9 @@ class MediaInformationService {
     void queue_publication_locked(std::string media_id, MediaProbeResult) MACHA_REQUIRES(mutex_);
     void publish_one(const std::string& media_id, MediaProbeResult);
     void prune();
+    // True when a fingerprint was made or a season matched: more may remain.
+    bool sweep_skip_segments(const std::stop_token&);
+    bool fingerprint_media(const std::string& media_id);
     void loop(const std::stop_token&);
 
   public:

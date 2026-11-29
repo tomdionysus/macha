@@ -854,8 +854,8 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
             return response;
         }
 
-        // The stretches a viewer may skip, from the media's chapters. Later sources
-        // (fingerprints, manual edits) can change them, so the answer is not cached.
+        // The stretches a viewer may skip: the media's chapters, then what its
+        // season's fingerprints found. Either can change, so the answer is not cached.
         constexpr std::string_view segments_suffix = "/segments";
         if (request.method == "GET" && request.path.starts_with(media_prefix) &&
             request.path.ends_with(segments_suffix)) {
@@ -865,15 +865,19 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
             const auto& profile = std::get<MediaProbeResult>(resolved);
             auto encoded = std::string_view(request.path).substr(media_prefix.size());
             encoded.remove_suffix(segments_suffix.size());
+            const auto media_id = url_decode(encoded);
+            auto found = chapter_skip_segments(profile.chapters);
+            if (const auto skip = catalogue_.media_skip(media_id))
+                found = merge_skip_segments(std::move(found), skip->segments);
             Json::Array segments;
-            for (const auto& segment : chapter_skip_segments(profile.chapters))
+            for (const auto& segment : found)
                 segments.emplace_back(Json::Object{
                     {"kind", std::string(skip_segment_kind_name(segment.kind))},
                     {"start_ms", segment.start_ms},
                     {"end_ms", segment.end_ms},
                     {"source", std::string(skip_segment_source_name(segment.source))}});
             auto response = json(200, Json(Json::Object{{"status", "ok"},
-                                                        {"media_id", url_decode(encoded)},
+                                                        {"media_id", media_id},
                                                         {"segments", Json(std::move(segments))}})
                                           .dump());
             response.headers["Cache-Control"] = "private, no-cache";

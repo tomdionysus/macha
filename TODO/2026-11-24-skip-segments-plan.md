@@ -54,3 +54,11 @@ chapters) on each request, not stored again: a second copy of derived data would
 shard map beside `media_profiles` arrives with phase 2, whose fingerprint segments are the first that cannot be
 derived from the profile. A chapter names a segment by its title from the first word, with at most a qualifier
 after, so "The Opening Move" is a chapter of the story; `OP` and `ED` only as the whole title.
+
+**Phase 2 as built (2026-11-29, `feature/skip-segments-fingerprints`):** slice A, the alignment
+(`media/fingerprint_alignment`); slice B, `MediaEngine::audio_fingerprint` (Chromaprint optional at build); slice C,
+one catalogue map `media_skip` per media id (the fingerprint object and the season's segments; snapshot format
+MCAT0024, merged three-way like the indexes), the media-information service's sweep (on start and after each new
+profile; one fingerprint or one season per turn between hints; media it cannot fingerprint remembered until
+restart), and `/segments` merging chapter and fingerprint segments, a chapter's kind first. Cost to note: the first
+backfill reads each episode's opening quarter (up to ten minutes) at speculative priority, once.
