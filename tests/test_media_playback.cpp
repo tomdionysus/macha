@@ -774,6 +774,44 @@ MACHA_TEST("media_playback",
     }
 }
 
+MACHA_FAST_TEST("media_playback", test_a_resumed_store_begins_at_its_first_fragment) {
+    // A resumed generation's store numbers its fragments from where the
+    // pipeline resumed. The ones before it are never produced here: they answer
+    // as ended at once, and do not count as ready. The playlist is the whole
+    // plan, the same as with no store at all.
+    TempDir t;
+    SteppedTime time;
+    const std::vector<double> plan{2.0, 4.0, 4.0, 4.0, 4.0, 1.5};
+    MediaSegmentStore store(2, 64ULL * 1024 * 1024, t.path() / "spill", 4000ms, plan,
+                            MediaContainer::fmp4, time, 3);
+    CHECK(store.first_segment() == 3);
+    CHECK(store.playlist() == hls_vod_playlist(plan, MediaContainer::fmp4));
+    CHECK(hls_vod_playlist({}, MediaContainer::fmp4).empty());
+    CHECK(hls_vod_playlist(plan, MediaContainer::mpegts).find("segment-000005.ts") !=
+          std::string::npos);
+    CHECK(!store.object("segment-000001.m4s").has_value());
+    const auto before = store.object_or_subscribe("segment-000001.m4s", [] {});
+    CHECK(!before.object.has_value());
+    CHECK(before.ended);
+    CHECK(!store.wait_object("segment-000002.m4s", 5s).has_value());
+    // Nothing of its own yet: not ready, and fragment 3 is waited for.
+    CHECK(!store.wait_ready(1ms));
+    const auto waiting = store.object_or_subscribe("segment-000003.m4s", [] {});
+    CHECK(!waiting.ended);
+    CHECK(store.snapshot().segment_count == 3);
+    REQUIRE(store.publish_init(Bytes{'i', 'n', 'i', 't'}));
+    // Production starts from the resume: no demand is needed to make it.
+    REQUIRE(store.publish_segment(Bytes{'t', 'h', 'r', 'e', 'e'}, 4.0));
+    CHECK(store.wait_ready(1ms));
+    CHECK(store.object("segment-000003.m4s") == Bytes({'t', 'h', 'r', 'e', 'e'}));
+    CHECK(store.snapshot().produced_media_ms == 4'000);
+    // A resume past the plan's end is clamped to its last fragment.
+    MediaSegmentStore past(2, 0, {}, 4000ms, plan, MediaContainer::mpegts, time, 99);
+    CHECK(past.first_segment() == plan.size() - 1);
+    MediaSegmentStore unplanned(2, 0, {}, 4000ms, {}, MediaContainer::fmp4, time, 4);
+    CHECK(unplanned.first_segment() == 0);
+}
+
 MACHA_FAST_TEST("media_playback", test_production_rate_excludes_time_parked_on_demand) {
     // producing_ms counts encode time only, so the rate is what the node could
     // sustain: time parked at the look-ahead limit is excluded.
@@ -2851,6 +2889,88 @@ MACHA_TEST("media_playback",
         REQUIRE(segment_response.status == 200);
         CHECK(segment_response.content_type.starts_with("text/vtt"));
     }
+}
+
+MACHA_TEST("media_playback", test_a_reclaimed_pipeline_resumes_at_the_fragment_asked_for) {
+    // A player resuming after a pause longer than pipeline_idle asks for the
+    // fragments it lacks of the same generation. The pipeline restarts at the
+    // one asked for, with the generation's number and timeline shift, rather
+    // than answering 404; init.mp4 resumes it after the furthest fragment its
+    // client asked for, and a fragment before a resumed pipeline's first
+    // resumes it again there. The playlist needs no pipeline.
+    PlaybackNode node;
+    SteppedTime time;
+    const auto media_id = node.write("/media/paused.mp4", pattern(65549, 53));
+    auto streaming = node.streaming();
+    streaming.pipeline_idle = 500ms;
+    streaming.session_idle = 5min;
+    auto engine = std::make_shared<FakeMediaEngine>();
+    auto playback = node.playback(streaming, engine, {}, nullptr, {}, time);
+    const auto count = [&](const char* field) {
+        return playback_status(*playback).find(field)->asUInt64();
+    };
+    const auto reclaim = [&](uint64_t reclaimed) {
+        time.advance(600ms);
+        const auto reads = time.reads();
+        playback->reconfigure(streaming);
+        REQUIRE(wait_until([&] { return time.reads() > reads; }, 5s));
+        REQUIRE(wait_until([&] { return count("idle_pipelines_reclaimed") == reclaimed; }, 5s));
+    };
+    const auto created = create_session(*playback, media_id,
+                                        Json::Object{{"mode", "transcode"}, {"container", "fmp4"}});
+    REQUIRE(created.status == 201);
+    const auto master = body_of(created).find("stream")->find("url")->asString();
+    REQUIRE(master.ends_with("/1/master.m3u8"));
+    const auto base = master.substr(0, master.size() - std::string("master.m3u8").size());
+    const auto fetch = [&](const std::string& name) {
+        return playback->handle(playback_request("GET", base + name));
+    };
+    REQUIRE(fetch("segment-000000.m4s").status == 200);
+    REQUIRE(engine->started_vod_plans().size() == 1);
+
+    reclaim(1);
+    // The plan is the playlist: served with no pipeline, and starting none.
+    const auto playlist = fetch("media.m3u8");
+    REQUIRE(playlist.status == 200);
+    CHECK(response_text(playlist).find("segment-000005.m4s") != std::string::npos);
+    CHECK(response_text(playlist).find("#EXT-X-ENDLIST") != std::string::npos);
+    CHECK(fetch("master.m3u8").status == 200);
+    CHECK(fetch("segment-000099.m4s").status == 404); // never planned
+    CHECK(engine->started_vod_plans().size() == 1);
+    CHECK(count("pipelines_resumed") == 0);
+
+    // The fragment asked for is made: the same generation, from that fragment,
+    // on the reclaimed pipeline's timeline.
+    const auto resumed = fetch("segment-000005.m4s");
+    REQUIRE(resumed.status == 200);
+    CHECK(response_text(resumed) == "segment");
+    REQUIRE(engine->started_vod_plans().size() == 2);
+    CHECK(engine->started_vod_plans().back().resume_segment == 5);
+    CHECK(
+        (engine->started_vod_plans().back().resume_timeline == MediaTimeline{83'333, {0, 4'000}}));
+    // It publishes the generation's own init segment, not one of its own.
+    CHECK(engine->started_vod_plans().back().resume_init == Bytes({'i', 'n', 'i', 't'}));
+    CHECK(count("pipelines_resumed") == 1);
+    CHECK(body_of(session_call(*playback, "GET", session_id_of(created)))
+              .find("stream")
+              ->find("url")
+              ->asString() == master);
+    // Fragments before it were never made by this pipeline: asking for one
+    // resumes it there.
+    CHECK(fetch("segment-000002.m4s").status == 200);
+    CHECK(engine->started_vod_plans().back().resume_segment == 2);
+    CHECK(count("pipelines_resumed") == 2);
+
+    // Reclaimed again, init.mp4 resumes after the furthest fragment asked for.
+    reclaim(2);
+    const auto init = fetch("init.mp4");
+    REQUIRE(init.status == 200);
+    CHECK(response_text(init) == "init");
+    CHECK(engine->started_vod_plans().back().resume_segment == 3);
+    CHECK(
+        (engine->started_vod_plans().back().resume_timeline == MediaTimeline{83'333, {0, 4'000}}));
+    CHECK(fetch("segment-000003.m4s").status == 200);
+    CHECK(count("pipelines_resumed") == 3);
 }
 
 MACHA_TEST("media_playback", test_playback_idle_clocks_release_what_is_not_used) {

@@ -103,10 +103,15 @@ class ConcurrentCapturingLogger final : public Logger {
 class FakeMediaEngineSession final : public MediaEngineSession {
     bool running_{true};
     std::shared_ptr<MediaSegmentStore> segments_;
+    std::optional<MediaTimeline> timeline_;
 
   public:
-    explicit FakeMediaEngineSession(std::shared_ptr<MediaSegmentStore> segments)
-        : segments_(std::move(segments)) {}
+    explicit FakeMediaEngineSession(std::shared_ptr<MediaSegmentStore> segments,
+                                    std::optional<MediaTimeline> timeline = std::nullopt)
+        : segments_(std::move(segments)), timeline_(std::move(timeline)) {}
+    std::optional<MediaTimeline> timeline() const override {
+        return timeline_;
+    }
     bool running() const override {
         return running_;
     }
@@ -131,6 +136,7 @@ class FakeMediaEngineSession final : public MediaEngineSession {
 class FakeMediaEngine : public MediaEngine {
     mutable std::mutex mutex_;
     std::vector<PlaybackPlan> started_plans_;
+    std::vector<HlsVodPlan> started_vod_plans_;
     std::atomic_uint probes_{};
     std::atomic_uint vod_prepares_{};
     std::atomic_uint subtitle_segments_{};
@@ -188,19 +194,24 @@ class FakeMediaEngine : public MediaEngine {
         {
             std::lock_guard lock(mutex_);
             started_plans_.push_back(vod_plan.playback);
+            started_vod_plans_.push_back(vod_plan);
         }
-        auto store =
-            std::make_shared<MediaSegmentStore>(max_ahead_segments, memory_limit, spill_directory,
-                                                segment_duration, vod_plan.segment_durations);
+        auto store = std::make_shared<MediaSegmentStore>(
+            max_ahead_segments, memory_limit, spill_directory, segment_duration,
+            vod_plan.segment_durations, vod_plan.playback.container, steady_time_source(),
+            vod_plan.resume_segment);
         Bytes init{'i', 'n', 'i', 't'};
         Bytes segment{'s', 'e', 'g', 'm', 'e', 'n', 't'};
         REQUIRE(store->publish_init(std::move(init)));
         REQUIRE(store->publish_segment(std::move(segment), 4.0));
         // A sequential VOD producer: the playlist comes from the duration plan
-        // and only the first fragment exists at startup. Not marked finished:
-        // MediaSegmentStore would treat one fragment of a longer plan as a
-        // truncated pipeline.
-        return std::make_unique<FakeMediaEngineSession>(std::move(store));
+        // and only the first fragment (or a resume's) exists at startup. Not
+        // marked finished: MediaSegmentStore would treat one fragment of a
+        // longer plan as a truncated pipeline. A fresh generation's timeline
+        // shift is a fixed fake; a resume keeps its generation's.
+        return std::make_unique<FakeMediaEngineSession>(
+            std::move(store),
+            vod_plan.resume_segment ? vod_plan.resume_timeline : MediaTimeline{83'333, {0, 4'000}});
     }
     std::string extract_webvtt_segment(const MediaSource&, int,
                                        std::chrono::milliseconds range_start,
@@ -215,6 +226,10 @@ class FakeMediaEngine : public MediaEngine {
     std::vector<PlaybackPlan> started_plans() const {
         std::lock_guard lock(mutex_);
         return started_plans_;
+    }
+    std::vector<HlsVodPlan> started_vod_plans() const {
+        std::lock_guard lock(mutex_);
+        return started_vod_plans_;
     }
     unsigned probes() const {
         return probes_.load();

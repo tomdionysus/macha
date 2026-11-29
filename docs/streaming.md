@@ -772,7 +772,21 @@ playlist, fragment and subtitle requests renew it. Superseded-generation
 cannot retain an abandoned encoder. Reclamation is event-driven, never interrupts an active
 stream HTTP request, and leaves the logical session available until
 `session_idle_ms` for client reconciliation. `GET /api/v1/playback/status`
-reports `pipeline_idle_ms` and the cumulative `idle_pipelines_reclaimed` count.
+reports `pipeline_idle_ms`, the cumulative `idle_pipelines_reclaimed` count and
+`pipelines_resumed`.
+
+**A reclaimed pipeline resumes at the fragment asked for.** A player back from
+a pause longer than `pipeline_idle_ms` asks for the next fragments of the same
+generation. The first such request restarts the pipeline at that fragment and
+waits in the normal segment hold until it exists: the generation keeps its
+number, its playlist and its timeline (the new pipeline is given the shift
+the first one put on its timestamps), so the fragments join the player's
+buffer exactly. `init.mp4` resumes it after the furthest fragment the client
+had asked for, and a fragment before where a resumed pipeline began resumes it
+there instead. The playlist (`media.m3u8`) is the plan and is served with or
+without a pipeline. A transcode resumed after `transcode_entitlement_idle_ms`
+asks for its entitlement again and may be refused with `429` and its code
+(`resource_limit` or `account_transcode_limit`), as a seek may.
 While a pipeline exists, `GET` on the session adds `engine_running`,
 `segments_ready` and, when set, `engine_exit_code` and `engine_error`. After
 physical reclamation, `GET` still returns the logical session, without those

@@ -57,6 +57,9 @@ struct MediaSegmentStore::Impl {
     // This and the settings up to memory_limit, and spill_directory and
     // target_duration, are fixed at construction.
     std::vector<double> vod_segment_durations;
+    // A resumed generation's first fragment; `segments` holds an empty entry,
+    // never present, for each one before it.
+    size_t first_segment{};
     MediaContainer container{MediaContainer::fmp4};
     const TimeSource* time{&steady_time_source()};
     bool finished MACHA_GUARDED_BY(mutex){};
@@ -224,7 +227,8 @@ MediaSegmentStore::MediaSegmentStore(size_t max_ahead_segments, uint64_t memory_
                                      std::filesystem::path spill_directory,
                                      std::chrono::milliseconds target_duration,
                                      std::vector<double> vod_segment_durations,
-                                     MediaContainer container, const TimeSource& time)
+                                     MediaContainer container, const TimeSource& time,
+                                     size_t first_segment)
     : impl_(std::make_unique<Impl>()) {
     impl_->time = &time;
     impl_->produced_since = time.now();
@@ -236,6 +240,20 @@ MediaSegmentStore::MediaSegmentStore(size_t max_ahead_segments, uint64_t memory_
     impl_->vod_segment_durations = std::move(vod_segment_durations);
     for (auto& duration : impl_->vod_segment_durations)
         duration = std::max(0.001, duration);
+    if (impl_->vod_segment_durations.empty())
+        first_segment = 0;
+    else
+        first_segment = std::min(first_segment, impl_->vod_segment_durations.size() - 1);
+    impl_->first_segment = first_segment;
+    Lock lock(impl_->mutex);
+    for (size_t i = 0; i < first_segment; ++i)
+        impl_->segments.push_back({impl_->vod_segment_durations[i], 0, nullptr, {}});
+    // Production waits on demand from here, not from fragment 0.
+    impl_->highest_requested = first_segment;
+}
+
+size_t MediaSegmentStore::first_segment() const noexcept {
+    return impl_->first_segment;
 }
 
 MediaSegmentStore::~MediaSegmentStore() = default;
@@ -282,17 +300,21 @@ bool MediaSegmentStore::wait_ready(std::chrono::milliseconds timeout) {
     impl_->cv.wait_for(lock.native(), timeout, [&]() MACHA_REQUIRES(impl_->mutex) {
         return impl_->cancelled || !impl_->error.empty() ||
                ((impl_->init || impl_->container == MediaContainer::mpegts) &&
-                !impl_->segments.empty()) ||
+                impl_->segments.size() > impl_->first_segment) ||
                impl_->finished;
     });
-    return (impl_->init || impl_->container == MediaContainer::mpegts) && !impl_->segments.empty();
+    return (impl_->init || impl_->container == MediaContainer::mpegts) &&
+           impl_->segments.size() > impl_->first_segment;
 }
 
 std::string MediaSegmentStore::playlist() const {
     Lock lock(impl_->mutex);
     if (!impl_->error.empty())
         return {};
-    const auto& durations = impl_->vod_segment_durations;
+    return hls_vod_playlist(impl_->vod_segment_durations, impl_->container);
+}
+
+std::string hls_vod_playlist(const std::vector<double>& durations, MediaContainer container) {
     if (durations.empty())
         return {};
     double longest = 1.0;
@@ -307,7 +329,7 @@ std::string MediaSegmentStore::playlist() const {
     // fragments are described alike. This holds because the plan predicts the
     // output exactly, one fragment per entry (tests/test_transcode_timeline.cpp).
     std::ostringstream out;
-    const bool mpegts = impl_->container == MediaContainer::mpegts;
+    const bool mpegts = container == MediaContainer::mpegts;
     out << "#EXTM3U\n#EXT-X-VERSION:" << (mpegts ? 3 : 7)
         << "\n#EXT-X-TARGETDURATION:" << static_cast<int>(std::ceil(longest))
         << "\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
@@ -315,7 +337,8 @@ std::string MediaSegmentStore::playlist() const {
     if (!mpegts)
         out << "#EXT-X-MAP:URI=\"init.mp4\"\n";
     for (size_t i = 0; i < durations.size(); ++i) {
-        out << "#EXTINF:" << std::fixed << std::setprecision(3) << durations[i] << ",\n"
+        out << "#EXTINF:" << std::fixed << std::setprecision(3) << std::max(0.001, durations[i])
+            << ",\n"
             << "segment-" << std::setfill('0') << std::setw(6) << i << (mpegts ? ".ts" : ".m4s")
             << "\n";
     }

@@ -153,6 +153,17 @@ struct PlaybackPlan {
     }
 };
 
+// Where a generation's output timeline was placed: the shift that made its
+// earliest decode time zero, and each output track's first decode time after
+// it, in that track's time base. An fMP4 track's decode times count from its
+// first, so a resumed pipeline needs both to land its fragments where the
+// generation's first pipeline would have.
+struct MediaTimeline {
+    int64_t shift_us{};
+    std::vector<int64_t> track_start_dts;
+    bool operator==(const MediaTimeline&) const = default;
+};
+
 struct HlsVodPlan {
     PlaybackPlan playback;
     std::vector<double> segment_durations;
@@ -163,7 +174,20 @@ struct HlsVodPlan {
     double seek_segment_seconds{};
     std::vector<double> video_random_access_points;
     bool reusable_seek{};
+
+    // A generation's pipeline resumed after an idle reclaim: it starts at this
+    // fragment and produces none before it, on the generation's own timeline.
+    size_t resume_segment{};
+    MediaTimeline resume_timeline;
+    // The generation's fMP4 init segment, published by a resumed pipeline in
+    // place of its own: the muxer writes each track's edit list from the first
+    // packets it sees, so a resume's own init would shift its fragments.
+    std::optional<Bytes> resume_init;
 };
+
+// The complete VOD playlist of a plan: every fragment, its planned length.
+std::string hls_vod_playlist(const std::vector<double>& segment_durations,
+                             MediaContainer container);
 
 struct MediaEngineStatus {
     bool available{};
@@ -205,12 +229,15 @@ class MediaSegmentStore {
 
     // `time`: what production time and the age of the last publication are
     // measured by.
+    // `first_segment`: a resumed generation's first fragment. Those before it
+    // are never produced by this store and answer as ended.
     MediaSegmentStore(size_t max_ahead_segments, uint64_t memory_limit,
                       std::filesystem::path spill_directory,
                       std::chrono::milliseconds target_duration,
                       std::vector<double> vod_segment_durations = {},
                       MediaContainer container = MediaContainer::fmp4,
-                      const TimeSource& time = steady_time_source());
+                      const TimeSource& time = steady_time_source(), size_t first_segment = 0);
+    size_t first_segment() const noexcept;
     MediaContainer container() const noexcept;
     ~MediaSegmentStore();
 
@@ -287,6 +314,11 @@ class MediaEngineSession {
     virtual std::shared_ptr<MediaSegmentStore> segments() const = 0;
     virtual void note_segment_requested(uint64_t index) = 0;
     virtual void stop() = 0;
+    // The generation's output timeline, once fixed: what a resumed pipeline of
+    // the same generation must be given to continue it.
+    virtual std::optional<MediaTimeline> timeline() const {
+        return std::nullopt;
+    }
 };
 
 // Byte positions of keyframes (video) and samples (audio) from the

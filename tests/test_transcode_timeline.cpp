@@ -531,6 +531,45 @@ Timeline measure(const Bytes& fragmented_mp4) {
     return timeline;
 }
 
+// Each track's tfdt (baseMediaDecodeTime) in one fMP4 fragment, by track id:
+// where a player appends the fragment.
+std::map<uint32_t, uint64_t> fragment_decode_times(const Bytes& fragment) {
+    const auto be32 = [](const uint8_t* p) {
+        return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3];
+    };
+    std::map<uint32_t, uint64_t> out;
+    const auto boxes = [&](const uint8_t* begin, const uint8_t* end, auto&& visit) {
+        for (const auto* p = begin; end - p >= 8;) {
+            const auto size = be32(p);
+            if (size < 8 || size > static_cast<size_t>(end - p))
+                break;
+            visit(std::string(reinterpret_cast<const char*>(p + 4), 4), p + 8, p + size);
+            p += size;
+        }
+    };
+    boxes(fragment.data(), fragment.data() + fragment.size(),
+          [&](const std::string& type, const uint8_t* body, const uint8_t* end) {
+              if (type != "moof")
+                  return;
+              boxes(body, end, [&](const std::string& t, const uint8_t* traf, const uint8_t* e) {
+                  if (t != "traf")
+                      return;
+                  uint32_t track = 0;
+                  std::optional<uint64_t> time;
+                  boxes(traf, e, [&](const std::string& b, const uint8_t* p, const uint8_t*) {
+                      if (b == "tfhd")
+                          track = be32(p + 4);
+                      else if (b == "tfdt")
+                          time = p[0] == 1 ? (uint64_t{be32(p + 4)} << 32) | be32(p + 8)
+                                           : uint64_t{be32(p + 4)};
+                  });
+                  if (time)
+                      out[track] = *time;
+              });
+          });
+    return out;
+}
+
 struct TranscodeRun {
     Timeline timeline;
     size_t segments{};
@@ -555,15 +594,27 @@ struct TranscodeRun {
     // Whether each fragment, read alone after the init segment, opens on a video
     // sync sample: what a player seeking into it needs.
     std::vector<bool> fragment_opens_on_sync;
+    // Each fragment's first video and audio presentation time, read alone after
+    // the init segment, from the first fragment produced.
+    std::vector<double> fragment_video_starts;
+    std::vector<double> fragment_audio_starts;
+    size_t first_fragment{};
+    std::optional<MediaTimeline> media_timeline;
+    Bytes init;
+    std::vector<std::map<uint32_t, uint64_t>> fragment_decode_times;
 };
 
 // A generation with transcoded audio. Video is transcoded unless `video` says
 // copy. With `prepared_at`, the plan is prepared there and re-seeked to `seek`,
 // as a plan-cache hit or a seek-only PATCH does.
+// With `resume_segment`, the generation's pipeline is resumed there with
+// `timeline_shift_us`, as after an idle reclaim.
 TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
                        const std::filesystem::path& spill, std::chrono::milliseconds seek,
                        MediaTransform video = MediaTransform::transcode,
-                       std::optional<std::chrono::milliseconds> prepared_at = std::nullopt) {
+                       std::optional<std::chrono::milliseconds> prepared_at = std::nullopt,
+                       size_t resume_segment = 0, MediaTimeline resume_timeline = {},
+                       std::optional<Bytes> resume_init = std::nullopt) {
     MediaSource source;
     source.media_id = "macha:transcode-timeline";
     source.logical_path = "/Movies/timeline.mkv";
@@ -600,6 +651,9 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
         REQUIRE(reseeked.has_value());
         vod = std::move(*reseeked);
     }
+    vod.resume_segment = resume_segment;
+    vod.resume_timeline = std::move(resume_timeline);
+    vod.resume_init = std::move(resume_init);
 
     auto session = engine.start_hls(source, vod, kSegmentDuration, 8, 64ULL * 1024 * 1024, spill);
     REQUIRE(session != nullptr);
@@ -633,7 +687,8 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
 
     // Consume until the store stops producing rather than demanding one fragment
     // per planned entry.
-    for (size_t i = 0; i < vod.segment_durations.size(); ++i) {
+    run.first_fragment = resume_segment;
+    for (size_t i = resume_segment; i < vod.segment_durations.size(); ++i) {
         session->note_segment_requested(i);
         std::ostringstream name;
         name << "segment-" << std::setfill('0') << std::setw(6) << i << ".m4s";
@@ -657,6 +712,8 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
             std::strtod(run.playlist.c_str() + at + 8, nullptr));
     }
 
+    run.media_timeline = session->timeline();
+    run.init = *init;
     session->stop();
     run.timeline = measure(collected);
 
@@ -670,6 +727,9 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
         const auto alone = measure(one);
         starts.push_back(alone.video.first_seconds);
         run.fragment_opens_on_sync.push_back(alone.video.first_key);
+        run.fragment_video_starts.push_back(alone.video.first_seconds);
+        run.fragment_decode_times.push_back(fragment_decode_times(fragment));
+        run.fragment_audio_starts.push_back(alone.audio.first_seconds);
     }
     for (size_t i = 0; i < starts.size(); ++i) {
         const double next = i + 1 < starts.size() ? starts[i + 1] : run.timeline.video.end_seconds;
@@ -835,6 +895,72 @@ MACHA_HEAVY_TEST("transcode_timeline", test_a_transcode_start_reports_its_prerol
     // before the first fragment could exist.
     CHECK(run.start_preroll_decoded_us >= run.start_preroll_total_us - frame_us);
     CHECK(run.start_output_media_us > 0);
+}
+
+MACHA_HEAVY_TEST("transcode_timeline", test_a_resumed_pipeline_continues_its_generations_timeline) {
+    // After an idle reclaim a generation's pipeline resumes at the fragment its
+    // client asks for. Its fragments must be the fresh pipeline's: the same
+    // numbering and the same presentation times, video and audio, so the
+    // player's buffer joins them with no jump. Both video transforms: copied
+    // video resumes on the keyframe its planned cut is on, transcoded video on
+    // its fixed grid after pre-roll.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    if (!transcode_available(*engine)) {
+        std::cout << "skipped: this build has no H.264 or AAC encoder\n";
+        return;
+    }
+    TempDir temp;
+    SourceShape shape;
+    shape.keyframe_seconds = irregular_keyframes(shape.seconds);
+    shape.b_frames = 2;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    for (const auto video : {MediaTransform::copy, MediaTransform::transcode}) {
+        const auto label = video == MediaTransform::copy ? "copied video" : "transcoded video";
+        const auto fresh = transcode(*engine, synthesized, temp.path() / "fresh", 0ms, video);
+        REQUIRE(fresh.media_timeline.has_value());
+        REQUIRE(fresh.segments >= 6);
+        for (const size_t at : {size_t{3}, fresh.segments - 2}) {
+            const auto resumed =
+                transcode(*engine, synthesized, temp.path() / "resumed", 0ms, video, std::nullopt,
+                          at, *fresh.media_timeline, fresh.init);
+            // What a player that keeps its init segment sees, and the same bytes
+            // for one that fetches it again.
+            CHECK(resumed.init == fresh.init);
+            std::cout << label << " resumed at " << at << ": " << resumed.segments
+                      << " fragments, shift " << fresh.media_timeline->shift_us << " us\n";
+            CHECK(resumed.production_error.empty());
+            CHECK(resumed.media_timeline == fresh.media_timeline);
+            CHECK(resumed.playlist == fresh.playlist);
+            REQUIRE(resumed.segments == fresh.segments - at);
+            for (size_t i = 0; i < resumed.segments; ++i) {
+                const auto index = at + i;
+                const auto& was = fresh.fragment_decode_times[index];
+                const auto& now = resumed.fragment_decode_times[i];
+                std::cout << "  fragment " << index;
+                for (const auto& [track, time] : was)
+                    std::cout << " track " << track << " " << time << " -> "
+                              << (now.contains(track) ? std::to_string(now.at(track)) : "-");
+                std::cout << "\n";
+                // Each track is appended where the fresh pipeline put it. Video
+                // (track 1) to the tick its time base rounds a shift to. Audio
+                // (track 2, timed in samples) to within 64 samples: an AAC
+                // encoder started again lays its 1024-sample frames from where it
+                // starts, which lands a few samples off the first one's, far
+                // below anything a player resolves.
+                REQUIRE(now.size() == was.size());
+                for (const auto& [track, time] : was) {
+                    REQUIRE(now.contains(track));
+                    const auto off = std::llabs(static_cast<long long>(now.at(track)) -
+                                                static_cast<long long>(time));
+                    CHECK(off <= (track == 1 ? 1 : 64));
+                }
+                CHECK(resumed.fragment_opens_on_sync[i]);
+            }
+        }
+    }
 }
 
 MACHA_HEAVY_TEST("transcode_timeline",

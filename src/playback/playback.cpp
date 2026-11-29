@@ -32,6 +32,7 @@
 #include <thread>
 #include <unistd.h>
 #include <utility>
+#include <variant>
 
 #if defined(__linux__)
 #include <malloc.h>
@@ -786,6 +787,14 @@ struct PlaybackManager::Impl {
         std::filesystem::path generation_dir;
         mutable Mutex pipeline_mutex;
         std::shared_ptr<MediaEngineSession> engine_session MACHA_GUARDED_BY(pipeline_mutex);
+        // What an idle-reclaimed pipeline leaves for resuming its generation:
+        // the shift its timeline was given and the furthest fragment its client
+        // asked for.
+        std::optional<MediaTimeline> timeline MACHA_GUARDED_BY(pipeline_mutex);
+        std::optional<Bytes> resume_init MACHA_GUARDED_BY(pipeline_mutex);
+        uint64_t furthest_requested MACHA_GUARDED_BY(pipeline_mutex){};
+        // One resume at a time; the others find it done.
+        Mutex resume_mutex;
         std::string stream_url;
         struct SubtitleCache {
             // Held across WebVTT extraction from the source (media reads that
@@ -952,6 +961,7 @@ struct PlaybackManager::Impl {
     // was taken at.
     std::atomic<uint32_t> running_transcodes{};
     uint64_t idle_pipelines_reclaimed MACHA_GUARDED_BY(mutex){};
+    uint64_t pipelines_resumed MACHA_GUARDED_BY(mutex){};
     uint64_t unused_sessions_reclaimed MACHA_GUARDED_BY(mutex){};
     bool heap_reclaim_pending MACHA_GUARDED_BY(mutex){};
     uint64_t heap_reclaim_requests MACHA_GUARDED_BY(mutex){};
@@ -2411,6 +2421,99 @@ struct PlaybackManager::Impl {
                                    "/manifest.json";
     }
 
+    // Restarts a generation's pipeline after an idle reclaim, at `index`, or for
+    // init.mp4 at the fragment after the furthest its client asked for. The
+    // generation keeps its number, plan and timeline; the request that needed
+    // it waits in the normal hold. Answers the engine, or why it is refused.
+    std::variant<std::shared_ptr<MediaEngineSession>, HttpResponse>
+    resume_pipeline(Session& session, std::optional<uint64_t> index) MACHA_EXCLUDES(mutex) {
+        Lock resume_lock(session.resume_mutex);
+        auto active = active_engine(session);
+        // Another request resumed it first, at or before this fragment.
+        if (active && (!index || *index >= active->segments()->first_segment()))
+            return active;
+        const auto& plan = *session.vod_plan;
+        std::optional<MediaTimeline> timeline;
+        std::optional<Bytes> init;
+        size_t from = 0;
+        {
+            Lock lock(session.pipeline_mutex);
+            timeline = session.timeline;
+            init = session.resume_init;
+            from = index ? static_cast<size_t>(*index)
+                         : static_cast<size_t>(session.furthest_requested) + 1;
+        }
+        from = std::min(from, plan.segment_durations.size() - 1);
+        // A pipeline reclaimed before its timeline was fixed produced nothing:
+        // the generation starts again from its beginning.
+        if (!timeline)
+            from = 0;
+
+        ResourceReservation reservation;
+        try {
+            reservation = reserve_resources(session);
+        } catch (const AccountTranscodeLimitError& e) {
+            Json::Object error{{"code", std::string("account_transcode_limit")},
+                               {"message", std::string(e.what())},
+                               {"scope", std::string("request")},
+                               {"node_healthy", true},
+                               {"alternative_may_succeed", true},
+                               {"transcodes", static_cast<uint64_t>(e.held())},
+                               {"max_transcodes", static_cast<uint64_t>(e.limit())}};
+            Json::Object root;
+            root["error"] = std::move(error);
+            return http_json(429, Json(std::move(root)).dump());
+        } catch (const ResourceLimitError& e) {
+            FailureAxes axes;
+            axes.scope = FailureScope::request;
+            axes.node_healthy = true;
+            axes.alternative_may_succeed = true;
+            return http_error(429, "resource_limit", e.what(), {}, axes);
+        }
+        HlsVodPlan resumed = plan;
+        resumed.resume_segment = from;
+        resumed.resume_timeline = timeline.value_or(MediaTimeline{});
+        if (from > 0)
+            resumed.resume_init = std::move(init);
+        const auto settings = current_config();
+        std::shared_ptr<MediaEngineSession> started;
+        try {
+            if (active)
+                stop_pipeline(session);
+            auto launched = engine->start_hls(
+                session.source, resumed, settings.segment_duration, settings.max_ahead_segments,
+                settings.segment_memory_bytes, session.generation_dir);
+            auto store = launched->segments();
+            if (!store || !store->attach_memory_ledger(retained_memory)) {
+                launched->stop();
+                throw std::runtime_error("viewer fragment memory admission unavailable");
+            }
+            started = std::shared_ptr<MediaEngineSession>(std::move(launched));
+        } catch (const std::exception& e) {
+            rollback_resources(session, reservation);
+            Log::warn("playback pipeline resume failed session=" + session.id +
+                      " generation=" + std::to_string(session.generation) +
+                      " segment=" + std::to_string(from) + ": " + e.what());
+            return stream_failed(e.what());
+        }
+        {
+            Lock lock(session.pipeline_mutex);
+            session.engine_session = started;
+        }
+        if (transcoding(session.plan))
+            ++running_transcodes;
+        {
+            Lock lock(mutex);
+            commit_resources_locked(reservation);
+            ++pipelines_resumed;
+            session.stream_touched = time.now();
+            signal_cleanup_locked();
+        }
+        Log::info("playback pipeline resumed session=" + session.id + " generation=" +
+                  std::to_string(session.generation) + " segment=" + std::to_string(from));
+        return started;
+    }
+
     // Playback is by media_id only: the client chooses the file, mode and
     // codecs from GET /api/v1/playback/media?item_id= and names them here.
     std::shared_ptr<Session> resolve_session(const std::string& media_id,
@@ -2964,9 +3067,37 @@ struct PlaybackManager::Impl {
         if (name.find('/') != std::string::npos)
             return http_error(400, "bad_path", "invalid stream object");
         auto active = active_engine(*session);
-        if (!active)
+        // A fragment (or fMP4 init) of this generation with no pipeline to make
+        // it, reclaimed while idle, or one before where a resumed pipeline began:
+        // the pipeline resumes there and the request waits in the hold.
+        if (session->vod_plan && session->plan.mode != PlaybackMode::direct) {
+            const auto wanted = segment_index(name);
+            const bool init =
+                name == "init.mp4" && session->plan.container != MediaContainer::mpegts;
+            const bool planned = wanted && *wanted < session->vod_plan->segment_durations.size();
+            const bool needed =
+                (init && !active) ||
+                (planned && (!active || *wanted < active->segments()->first_segment()));
+            if (needed) {
+                auto resumed = resume_pipeline(*session, wanted);
+                if (auto* refused = std::get_if<HttpResponse>(&resumed))
+                    return std::move(*refused);
+                active = std::get<std::shared_ptr<MediaEngineSession>>(std::move(resumed));
+            }
+        }
+        if (!active && name == "media.m3u8" && session->vod_plan) {
+            // The plan is the playlist, with or without a pipeline.
+            auto playlist = hls_vod_playlist(session->vod_plan->segment_durations,
+                                             session->vod_plan->playback.container);
+            Bytes bytes(playlist.begin(), playlist.end());
+            auto response =
+                bytes_response(request, std::move(bytes), "application/vnd.apple.mpegurl");
+            response.headers["Cache-Control"] = "no-store";
+            return response;
+        }
+        if (!active && (name != "master.m3u8" || !session->vod_plan))
             return http_error(404, "not_found", "transformed stream is not active");
-        auto store = active->segments();
+        auto store = active ? active->segments() : std::shared_ptr<MediaSegmentStore>{};
         if (name == "master.m3u8") {
             // A real master playlist carrying CODECS, so players need not infer
             // source-buffer codecs from the init segment.
@@ -3765,6 +3896,7 @@ struct PlaybackManager::Impl {
         uint64_t segment_store_descriptor_bytes = 0, segment_store_segments = 0;
         uint64_t segment_store_planned_segments = 0;
         uint64_t reclaimed = 0;
+        uint64_t resumed = 0;
         bool heap_pending = false;
         uint64_t heap_requests = 0, heap_runs = 0, heap_successes = 0;
         std::chrono::milliseconds pipeline_idle{};
@@ -3781,6 +3913,7 @@ struct PlaybackManager::Impl {
             running_video_transcode_pipelines = running_video_transcode_pipelines_locked();
             running_audio_transcode_pipelines = running_audio_transcode_pipelines_locked();
             reclaimed = idle_pipelines_reclaimed;
+            resumed = pipelines_resumed;
             unused_reclaimed = unused_sessions_reclaimed;
             heap_pending = heap_reclaim_pending;
             heap_requests = heap_reclaim_requests;
@@ -3833,6 +3966,7 @@ struct PlaybackManager::Impl {
             {"video_decoder_threads", static_cast<uint64_t>(settings.video_decoder_threads)},
             {"pipeline_idle_ms", static_cast<uint64_t>(pipeline_idle.count())},
             {"idle_pipelines_reclaimed", reclaimed},
+            {"pipelines_resumed", resumed},
             {"session_unused_idle_ms", static_cast<uint64_t>(session_unused_idle.count())},
             {"unused_sessions_reclaimed", unused_reclaimed},
             {"heap_reclaim_pending", heap_pending},
@@ -4063,8 +4197,17 @@ struct PlaybackManager::Impl {
                             if (!it->second->active_stream_requests && it->second->engine_session &&
                                 it->second->engine_session->running()) {
                                 if (now >= pipeline_expires) {
-                                    idle_pipelines.emplace_back(
-                                        it->second, std::move(it->second->engine_session));
+                                    auto& engine_session = it->second->engine_session;
+                                    if (auto timeline = engine_session->timeline())
+                                        it->second->timeline = std::move(timeline);
+                                    if (auto store = engine_session->segments()) {
+                                        it->second->furthest_requested =
+                                            store->snapshot().highest_requested;
+                                        if (auto init = store->object("init.mp4"))
+                                            it->second->resume_init = std::move(init);
+                                    }
+                                    idle_pipelines.emplace_back(it->second,
+                                                                std::move(engine_session));
                                     ++idle_pipelines_reclaimed;
                                 } else if (!next_expiry || pipeline_expires < *next_expiry) {
                                     next_expiry = pipeline_expires;
