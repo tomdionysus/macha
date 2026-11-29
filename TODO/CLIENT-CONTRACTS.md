@@ -20,6 +20,13 @@ start_ms, end_ms, source}]}`: `kind` `intro` | `recap` | `credits` | `preview`, 
 `422 segments_not_applicable` for a book. Served `no-cache`. `/profile`'s `schema_version` becomes 4 (it stores
 the container's chapters); profiles of schema 3 regenerate on next playback, as before. Additive.
 
+**2026-11-29, Core's answer:** Core reads both catalogue error shapes (`parseErrorEnvelope`, a test pinning both;
+in core's working tree, uncommitted, the maintainer's to commit), and no client reads `kind`, `parent_id`,
+`parent_kind`, `reference_id` or `reference_kind` from an error body: the envelope needs nothing more from Core.
+The clients must still be told; Core told the Tizen session, the other three were not running. Core types
+0.95.3's and 0.95.4's node fields (uncommitted) and will check its seek and attach paths against `seek_offset_ms`
+for `mode: transcode` before the next release.
+
 **Held until announced (the maintainer, 2026-11-23: change it, announce first; built as 0.95.7, then taken out
 of 0.95.9 so the fixes could ship).** Every `/api/v1/catalogue` route, and the `404 not_found` for an `/api/v1`
 path no route claims, answers errors in the common envelope `{"status": code, "error": {"code", "message",
