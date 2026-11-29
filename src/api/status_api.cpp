@@ -1313,6 +1313,8 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
             filesystem_diagnostics["inode_count"] = values.inode_count;
             filesystem_diagnostics["peak_inode_count"] = values.peak_inode_count;
             filesystem_diagnostics["reclaimed_inode_count"] = values.reclaimed_inode_count;
+            filesystem_diagnostics["extent_lists_loaded"] = values.extent_lists_loaded;
+            filesystem_diagnostics["extent_lists_released"] = values.extent_lists_released;
         } catch (const std::exception& error) {
             Log::debug("status filesystem diagnostics unavailable: " + std::string(error.what()));
         }

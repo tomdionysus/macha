@@ -502,6 +502,10 @@ struct FuseFrontendDiagnostics {
     uint64_t journal_recovery_quarantined_bytes{};
     uint64_t recovery_dropped_operations{};
     uint64_t publications_abandoned{};
+    // An idle inode holds no extent list: how often one was loaded for use (an
+    // open, a read) and dropped again when the inode went idle.
+    uint64_t extent_lists_loaded{};
+    uint64_t extent_lists_released{};
 };
 
 struct FuseDirtyRange {
