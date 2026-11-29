@@ -339,6 +339,7 @@ set(MACHA_CORE_SOURCES
     src/catalogue/catalogue_installer.cpp
     src/catalogue/cluster_unmatched.cpp
     src/catalogue/media_catalogue.cpp
+    src/catalogue/skip_segments.cpp
     src/acquisition/cluster_jobs.cpp
     src/acquisition/ingest.cpp
     src/torrent/torrent_coordinator.cpp

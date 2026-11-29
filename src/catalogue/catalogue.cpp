@@ -278,6 +278,14 @@ void encode_media_profile(Writer& w, const CatalogueSnapshot::MediaProfile& prof
             w.u32(static_cast<uint32_t>(std::max(0, stream.dolby_vision_compatibility)));
         }
     }
+    if (profile.schema_version >= 4) {
+        w.u32(profile.probe.chapters.size());
+        for (const auto& chapter : profile.probe.chapters) {
+            w.u64(static_cast<uint64_t>(std::max<int64_t>(0, chapter.start_ms)));
+            w.u64(static_cast<uint64_t>(std::max<int64_t>(0, chapter.end_ms)));
+            w.string(chapter.title);
+        }
+    }
 }
 
 CatalogueSnapshot::MediaProfile decode_media_profile(Reader& r) {
@@ -319,6 +327,19 @@ CatalogueSnapshot::MediaProfile decode_media_profile(Reader& r) {
             stream.dolby_vision_compatibility = static_cast<int32_t>(r.u32());
         }
         profile.probe.streams.push_back(std::move(stream));
+    }
+    if (profile.schema_version >= 4) {
+        const auto chapters = r.u32();
+        if (chapters > 100000)
+            throw DecodeError("too many media chapters");
+        profile.probe.chapters.reserve(chapters);
+        for (uint32_t i = 0; i < chapters; ++i) {
+            MediaChapter chapter;
+            chapter.start_ms = static_cast<int64_t>(r.u64());
+            chapter.end_ms = static_cast<int64_t>(r.u64());
+            chapter.title = r.string(4096);
+            profile.probe.chapters.push_back(std::move(chapter));
+        }
     }
     return profile;
 }

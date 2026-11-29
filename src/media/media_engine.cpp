@@ -402,6 +402,25 @@ std::string stream_language(const AVStream* stream) {
     return {};
 }
 
+// The container's chapters in milliseconds, with their titles; one that ends
+// before it starts is not a chapter.
+std::vector<MediaChapter> probe_chapters(const AVFormatContext* format) {
+    std::vector<MediaChapter> out;
+    for (unsigned i = 0; i < format->nb_chapters; ++i) {
+        const auto* chapter = format->chapters[i];
+        MediaChapter item;
+        item.start_ms = av_rescale_q(chapter->start, chapter->time_base, AVRational{1, 1000});
+        item.end_ms = av_rescale_q(chapter->end, chapter->time_base, AVRational{1, 1000});
+        if (item.start_ms < 0 || item.end_ms <= item.start_ms)
+            continue;
+        if (const auto* tag = av_dict_get(chapter->metadata, "title", nullptr, 0);
+            tag && tag->value)
+            item.title = tag->value;
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
 MediaStreamType stream_type(AVMediaType type) {
     switch (type) {
     case AVMEDIA_TYPE_VIDEO:
@@ -1879,6 +1898,7 @@ class LibavMediaEngine final : public MediaEngine {
             info.forced = (stream->disposition & AV_DISPOSITION_FORCED) != 0;
             result.streams.push_back(std::move(info));
         }
+        result.chapters = probe_chapters(format);
         auto elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
         Log::debug("playback probe end media=" + source.media_id + " elapsed_ms=" +

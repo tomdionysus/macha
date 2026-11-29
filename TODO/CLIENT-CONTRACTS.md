@@ -4,8 +4,8 @@ Contracts settled with the client sessions (from 2026-09-13), kept here
 because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
-**The next release, from `feature/copied-video-plan` (not yet announced: no Core or client session was running
-on 2026-11-29; announce before it ships to the live nodes).** A playback session whose video is copied and whose
+**The next release (not yet announced: no Core or client session was running on 2026-11-29; announce both items
+before it ships to the live nodes).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
 audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
 a create that reuses a cached plan, and a seek-only `PATCH`. `seek_ms` is the keyframe at or before the request and
 `seek_offset_ms` the remainder, so the offset can now be non-zero for `mode: transcode` (before, only the first
@@ -14,6 +14,12 @@ began elsewhere). `seek_ms + seek_offset_ms == seek_requested_ms` holds as docum
 the source's GOPs, so they vary (as for remux) rather than reading 2 then 4 s. A client that attaches at
 `seek_offset_ms` within the first fragment needs no change; one that assumed offset 0 for `mode: transcode` plays the
 pre-roll from the keyframe. Every fragment now opens on a video sync sample.
+Skip segments, from `feature/skip-segments` (an API addition):
+`GET /api/v1/catalogue/media/{media_id}/segments` answers `{"status": "ok", "media_id", "segments": [{kind,
+start_ms, end_ms, source}]}`: `kind` `intro` | `recap` | `credits` | `preview`, `source` `chapter` for now
+(`fingerprint` and `manual` follow). An empty list when none; media it cannot place answers as `/profile` does,
+`422 segments_not_applicable` for a book. Served `no-cache`. `/profile`'s `schema_version` becomes 4 (it stores
+the container's chapters); profiles of schema 3 regenerate on next playback, as before. Additive.
 
 **Held until announced (the maintainer, 2026-11-23: change it, announce first; built as 0.95.7, then taken out
 of 0.95.9 so the fixes could ship).** Every `/api/v1/catalogue` route, and the `404 not_found` for an `/api/v1`

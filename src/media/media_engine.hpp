@@ -64,11 +64,20 @@ struct MediaStreamInfo {
     auto operator<=>(const MediaStreamInfo&) const = default;
 };
 
+// A chapter as the container names it, in milliseconds from the start.
+struct MediaChapter {
+    int64_t start_ms{};
+    int64_t end_ms{};
+    std::string title;
+    auto operator<=>(const MediaChapter&) const = default;
+};
+
 struct MediaProbeResult {
     std::string format;
     double duration_seconds{};
     uint64_t bitrate{};
     std::vector<MediaStreamInfo> streams;
+    std::vector<MediaChapter> chapters;
     auto operator<=>(const MediaProbeResult&) const = default;
 };
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "catalogue/skip_segments.hpp"
 #include "contract/stopping.hpp"
 #include "stand_in_peer.hpp"
 #include "stepped_time.hpp"
@@ -6117,7 +6118,7 @@ MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could
         CHECK(body.find("media_id")->asString() == "macha:queued");
         CHECK(queued.headers.at("Retry-After") == "1");
         CHECK(queued.headers.at("Location") == "/api/v1/catalogue/media/macha:queued/profile");
-        for (const auto* route : {"profile", "keyframes", "content"}) {
+        for (const auto* route : {"profile", "segments", "keyframes", "content"}) {
             const auto missing = get("macha:gone", route);
             CHECK(missing.status == 404);
             CHECK(refusal(missing).find("error")->asString() == "not_found");
@@ -6129,7 +6130,7 @@ MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could
     // An identity that is not immutable is refused before the engine is asked.
     asked.clear();
     for (const auto* id : {"path:%2FMovies%2Fx.mkv", "tmdb:movie:1", "", "MACHA:upper"}) {
-        for (const auto* route : {"profile", "keyframes", "content"}) {
+        for (const auto* route : {"profile", "segments", "keyframes", "content"}) {
             const auto refused = get(id, route);
             CHECK(refused.status == 400);
             CHECK(refusal(refused).find("error")->asString() == "bad_media_id");
@@ -6140,6 +6141,107 @@ MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could
         CHECK(refusal(conversion).find("error")->asString() == "bad_media_id");
     }
     CHECK(asked.empty());
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_chapter_titles_name_skip_segments) {
+    // The words chapters use for the parts a viewer skips, in any case; anything
+    // else names nothing.
+    for (const auto& [title, kind] : std::vector<std::pair<std::string, SkipSegmentKind>>{
+             {"Intro", SkipSegmentKind::intro},
+             {"Opening Credits", SkipSegmentKind::intro},
+             {"INTRODUCTION", SkipSegmentKind::intro},
+             {"OP", SkipSegmentKind::intro},
+             {"op 2", SkipSegmentKind::intro},
+             {"Recap", SkipSegmentKind::recap},
+             {"Previously On", SkipSegmentKind::recap},
+             {"End Credits", SkipSegmentKind::credits},
+             {"Credits", SkipSegmentKind::credits},
+             {"Ending", SkipSegmentKind::credits},
+             {"ED", SkipSegmentKind::credits},
+             {"Outro", SkipSegmentKind::credits},
+             {"Preview", SkipSegmentKind::preview},
+             {"Next Time", SkipSegmentKind::preview},
+             {"Next Episode Preview", SkipSegmentKind::preview},
+         })
+        CHECK(skip_segment_kind_for_chapter(title) == kind);
+    for (const auto& [title, kind] : std::vector<std::pair<std::string, SkipSegmentKind>>{
+             {"Intro (cont.)", SkipSegmentKind::intro},
+             {"Opening Titles", SkipSegmentKind::intro},
+             {"Ending 2", SkipSegmentKind::credits},
+             {"Closing Credits", SkipSegmentKind::credits},
+             {"Previously on the Show", SkipSegmentKind::recap},
+         })
+        CHECK(skip_segment_kind_for_chapter(title) == kind);
+    for (const auto* title : {"Chapter 1", "Ed's Story", "The Opening Move", "Operation",
+                              "Prologue", "Episode", "Credits Roll Over the Harbour Scene", ""})
+        CHECK(!skip_segment_kind_for_chapter(title).has_value());
+
+    // In start order, adjacent chapters of one kind joined, empty chapters dropped.
+    const auto segments = chapter_skip_segments({
+        {600'000, 660'000, "Credits"},
+        {0, 30'000, "Recap"},
+        {30'000, 90'000, "Intro"},
+        {90'000, 95'000, "Intro (cont.)"},
+        {95'000, 560'000, "Chapter 2"},
+        {560'000, 600'000, "End Credits"},
+        {700'000, 700'000, "Preview"},
+    });
+    REQUIRE(segments.size() == 3);
+    CHECK((segments[0] ==
+           SkipSegment{SkipSegmentKind::recap, 0, 30'000, SkipSegmentSource::chapter}));
+    CHECK((segments[1] ==
+           SkipSegment{SkipSegmentKind::intro, 30'000, 95'000, SkipSegmentSource::chapter}));
+    CHECK((segments[2] ==
+           SkipSegment{SkipSegmentKind::credits, 560'000, 660'000, SkipSegmentSource::chapter}));
+    CHECK(skip_segment_kind_name(SkipSegmentKind::preview) == "preview");
+    CHECK(skip_segment_source_name(SkipSegmentSource::fingerprint) == "fingerprint");
+}
+
+MACHA_TEST("hydration_catalogue", test_the_segments_route_serves_a_medias_chapter_segments) {
+    CatalogueNode node("catalogue-segments");
+    MediaProbeResult chaptered;
+    chaptered.format = "matroska,webm";
+    chaptered.duration_seconds = 1500.0;
+    chaptered.chapters = {{0, 61'000, "Cold Open"},
+                          {61'000, 151'000, "Opening Credits"},
+                          {151'000, 1'440'000, "Part One"},
+                          {1'440'000, 1'500'000, "End Credits"}};
+    MediaProbeResult plain = chaptered;
+    plain.chapters.clear();
+    CatalogueApi api(
+        node.catalogue(), node.hints(), [](const std::vector<std::string>&) -> size_t { return 0; },
+        [&](const std::string& id) -> std::optional<MediaProbeResult> {
+            if (id == "macha:chaptered")
+                return chaptered;
+            if (id == "macha:plain")
+                return plain;
+            return std::nullopt;
+        });
+    const auto get = [&](const std::string& id) {
+        return api.handle(api_request("GET", "/api/v1/catalogue/media/" + id + "/segments"));
+    };
+
+    const auto answered = get("macha:chaptered");
+    REQUIRE(answered.status == 200);
+    CHECK(answered.headers.at("Cache-Control") == "private, no-cache");
+    const auto body = api_body(answered);
+    CHECK(body.find("status")->asString() == "ok");
+    CHECK(body.find("media_id")->asString() == "macha:chaptered");
+    const auto& segments = body.find("segments")->asArray();
+    REQUIRE(segments.size() == 2);
+    CHECK(segments[0].find("kind")->asString() == "intro");
+    CHECK(segments[0].find("start_ms")->asInt64() == 61'000);
+    CHECK(segments[0].find("end_ms")->asInt64() == 151'000);
+    CHECK(segments[0].find("source")->asString() == "chapter");
+    CHECK(segments[1].find("kind")->asString() == "credits");
+    CHECK(segments[1].find("start_ms")->asInt64() == 1'440'000);
+
+    // No chapters that name a segment: an empty list, not an error.
+    const auto none = get("macha:plain");
+    REQUIRE(none.status == 200);
+    CHECK(api_body(none).find("segments")->asArray().empty());
+    // An encoded identity is decoded.
+    CHECK(get("macha%3Achaptered").status == 200);
 }
 
 MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_artwork) {

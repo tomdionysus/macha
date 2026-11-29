@@ -91,15 +91,16 @@ struct CatalogueItem {
 };
 
 // Current stored media-profile schema; see CatalogueSnapshot::MediaProfile.
-inline constexpr uint32_t catalogue_media_profile_schema = 3;
+inline constexpr uint32_t catalogue_media_profile_schema = 4;
 
 struct CatalogueSnapshot {
     std::map<std::string, CatalogueItem> items;
     struct MediaProfile {
         // Schema 2 adds each stream's codec level and colour transfer; schema 3
-        // its Dolby Vision profile and base-layer compatibility. Clients decide
-        // from these, so an older profile with a video stream is stale and is
-        // regenerated on the media's next playback.
+        // its Dolby Vision profile and base-layer compatibility; schema 4 the
+        // container's chapters. Clients decide from these, so an older profile
+        // with a video stream is stale and is regenerated on the media's next
+        // playback.
         uint32_t schema_version{catalogue_media_profile_schema};
         bool complete{true};
         MediaProbeResult probe;
