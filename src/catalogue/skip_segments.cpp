@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue/skip_segments.hpp"
 
+#include "codec.hpp"
+#include "media/fingerprint_alignment.hpp"
+
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <regex>
+#include <set>
 #include <string>
 
 namespace macha {
@@ -85,6 +91,88 @@ std::vector<SkipSegment> chapter_skip_segments(const std::vector<MediaChapter>& 
         out.push_back({*kind, chapter.start_ms, chapter.end_ms, SkipSegmentSource::chapter});
     }
     return out;
+}
+
+namespace {
+constexpr std::array<uint8_t, 8> fingerprint_magic{'M', 'F', 'P', 'R', '0', '0', '0', '1'};
+} // namespace
+
+Bytes encode_media_fingerprint(const MediaAudioFingerprint& fingerprint) {
+    Writer w;
+    w.raw(fingerprint_magic);
+    w.i64(fingerprint.start_ms);
+    w.u32(static_cast<uint32_t>(std::llround(std::max(0.0, fingerprint.item_ms) * 1000.0)));
+    w.u32(static_cast<uint32_t>(fingerprint.words.size()));
+    for (const auto word : fingerprint.words)
+        w.u32(word);
+    return w.take();
+}
+
+MediaAudioFingerprint decode_media_fingerprint(std::span<const uint8_t> data) {
+    Reader r(data);
+    const auto magic = r.raw(fingerprint_magic.size());
+    if (!std::equal(magic.begin(), magic.end(), fingerprint_magic.begin()))
+        throw DecodeError("bad media fingerprint");
+    MediaAudioFingerprint out;
+    out.start_ms = r.i64();
+    out.item_ms = r.u32() / 1000.0;
+    const auto count = r.u32();
+    if (count > 1'000'000 || out.item_ms <= 0.0)
+        throw DecodeError("bad media fingerprint length");
+    out.words.reserve(count);
+    for (uint32_t i = 0; i < count; ++i)
+        out.words.push_back(r.u32());
+    r.finish();
+    return out;
+}
+
+std::map<std::string, std::vector<SkipSegment>, std::less<>>
+season_intro_segments(const std::map<std::string, MediaAudioFingerprint, std::less<>>& season) {
+    std::map<std::string, std::vector<SkipSegment>, std::less<>> out;
+    std::vector<std::string> ids;
+    std::vector<AudioFingerprint> words;
+    double item_ms = 0.0;
+    for (const auto& [media_id, fingerprint] : season) {
+        out[media_id];
+        // One item length across the season: Chromaprint's is fixed per algorithm,
+        // so a fingerprint made otherwise is left out of the matching.
+        if (item_ms == 0.0)
+            item_ms = fingerprint.item_ms;
+        if (fingerprint.item_ms <= 0.0 || std::fabs(fingerprint.item_ms - item_ms) > 0.01)
+            continue;
+        ids.push_back(media_id);
+        words.push_back(fingerprint.words);
+    }
+    if (item_ms <= 0.0 || ids.size() < 3)
+        return out;
+    const auto min_items = static_cast<size_t>(std::ceil(skip_segment_min_shared_ms / item_ms));
+    const auto ranges = season_shared_ranges(words, min_items);
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (!ranges[i])
+            continue;
+        const auto& fingerprint = season.at(ids[i]);
+        const auto start =
+            fingerprint.start_ms +
+            static_cast<int64_t>(std::llround(static_cast<double>(ranges[i]->start) * item_ms));
+        const auto end =
+            start +
+            static_cast<int64_t>(std::llround(static_cast<double>(ranges[i]->length) * item_ms));
+        out[ids[i]].push_back({SkipSegmentKind::intro, start, end, SkipSegmentSource::fingerprint});
+    }
+    return out;
+}
+
+std::vector<SkipSegment> merge_skip_segments(std::vector<SkipSegment> chapters,
+                                             const std::vector<SkipSegment>& fingerprints) {
+    std::set<SkipSegmentKind> named;
+    for (const auto& segment : chapters)
+        named.insert(segment.kind);
+    for (const auto& segment : fingerprints)
+        if (!named.contains(segment.kind))
+            chapters.push_back(segment);
+    std::stable_sort(chapters.begin(), chapters.end(),
+                     [](const auto& a, const auto& b) { return a.start_ms < b.start_ms; });
+    return chapters;
 }
 
 } // namespace macha

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue/media_information.hpp"
+#include "catalogue/skip_segments.hpp"
 #include "json.hpp"
 #include "log.hpp"
 #include "metadata/namespace_tree.hpp"
@@ -363,6 +364,10 @@ void MediaInformationService::process_hint(const CatalogueHint& hint, const std:
         auto deadline = Clock::now() + std::chrono::seconds(30);
         (void)resolve(media_id, source->first, source->second, false, deadline);
         hints_.mark_catalogued(hint.id, "media-information", media_id, {}, "profile_prepared");
+        {
+            Lock lock(mutex_);
+            skip_sweep_requested_ = true;
+        }
         // Prebuild the keyframe index; on failure the route builds it on demand.
         try {
             (void)keyframe_index(media_id, Clock::now() + std::chrono::seconds(30));
@@ -458,6 +463,82 @@ std::optional<Bytes> MediaInformationService::keyframe_index(const std::string& 
     return bytes;
 }
 
+bool MediaInformationService::fingerprint_media(const std::string& media_id) {
+    if (fingerprint_attempted_.contains(media_id))
+        return false;
+    fingerprint_attempted_.insert(media_id);
+    auto found = fs_.find_media(media_id);
+    if (!found)
+        return false;
+    const auto& [path, entry] = *found;
+    MediaSource source{media_id,
+                       path,
+                       entry.size,
+                       [this, entry, path](MediaReadPurpose) -> std::shared_ptr<MediaInput> {
+                           return std::make_shared<InformationInput>(
+                               fs_.open_read(entry, path, false, FrameType::speculative),
+                               entry.size);
+                       },
+                       {}};
+    // The opening window: the first ten minutes, or the first quarter of a
+    // shorter file.
+    int64_t window_ms = 600'000;
+    if (const auto profile = catalogue_.media_profile(media_id);
+        profile && profile->duration_seconds > 0.0)
+        window_ms =
+            std::min<int64_t>(window_ms, static_cast<int64_t>(profile->duration_seconds * 250.0));
+    const auto fingerprint =
+        engine_->audio_fingerprint(source, 0, window_ms, std::chrono::seconds(30));
+    if (!fingerprint || fingerprint->words.empty())
+        return false;
+    catalogue_.put_media_fingerprint(media_id, encode_media_fingerprint(*fingerprint));
+    return true;
+}
+
+bool MediaInformationService::sweep_skip_segments(const std::stop_token& stop) {
+    if (!engine_ || !engine_->status().available)
+        return false;
+    // Seasons, by their episodes' media. A season of fewer than three has no
+    // intro to find: each needs two siblings sharing it.
+    std::map<std::string, std::vector<std::string>, std::less<>> seasons;
+    for (const auto& episode : catalogue_.list(CatalogueKind::episode))
+        if (episode.parent_id)
+            for (const auto& media_id : episode.media_ids)
+                seasons[*episode.parent_id].push_back(media_id);
+    for (const auto& [season_id, media_ids] : seasons) {
+        if (stop.stop_requested())
+            return false;
+        if (media_ids.size() < 3)
+            continue;
+        std::map<std::string, ObjectId, std::less<>> stored;
+        for (const auto& media_id : media_ids) {
+            const auto skip = catalogue_.media_skip(media_id);
+            if (skip && skip->fingerprint) {
+                stored.emplace(media_id, *skip->fingerprint);
+                continue;
+            }
+            // One fingerprint a turn: hints and publications go between.
+            if (fingerprint_media(media_id))
+                return true;
+        }
+        std::string signature;
+        for (const auto& [media_id, object] : stored)
+            signature += media_id + "=" + to_string(object) + ";";
+        if (stored.size() < 3 || season_matched_[season_id] == signature)
+            continue;
+        std::map<std::string, MediaAudioFingerprint, std::less<>> season;
+        for (const auto& [media_id, _] : stored)
+            if (auto bytes = catalogue_.media_fingerprint(media_id))
+                season.emplace(media_id, decode_media_fingerprint(*bytes));
+        if (season.size() < 3)
+            continue;
+        catalogue_.put_media_skip_segments(season_intro_segments(season));
+        season_matched_[season_id] = signature;
+        return true;
+    }
+    return false;
+}
+
 void MediaInformationService::request_prune() {
     {
         Lock lock(mutex_);
@@ -526,10 +607,29 @@ void MediaInformationService::loop(const std::stop_token& stop) {
             process_hint(*hint, stop);
             continue;
         }
+        bool sweep = false;
+        {
+            Lock lock(mutex_);
+            sweep = std::exchange(skip_sweep_requested_, false);
+        }
+        if (sweep) {
+            bool more = false;
+            try {
+                more = sweep_skip_segments(stop);
+            } catch (const std::exception& e) {
+                if (!stop.stop_requested())
+                    Log::warn("skip segment sweep deferred: " + std::string(e.what()));
+            }
+            if (more) {
+                Lock lock(mutex_);
+                skip_sweep_requested_ = true;
+            }
+            continue;
+        }
         Lock lock(mutex_);
         const auto ready_delay = hints_.next_ready_delay();
         const auto changed = [&]() MACHA_REQUIRES(mutex_) {
-            return prune_requested_ ||
+            return prune_requested_ || skip_sweep_requested_ ||
                    (!pending_publications_.empty() &&
                     (!publication_retry_at_ || Clock::now() >= *publication_retry_at_));
         };

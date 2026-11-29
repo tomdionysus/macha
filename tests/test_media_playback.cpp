@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue/media_information.hpp"
+#include "catalogue/skip_segments.hpp"
 #include "media/fingerprint_alignment.hpp"
 #include "media/media_containers.hpp"
 #include "playback/segment_holds.hpp"
@@ -1159,6 +1160,154 @@ MACHA_FAST_TEST("media_playback", test_a_season_finds_the_intro_its_episodes_sha
                                       with_shared(words, 0, intro, 50)};
     for (const auto& range : season_shared_ranges(two, min_items))
         CHECK(!range.has_value());
+}
+
+MACHA_FAST_TEST("media_playback", test_a_seasons_fingerprints_become_its_intro_segments) {
+    FingerprintWords words{0x51ed2700deadbeefULL};
+    const auto intro = words.take(150);
+    constexpr double item_ms = 123.8;
+
+    // The stored object round-trips, and anything else is refused.
+    MediaAudioFingerprint stored{2'500, item_ms, with_shared(words, 10, intro, 20)};
+    const auto decoded = decode_media_fingerprint(encode_media_fingerprint(stored));
+    CHECK(decoded.start_ms == stored.start_ms);
+    CHECK(std::fabs(decoded.item_ms - item_ms) < 0.001);
+    CHECK(decoded.words == stored.words);
+    const auto refused = [](const Bytes& bytes) {
+        try {
+            (void)decode_media_fingerprint(bytes);
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    auto damaged = encode_media_fingerprint(stored);
+    damaged[0] ^= 0xff;
+    CHECK(refused(damaged));
+    damaged = encode_media_fingerprint(stored);
+    damaged.pop_back();
+    CHECK(refused(damaged));
+
+    // Three episodes share an intro after cold opens of different lengths; one
+    // window starts 2 s in. The fourth shares nothing and is cleared.
+    std::map<std::string, MediaAudioFingerprint, std::less<>> season{
+        {"macha:e1", {0, item_ms, with_shared(words, 40, intro, 200, 2)}},
+        {"macha:e2", {0, item_ms, with_shared(words, 0, intro, 200, 2)}},
+        {"macha:e3", {2'000, item_ms, with_shared(words, 95, intro, 200, 2)}},
+        {"macha:e4", {0, item_ms, words.take(400)}}};
+    const auto found = season_intro_segments(season);
+    REQUIRE(found.size() == 4);
+    const auto ms = [&](size_t items) {
+        return static_cast<int64_t>(std::llround(items * item_ms));
+    };
+    for (const auto& [media_id, before, offset] :
+         std::vector<std::tuple<std::string, size_t, int64_t>>{
+             {"macha:e1", 40, 0}, {"macha:e2", 0, 0}, {"macha:e3", 95, 2'000}}) {
+        REQUIRE(found.at(media_id).size() == 1);
+        const auto& segment = found.at(media_id).front();
+        CHECK(segment.kind == SkipSegmentKind::intro);
+        CHECK(segment.source == SkipSegmentSource::fingerprint);
+        CHECK(segment.start_ms == offset + ms(before));
+        CHECK(segment.end_ms == segment.start_ms + ms(intro.size()));
+    }
+    CHECK(found.at("macha:e4").empty());
+
+    // Fewer than three: nothing to match, every one named and cleared.
+    season.erase("macha:e4");
+    season.erase("macha:e3");
+    for (const auto& [_, segments] : season_intro_segments(season))
+        CHECK(segments.empty());
+
+    // A chapter's kind wins over a fingerprint's; other kinds join, in order.
+    const auto merged = merge_skip_segments(
+        {{SkipSegmentKind::intro, 60'000, 90'000, SkipSegmentSource::chapter}},
+        {{SkipSegmentKind::intro, 61'000, 89'000, SkipSegmentSource::fingerprint},
+         {SkipSegmentKind::recap, 0, 30'000, SkipSegmentSource::fingerprint}});
+    REQUIRE(merged.size() == 2);
+    CHECK(merged[0].kind == SkipSegmentKind::recap);
+    CHECK((merged[1] ==
+           SkipSegment{SkipSegmentKind::intro, 60'000, 90'000, SkipSegmentSource::chapter}));
+}
+
+namespace {
+
+// Answers each file's fingerprint from the words given for its path.
+class FingerprintingMediaEngine final : public FakeMediaEngine {
+    std::map<std::string, AudioFingerprint> by_path_;
+
+  public:
+    explicit FingerprintingMediaEngine(std::map<std::string, AudioFingerprint> by_path)
+        : by_path_(std::move(by_path)) {}
+    std::optional<MediaAudioFingerprint> audio_fingerprint(const MediaSource& source, int64_t,
+                                                           int64_t,
+                                                           std::chrono::milliseconds) override {
+        const auto found = by_path_.find(source.logical_path);
+        if (found == by_path_.end())
+            return std::nullopt;
+        return MediaAudioFingerprint{0, 123.8, found->second};
+    }
+};
+
+} // namespace
+
+MACHA_TEST("media_playback", test_the_information_service_finds_a_seasons_intro) {
+    // On start, the service fingerprints the episodes of a season and stores the
+    // intro each shares with its siblings; an episode with no audio to match
+    // gets none, and the route answers what was found.
+    PlaybackNode node;
+    FingerprintWords words{0x1f2e3d4c5b6a7988ULL};
+    const auto intro = words.take(150);
+    std::map<std::string, AudioFingerprint> by_path;
+    std::vector<std::string> media;
+    for (size_t e = 0; e < 4; ++e) {
+        const auto path = "/media/show-s01e0" + std::to_string(e + 1) + ".mkv";
+        media.push_back(node.write(path, pattern(32768 + e, static_cast<uint8_t>(40 + e))));
+        by_path[path] = e < 3 ? with_shared(words, 30 * e, intro, 200, 2) : words.take(400);
+    }
+    CatalogueItem show;
+    show.id = "test:show:show";
+    show.kind = CatalogueKind::show;
+    show.title = "Show";
+    node.catalogue().upsert(show);
+    CatalogueItem season;
+    season.id = "test:season:show-1";
+    season.kind = CatalogueKind::season;
+    season.title = "Season 1";
+    season.parent_id = show.id;
+    node.catalogue().upsert(season);
+    for (size_t e = 0; e < media.size(); ++e) {
+        CatalogueItem episode;
+        episode.id = "test:episode:show-1-" + std::to_string(e + 1);
+        episode.kind = CatalogueKind::episode;
+        episode.title = "Episode " + std::to_string(e + 1);
+        episode.parent_id = season.id;
+        episode.media_ids = {media[e]};
+        node.catalogue().upsert(episode);
+    }
+
+    auto information =
+        node.information(std::make_shared<FingerprintingMediaEngine>(std::move(by_path)));
+    information->start();
+    REQUIRE(wait_until(
+        [&] {
+            const auto skip = node.catalogue().media_skip(media[0]);
+            return skip && !skip->segments.empty();
+        },
+        10s));
+    for (size_t e = 0; e < 3; ++e) {
+        const auto skip = node.catalogue().media_skip(media[e]);
+        REQUIRE(skip.has_value());
+        CHECK(skip->fingerprint.has_value());
+        REQUIRE(skip->segments.size() == 1);
+        CHECK(skip->segments.front().kind == SkipSegmentKind::intro);
+        CHECK(skip->segments.front().start_ms ==
+              static_cast<int64_t>(std::llround(30.0 * e * 123.8)));
+        CHECK(node.catalogue().media_fingerprint(media[e]).has_value());
+    }
+    const auto lone = node.catalogue().media_skip(media[3]);
+    REQUIRE(lone.has_value());
+    CHECK(lone->segments.empty());
+    information->stop();
 }
 
 MACHA_FAST_TEST("media_playback", test_media_vocabulary_names_containers_codecs_and_subtitles) {

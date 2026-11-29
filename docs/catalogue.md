@@ -142,12 +142,26 @@ GET /api/v1/catalogue/media/{url-encoded-macha-media-id}/segments
 
 `kind` is `intro`, `recap`, `credits` or `preview`; `credits` also marks where
 an "up next" prompt may show. `source` says where a segment came from:
-`chapter`, the container's chapters, read with the profile. A chapter names a
+`chapter`, the container's chapters, read with the profile; or `fingerprint`,
+the audio an episode shares with the rest of its season. A chapter's kind wins:
+a fingerprint segment is served only of a kind no chapter names. A chapter names a
 segment when its title is one, from its first word with at most a qualifier
 after (`Intro`, `Opening Credits`, `Recap`, `Previously on ...`, `End
 Credits`, `Ending 2`, `Outro`, `Preview`, `Next Time ...`; `OP` and `ED` as the
 whole title), in any case; adjacent chapters of one kind join. Segments are in
-start order. A media with none answers an empty list. Media the route cannot
+start order. A media with none answers an empty list.
+
+Fingerprint segments are background work, never on a request's path. Each node
+sweeps when it starts and after each new profile, one file or one season at a
+time between its other media work: an episode's opening window (the first ten
+minutes, or the first quarter of a shorter file) is decoded at speculative
+priority and fingerprinted with Chromaprint, and the fingerprint is stored as
+an immutable DATA object beside the media's keyframe index. A season of at
+least three fingerprinted episodes is then matched: an episode's intro is the
+longest run of audio, at least 15 s, it shares with at least two of the
+others, found within about half a second and a little short at its edges. A
+season is matched again whenever its fingerprints change. A build without
+Chromaprint fingerprints nothing, and serves chapter segments alone. Media the route cannot
 place answers exactly as the profile route does (the table above), with
 `422 segments_not_applicable` for a book. Segments can gain other sources
 later, so the answer is served `no-cache`.

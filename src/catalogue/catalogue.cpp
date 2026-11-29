@@ -19,10 +19,11 @@
 namespace macha {
 namespace {
 constexpr std::array<uint8_t, 8> legacy_magic{'M', 'C', 'A', 'T', '0', '0', '1', '8'};
-// 0023 adds a book's authors, series, language, publisher and date to each
-// item; 0022 added media indexes after the profiles. Older shards are still
-// read; every write is 0023.
-constexpr std::array<uint8_t, 8> magic{'M', 'C', 'A', 'T', '0', '0', '2', '3'};
+// 0024 adds each media's skip data after the indexes; 0023 added a book's
+// authors, series, language, publisher and date to each item; 0022 media
+// indexes after the profiles. Older shards are still read; every write is 0024.
+constexpr std::array<uint8_t, 8> magic{'M', 'C', 'A', 'T', '0', '0', '2', '4'};
+constexpr std::array<uint8_t, 8> magic_0023{'M', 'C', 'A', 'T', '0', '0', '2', '3'};
 constexpr std::array<uint8_t, 8> magic_0022{'M', 'C', 'A', 'T', '0', '0', '2', '2'};
 constexpr std::array<uint8_t, 8> magic_0021{'M', 'C', 'A', 'T', '0', '0', '2', '1'};
 constexpr std::array<uint8_t, 8> manifest_magic{'M', 'C', 'R', 'O', 'O', 'T', '1', '8'};
@@ -368,10 +369,13 @@ CatalogueView CatalogueView::of(const CatalogueSnapshot& snapshot) {
         split[catalogue_shard(id)].media_profiles.emplace(id, profile);
     for (const auto& [id, index] : snapshot.media_indexes)
         split[catalogue_shard(id)].media_indexes.emplace(id, index);
+    for (const auto& [id, skip] : snapshot.media_skip)
+        split[catalogue_shard(id)].media_skip.emplace(id, skip);
     Shards shards;
     for (size_t i = 0; i < catalogue_shard_count; ++i) {
         auto& shard = split[i];
-        if (!shard.items.empty() || !shard.media_profiles.empty() || !shard.media_indexes.empty())
+        if (!shard.items.empty() || !shard.media_profiles.empty() || !shard.media_indexes.empty() ||
+            !shard.media_skip.empty())
             shards[i] = std::make_shared<const CatalogueSnapshot>(std::move(shard));
     }
     return CatalogueView(std::move(shards), {});
@@ -402,6 +406,14 @@ const ObjectId* CatalogueView::media_index(std::string_view media_id) const {
     return found == shard->media_indexes.end() ? nullptr : &found->second;
 }
 
+const CatalogueSnapshot::MediaSkip* CatalogueView::media_skip(std::string_view media_id) const {
+    const auto& shard = shards_[catalogue_shard(media_id)];
+    if (!shard)
+        return nullptr;
+    const auto found = shard->media_skip.find(media_id);
+    return found == shard->media_skip.end() ? nullptr : &found->second;
+}
+
 CatalogueSnapshot CatalogueView::merged() const {
     CatalogueSnapshot out;
     for (const auto& shard : shards_) {
@@ -410,6 +422,7 @@ CatalogueSnapshot CatalogueView::merged() const {
         out.items.insert(shard->items.begin(), shard->items.end());
         out.media_profiles.insert(shard->media_profiles.begin(), shard->media_profiles.end());
         out.media_indexes.insert(shard->media_indexes.begin(), shard->media_indexes.end());
+        out.media_skip.insert(shard->media_skip.begin(), shard->media_skip.end());
     }
     return out;
 }
@@ -501,6 +514,31 @@ class CatalogueDraft {
                 for (const auto& [id, profile] : shard->media_profiles)
                     f(id, profile);
     }
+    const CatalogueSnapshot::MediaSkip* media_skip(std::string_view media_id) const {
+        const auto* shard = read(catalogue_shard(media_id));
+        if (!shard)
+            return nullptr;
+        const auto found = shard->media_skip.find(media_id);
+        return found == shard->media_skip.end() ? nullptr : &found->second;
+    }
+    void put_media_skip(std::string media_id, CatalogueSnapshot::MediaSkip skip) {
+        auto& shard = write(catalogue_shard(media_id));
+        shard.media_skip.insert_or_assign(std::move(media_id), std::move(skip));
+    }
+    bool erase_media_skip(std::string_view media_id) {
+        if (!media_skip(media_id))
+            return false;
+        auto& skips = write(catalogue_shard(media_id)).media_skip;
+        skips.erase(skips.find(media_id));
+        return true;
+    }
+    template <class F> void for_each_media_skip(F&& f) const {
+        for (size_t slot = 0; slot < catalogue_shard_count; ++slot)
+            if (const auto* shard = read(slot))
+                for (const auto& [id, skip] : shard->media_skip)
+                    f(id, skip);
+    }
+
     template <class F> void for_each_media_index(F&& f) const {
         for (size_t slot = 0; slot < catalogue_shard_count; ++slot)
             if (const auto* shard = read(slot))
@@ -517,7 +555,8 @@ class CatalogueDraft {
         if (!entry)
             throw std::logic_error("catalogue draft shard taken before it was written");
         auto& shard = *entry;
-        if (shard.items.empty() && shard.media_profiles.empty() && shard.media_indexes.empty())
+        if (shard.items.empty() && shard.media_profiles.empty() && shard.media_indexes.empty() &&
+            shard.media_skip.empty())
             return nullptr;
         return std::make_shared<const CatalogueSnapshot>(std::move(shard));
     }
@@ -622,6 +661,22 @@ Bytes encode_catalogue(const CatalogueSnapshot& snapshot) {
         w.string(media_id);
         w.fixed(index.bytes);
     }
+    w.u32(snapshot.media_skip.size());
+    for (const auto& [media_id, skip] : snapshot.media_skip) {
+        if (media_id.empty())
+            throw std::runtime_error("invalid catalogue media skip identity");
+        w.string(media_id);
+        w.u8(skip.fingerprint.has_value());
+        if (skip.fingerprint)
+            w.fixed(skip.fingerprint->bytes);
+        w.u32(skip.segments.size());
+        for (const auto& segment : skip.segments) {
+            w.u8(static_cast<uint8_t>(segment.kind));
+            w.u64(static_cast<uint64_t>(std::max<int64_t>(0, segment.start_ms)));
+            w.u64(static_cast<uint64_t>(std::max<int64_t>(0, segment.end_ms)));
+            w.u8(static_cast<uint8_t>(segment.source));
+        }
+    }
     return w.take();
 }
 
@@ -631,8 +686,9 @@ CatalogueSnapshot decode_catalogue(std::span<const uint8_t> data) {
     const bool legacy = std::equal(m.begin(), m.end(), legacy_magic.begin());
     const bool v0021 = std::equal(m.begin(), m.end(), magic_0021.begin());
     const bool v0022 = std::equal(m.begin(), m.end(), magic_0022.begin());
+    const bool v0023 = std::equal(m.begin(), m.end(), magic_0023.begin());
     const bool current = std::equal(m.begin(), m.end(), magic.begin());
-    if (!legacy && !v0021 && !v0022 && !current)
+    if (!legacy && !v0021 && !v0022 && !v0023 && !current)
         throw DecodeError("bad catalogue snapshot");
     auto count = r.u32();
     if (count > 1000000)
@@ -678,7 +734,7 @@ CatalogueSnapshot decode_catalogue(std::span<const uint8_t> data) {
         }
         item.revision = r.u64();
         item.updated_ns = r.i64();
-        if (current) {
+        if (v0023 || current) {
             item.author_ids = string_vector(r, 100000);
             const auto series_count = r.u32();
             if (series_count > 100000)
@@ -719,6 +775,38 @@ CatalogueSnapshot decode_catalogue(std::span<const uint8_t> data) {
             if (media_id.empty() ||
                 !snapshot.media_indexes.emplace(std::move(media_id), index).second)
                 throw DecodeError("invalid or duplicate media index identity");
+        }
+    }
+    if (current) {
+        const auto skip_count = r.u32();
+        if (skip_count > 1000000)
+            throw DecodeError("too many media skip entries");
+        for (uint32_t i = 0; i < skip_count; ++i) {
+            auto media_id = r.string(size_t{1024} * 1024);
+            CatalogueSnapshot::MediaSkip skip;
+            if (r.u8())
+                skip.fingerprint = ObjectId{r.fixed<32>()};
+            const auto segment_count = r.u32();
+            if (segment_count > 1000)
+                throw DecodeError("too many skip segments");
+            skip.segments.reserve(segment_count);
+            for (uint32_t j = 0; j < segment_count; ++j) {
+                SkipSegment segment;
+                const auto kind = r.u8();
+                if (kind > static_cast<uint8_t>(SkipSegmentKind::preview))
+                    throw DecodeError("bad skip segment kind");
+                segment.kind = static_cast<SkipSegmentKind>(kind);
+                segment.start_ms = static_cast<int64_t>(r.u64());
+                segment.end_ms = static_cast<int64_t>(r.u64());
+                const auto source = r.u8();
+                if (source > static_cast<uint8_t>(SkipSegmentSource::manual))
+                    throw DecodeError("bad skip segment source");
+                segment.source = static_cast<SkipSegmentSource>(source);
+                skip.segments.push_back(segment);
+            }
+            if (media_id.empty() ||
+                !snapshot.media_skip.emplace(std::move(media_id), std::move(skip)).second)
+                throw DecodeError("invalid or duplicate media skip identity");
         }
     }
     r.finish();
@@ -801,6 +889,27 @@ std::optional<CatalogueSnapshot> merge_catalogue_snapshots(const CatalogueSnapsh
             merged.media_indexes.emplace(id, *selected);
     }
 
+    std::set<std::string> skipped;
+    for (const auto* source : {&base.media_skip, &left.media_skip, &right.media_skip})
+        for (const auto& [id, _] : *source)
+            skipped.insert(id);
+    for (const auto& id : skipped) {
+        auto find = [&](const auto& skips) -> std::optional<CatalogueSnapshot::MediaSkip> {
+            auto it = skips.find(id);
+            return it == skips.end() ? std::optional<CatalogueSnapshot::MediaSkip>{} : it->second;
+        };
+        const auto b = find(base.media_skip), l = find(left.media_skip), r = find(right.media_skip);
+        std::optional<CatalogueSnapshot::MediaSkip> selected;
+        if (l == r || r == b)
+            selected = l;
+        else if (l == b)
+            selected = r;
+        else
+            return {};
+        if (selected)
+            merged.media_skip.emplace(id, std::move(*selected));
+    }
+
     // A parent deletion on one branch with a child change on the other is not
     // merged; the root conflict stays durable. A book's authors and series
     // are held the same way.
@@ -869,6 +978,11 @@ uint64_t catalogue_resident_bytes(const CatalogueSnapshot& snapshot) {
     resident::map_nodes(total, snapshot.media_indexes);
     for (const auto& [media_id, _] : snapshot.media_indexes)
         resident::string(total, media_id);
+    resident::map_nodes(total, snapshot.media_skip);
+    for (const auto& [media_id, skip] : snapshot.media_skip) {
+        resident::string(total, media_id);
+        resident::vector(total, skip.segments);
+    }
     return total;
 }
 
@@ -1084,6 +1198,9 @@ std::set<ObjectId> CatalogueManager::data_object_ids(const CatalogueSnapshot& sn
             ids.insert(art.id);
     for (const auto& [_, index] : snapshot.media_indexes)
         ids.insert(index);
+    for (const auto& [_, skip] : snapshot.media_skip)
+        if (skip.fingerprint)
+            ids.insert(*skip.fingerprint);
     return ids;
 }
 
@@ -1135,7 +1252,7 @@ CatalogueManager::load_view(const std::optional<ObjectId>& root, const Catalogue
             });
         };
         if (misplaced(shard.items) || misplaced(shard.media_profiles) ||
-            misplaced(shard.media_indexes))
+            misplaced(shard.media_indexes) || misplaced(shard.media_skip))
             throw std::runtime_error("catalogue entry in the wrong shard");
         shards[i] = std::make_shared<const CatalogueSnapshot>(std::move(shard));
     }
@@ -1630,6 +1747,68 @@ void CatalogueManager::put_media_index(std::string media_id, std::span<const uin
     commit(expected_root, std::move(current));
 }
 
+std::optional<CatalogueSnapshot::MediaSkip>
+CatalogueManager::media_skip(std::string_view media_id) {
+    auto snapshot = current_snapshot();
+    const auto* found = snapshot->media_skip(media_id);
+    if (!found)
+        return {};
+    return *found;
+}
+
+std::optional<Bytes> CatalogueManager::media_fingerprint(std::string_view media_id) {
+    auto snapshot = current_snapshot();
+    const auto* found = snapshot->media_skip(media_id);
+    if (!found || !found->fingerprint)
+        return {};
+    return read_data(*found->fingerprint, FrameType::speculative);
+}
+
+void CatalogueManager::put_media_fingerprint(std::string media_id, std::span<const uint8_t> bytes) {
+    if (!media_id.starts_with("macha:") || bytes.empty())
+        throw std::invalid_argument("invalid media fingerprint");
+    const auto id = object_id(bytes);
+    dagda::store::WriteOptions options;
+    options.ack_level = dagda::store::Durability::persisted;
+    options.frame = FrameType::speculative;
+    const auto evidence = store_call("media fingerprint write failed", [&] {
+        return store_.objects().write(id, bytes, std::move(options));
+    });
+    if (evidence.holders() == 0)
+        throw CatalogueUnavailable("cannot store media fingerprint in distributed DATA storage");
+    TimedLock mutation_lock(mutation_mutex_, "catalogue.mutation");
+    install_head();
+    auto [expected_root, view] = installed();
+    CatalogueDraft current(view);
+    auto skip = current.media_skip(media_id) ? *current.media_skip(media_id)
+                                             : CatalogueSnapshot::MediaSkip{};
+    if (skip.fingerprint == id)
+        return;
+    skip.fingerprint = id;
+    current.put_media_skip(std::move(media_id), std::move(skip));
+    commit(expected_root, std::move(current));
+}
+
+void CatalogueManager::put_media_skip_segments(
+    const std::map<std::string, std::vector<SkipSegment>, std::less<>>& segments) {
+    TimedLock mutation_lock(mutation_mutex_, "catalogue.mutation");
+    install_head();
+    auto [expected_root, view] = installed();
+    CatalogueDraft current(view);
+    bool changed = false;
+    for (const auto& [media_id, found] : segments) {
+        const auto* skip = current.media_skip(media_id);
+        if (!skip || !skip->fingerprint || skip->segments == found)
+            continue;
+        auto updated = *skip;
+        updated.segments = found;
+        current.put_media_skip(media_id, std::move(updated));
+        changed = true;
+    }
+    if (changed)
+        commit(expected_root, std::move(current));
+}
+
 size_t CatalogueManager::prune_media_profiles(const std::set<std::string>& live_media_ids) {
     TimedLock mutation_lock(mutation_mutex_, "catalogue.mutation");
     install_head();
@@ -1645,12 +1824,19 @@ size_t CatalogueManager::prune_media_profiles(const std::set<std::string>& live_
         if (!live_media_ids.contains(media_id))
             indexes.push_back(media_id);
     });
-    if (profiles.empty() && indexes.empty())
+    std::vector<std::string> skips;
+    current.for_each_media_skip([&](const std::string& media_id, const auto&) {
+        if (!live_media_ids.contains(media_id))
+            skips.push_back(media_id);
+    });
+    if (profiles.empty() && indexes.empty() && skips.empty())
         return 0;
     for (const auto& media_id : profiles)
         current.erase_media_profile(media_id);
     for (const auto& media_id : indexes)
         current.erase_media_index(media_id);
+    for (const auto& media_id : skips)
+        current.erase_media_skip(media_id);
     commit(expected_root, std::move(current));
     {
         Lock lock(media_profile_mutex_);
@@ -1781,11 +1967,15 @@ CatalogueManager::prepare(const std::optional<ObjectId>& expected_root,
         profiles{};
     std::array<const std::map<std::string, ObjectId, std::less<>>*, catalogue_shard_count>
         indexes{};
+    std::array<const std::map<std::string, CatalogueSnapshot::MediaSkip, std::less<>>*,
+               catalogue_shard_count>
+        skips{};
     for (size_t i = 0; i < catalogue_shard_count; ++i)
         if (const auto& shard = started_from->shards()[i]) {
             items[i] = &shard->items;
             profiles[i] = &shard->media_profiles;
             indexes[i] = &shard->media_indexes;
+            skips[i] = &shard->media_skip;
         }
     std::array<std::vector<decltype(next.items)::const_iterator>, catalogue_shard_count>
         added_items;
@@ -1793,9 +1983,12 @@ CatalogueManager::prepare(const std::optional<ObjectId>& expected_root,
         added_profiles;
     std::array<std::vector<decltype(next.media_indexes)::const_iterator>, catalogue_shard_count>
         added_indexes;
+    std::array<std::vector<decltype(next.media_skip)::const_iterator>, catalogue_shard_count>
+        added_skips;
     diff_slots(items, next.items, out.touched, added_items);
     diff_slots(profiles, next.media_profiles, out.touched, added_profiles);
     diff_slots(indexes, next.media_indexes, out.touched, added_indexes);
+    diff_slots(skips, next.media_skip, out.touched, added_skips);
     for (size_t i = 0; i < catalogue_shard_count; ++i) {
         if (!out.touched[i]) {
             out.shards[i] = started_from->shards()[i];
@@ -1805,7 +1998,9 @@ CatalogueManager::prepare(const std::optional<ObjectId>& expected_root,
         shard.items = rebuild_slot(items[i], next.items, added_items[i]);
         shard.media_profiles = rebuild_slot(profiles[i], next.media_profiles, added_profiles[i]);
         shard.media_indexes = rebuild_slot(indexes[i], next.media_indexes, added_indexes[i]);
-        if (!shard.items.empty() || !shard.media_profiles.empty() || !shard.media_indexes.empty())
+        shard.media_skip = rebuild_slot(skips[i], next.media_skip, added_skips[i]);
+        if (!shard.items.empty() || !shard.media_profiles.empty() || !shard.media_indexes.empty() ||
+            !shard.media_skip.empty())
             out.shards[i] = std::make_shared<const CatalogueSnapshot>(std::move(shard));
     }
     return out;
@@ -2610,6 +2805,13 @@ CatalogueManager::retention_objects(const std::optional<ObjectId>& old_root,
             const auto found = before.media_indexes.find(media_id);
             if (found == before.media_indexes.end() || found->second != index)
                 out.data.push_back(index);
+        }
+        for (const auto& [media_id, skip] : after.media_skip) {
+            if (!skip.fingerprint)
+                continue;
+            const auto found = before.media_skip.find(media_id);
+            if (found == before.media_skip.end() || found->second.fingerprint != skip.fingerprint)
+                out.data.push_back(*skip.fingerprint);
         }
     }
     std::sort(out.data.begin(), out.data.end());

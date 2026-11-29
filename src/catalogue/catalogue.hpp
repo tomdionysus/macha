@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "catalogue/skip_segments.hpp"
 #include "contract/thread_safety.hpp"
 #include "dagda/context.h"
 #include "dagda/contract/reachability.h"
@@ -109,6 +110,14 @@ struct CatalogueSnapshot {
     std::map<std::string, MediaProfile, std::less<>> media_profiles;
     // A media's keyframe byte index: an immutable DATA object beside the profile.
     std::map<std::string, ObjectId, std::less<>> media_indexes;
+    // What a media's audio gives its skip segments: its fingerprint (an immutable
+    // DATA object) and the segments its season's fingerprints found in it.
+    struct MediaSkip {
+        std::optional<ObjectId> fingerprint;
+        std::vector<SkipSegment> segments;
+        auto operator<=>(const MediaSkip&) const = default;
+    };
+    std::map<std::string, MediaSkip, std::less<>> media_skip;
 };
 
 // The catalogue is stored as a manifest of this many content-addressed
@@ -190,6 +199,7 @@ class CatalogueView {
     const CatalogueItem* item(std::string_view id) const;
     const CatalogueSnapshot::MediaProfile* media_profile(std::string_view media_id) const;
     const ObjectId* media_index(std::string_view media_id) const;
+    const CatalogueSnapshot::MediaSkip* media_skip(std::string_view media_id) const;
     size_t item_count() const noexcept {
         return item_count_;
     }
@@ -206,6 +216,11 @@ class CatalogueView {
     Range<std::map<std::string, ObjectId, std::less<>>, &Shard::media_indexes>
     media_indexes() const {
         return Range<std::map<std::string, ObjectId, std::less<>>, &Shard::media_indexes>(shards_);
+    }
+    Range<std::map<std::string, CatalogueSnapshot::MediaSkip, std::less<>>, &Shard::media_skip>
+    media_skip() const {
+        return Range<std::map<std::string, CatalogueSnapshot::MediaSkip, std::less<>>,
+                     &Shard::media_skip>(shards_);
     }
 
     const Shards& shards() const noexcept {
@@ -490,6 +505,16 @@ class CatalogueManager {
     // The stored keyframe byte index; empty when none or unreadable.
     std::optional<Bytes> media_index(std::string_view media_id);
     void put_media_index(std::string media_id, std::span<const uint8_t> bytes);
+    // A media's fingerprint and the skip segments its season found in it.
+    std::optional<CatalogueSnapshot::MediaSkip> media_skip(std::string_view media_id);
+    // The stored fingerprint's bytes; empty when none or unreadable.
+    std::optional<Bytes> media_fingerprint(std::string_view media_id);
+    // Stores the fingerprint as a DATA object and names it; its segments stand.
+    void put_media_fingerprint(std::string media_id, std::span<const uint8_t> bytes);
+    // A season's matching, for every media it covers, in one commit. A media with
+    // no fingerprint stored is not given segments.
+    void put_media_skip_segments(
+        const std::map<std::string, std::vector<SkipSegment>, std::less<>>& segments);
     // `refers_to` keeps the books naming that author or series.
     std::vector<CatalogueItem> list(std::optional<CatalogueKind> kind = {},
                                     std::optional<std::string_view> parent = {},
