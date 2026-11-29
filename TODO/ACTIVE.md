@@ -26,7 +26,8 @@ hold the old-to-new maps.
 
 ## Now, in order
 
-1. **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
+1. **Release 0.97.0, in progress** (the maintainer, 2026-11-29: a full formal release;
+   `2026-11-29-release-0.97.0-plan.md`). **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
    release later). Four branches merged onto the port head, green alone and together (suites 590 / 30 / 21,
    2026-11-29):
    - `feature/copied-video-plan`: found-issue 24, the stutters and slips (plan by video transform, plan
