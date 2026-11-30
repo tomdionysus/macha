@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-11-29, on `port/dannan-dagda`. **State a branch's content from its diff and a node's state from
+Last updated: 2026-11-30, on `feature/integration`. **State a branch's content from its diff and a node's state from
 its files, never from a prior note.** The version before this rationalisation is
 `archive/2026-11-29-ACTIVE-before-rationalisation.md`. Alongside: `BACKLOG.md` (not ordered),
 `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated plans, `archive/`
@@ -19,15 +19,20 @@ hold the old-to-new maps.
   commit message from now on uses invented names only.
 - **live-c is filling:** repair still pushing onto it (live-b had sent 102.7 GB by 2026-11-29, its push phase not
   complete). Nothing is at risk meanwhile: every extent keeps two copies.
-- **Next repin: Dagda 0.5.0 with Dannan 0.12.1 in one step, once Dagda 0.5.0 is tagged** (the coordinator: the
-  group's top priority). Dannan 0.12 brings what Macha asked for (deferred requests bounded in bytes and per peer,
-  readiness and health, keyed limits, the process runner for mobitool); read "Adopting 0.12.0" then. Dagda 0.5.0
-  carries D5 fenced leases and D6.
+- **Repin to Dagda 0.5.0 on Dannan 0.12.2, in 0.97.0** (the maintainer, 2026-11-29). Dagda 0.5.0 is tagged
+  (main 13ae9ff): contract versions 1 and 2 still served; a node with heads opens a "lease" space at start; Dannan
+  0.12.2's pool fix closes the repair memory retention (the live-a creep). Read Dagda's "What a host does on adopting
+  0.5.0" and Dannan's "Adopting 0.12.0" first.
+- **No RSA anywhere we run or serve** (the maintainer, 2026-11-30; standing order in the global CLAUDE.md): SSH and
+  TLS on the live nodes, the build Pis and the router no longer offer or accept RSA. Never add any.
 
 ## Now, in order
 
 1. **Release 0.97.0, in progress** (the maintainer, 2026-11-29: a full formal release;
-   `2026-11-29-release-0.97.0-plan.md`). **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
+   `2026-11-29-release-0.97.0-plan.md`). Done on the integration (2026-11-29): clear asks before an owned source goes
+   with failed files (`d8c5001b`), sessions reach late joiners (`90558cff`), a reclaimed pipeline resumes at the
+   fragment asked for (`56ddfee6`). Next: the repin, the envelope once the clients are told, the announcements, then
+   packaging, CI, the gate, docs, tag and deploy. **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
    release later). Four branches merged onto the port head, green alone and together (suites 590 / 30 / 21,
    2026-11-29):
    - `feature/copied-video-plan`: found-issue 24, the stutters and slips (plan by video transform, plan
@@ -40,10 +45,10 @@ hold the old-to-new maps.
    For the release (item 5): the CHANGELOG entry, the client announcement (`CLIENT-CONTRACTS.md`, both items),
    then on the first node to run it rerun `build/stutter/repro.py` and measure the heap (`allocator_in_use`;
    `extent_lists_loaded` small on an idle mount).
-2. **Skip intro and credits, phase 2:** Chromaprint (a new dependency on the Pis, then the nodes) and season
-   matching for intros (`2026-11-24-skip-segments-plan.md`), on its own branch from the integration.
+2. **Skip intro and credits, phase 2:** done and green on `feature/skip-segments-fingerprints` (`6b5084fe`); ships
+   in the release after 0.97.0, once it has run on a node.
 3. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
-4. **The repin** above, when Dagda 0.5.0 is tagged.
+4. **The repin** above: in 0.97.0 (item 1).
 5. **The release** (`project_release_procedure`): the pre-merge gate on a Pi (`tools/ci.sh --local` with ASan, and the
    coverage build); squash the port onto `develop`; GitHub CI green on `develop` (red since 2026-11-13 on the
    ingest/torrent ASan CHECK: ASan's registry overwritten, libtorrent the uninstrumented suspect); debs; tag; merge
