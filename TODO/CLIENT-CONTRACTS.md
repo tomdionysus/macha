@@ -24,7 +24,29 @@ Clear asks first (the maintainer's ruling, 2026-11-29; not yet told): `POST /api
 error_code, error}]` when the clear would delete an owned source (a torrent payload) with files that failed to
 import. The client asks the person and clears again with `{"source": "keep"}` or `{"source": "delete"}`; any other
 `source` is `400 bad_request`. A client that clears without a body sees the 409 only for such jobs.
-**To send before 0.97.0 deploys (2026-11-30; Core and Tizen not running when tried, so neither told yet):** one
+**Sent 2026-12-01 to Core and Android TV** (with 0.95.3/0.95.4's node fields to Android TV, and the held envelope
+as notice only); Tizen, web and the phone client were not running, so they are still to be told. **Android TV's
+answer (2026-12-01):** nothing breaks; every call but the `server/info` probe goes through core, which handles the
+joining node's 401 (any node's acceptance wins); it has no clear screens and uses neither segments nor `/profile`.
+It reads no field from an error body, so the envelope now waits only on web and the phone client (and Core's
+parser). It does not show `dannan_version`, `dagda_version` or `control_storage` (the maintainer asked that clients
+show the versions beside `version`). **Core's answer (2026-12-01, core develop = tag 0.23.0):** nothing breaks.
+Clear's 409 arrives as `MachaAcquisitionApiError` (409, `failed_files_present`), but core cannot yet send `source`
+or read `failed_files` (core work, put to the maintainer by Core); segments has no core call yet (also put to the
+maintainer); the joining node's 401 is handled (core `f66e0e2`); the seek path checks the identity for every mode,
+so a non-zero transcode offset already works (one doc comment to correct). Core was told the resume 429 codes:
+`account_transcode_limit` or `resource_limit`, both `scope: request`, no Retry-After. Later the same day, on the
+maintainer's word, core 0.23.0 (tag moved to `179bcc0`, not yet on npm) gained `clearIngest`/`clearTorrent(id,
+{source})`, `clearFailedFiles(error)` and `catalogue.segments(mediaId)`; Core was told `failed_files` sits at the
+409 body's top level, beside `error`. **Core then found (2026-12-01) that the per-account caps are counted per
+node** (`account_transcodes_locked`, `sessions_held_by_locked`), though docs and code called them identical on every
+node; the maintainer chose "per node; fix scope": in 0.97.0 both codes answer `scope: node` and
+`alternative_may_succeed: true` on create, and a `PATCH`'s `account_transcode_limit` stays `scope: request`. Core and
+Android TV told; the rest with the 0.97.0 notice. Android TV reads none of the axes (core walks); after the walk it
+shows its own sentence for `account_session_limit` only, and `account_transcode_limit` falls to "Something went
+wrong" (Android TV raises that with the maintainer; core owns the mapping). Core `7fc2d45` (in core 0.23.0, tag
+now `ad50161`) names `account_transcode_limit` (`isAccountTranscodeLimit`), walks on it and charges no node; core
+decides by code, not by the axes. One
 message to Core and every client with the four items here (clear's 409 `failed_files_present` and `source`; a
 reclaimed pipeline resuming, `pipelines_resumed`; sessions on every node, a new node's brief `401`; the copied-video
 seek and skip-segments items above). The envelope stays out of 0.97.0 unless web, Android TV and the phone client

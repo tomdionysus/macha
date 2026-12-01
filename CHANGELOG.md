@@ -1,5 +1,57 @@
 # Current release
 
+## 0.97.0: a Debian package; paused players resume; on Dannan 0.12.4 and Dagda 0.5.0
+
+- API: a clear that would delete an owned source (a torrent payload) while some of its files failed to import is
+  refused with `409 failed_files_present`, naming each failed file; the client clears again with
+  `{"source": "keep"}` or `{"source": "delete"}`. Any other `source` is 400.
+- API: `GET /api/v1/catalogue/media/{media_id}/segments` answers the stretches a viewer may skip (intro, recap,
+  credits, preview), from the container's chapters; a book is `422 segments_not_applicable`. The stored profile
+  records chapters (schema 4).
+- API: `429 account_session_limit` and `429 account_transcode_limit` answer `scope: node` on a create, with
+  `alternative_may_succeed: true`: each node counts only the sessions and entitlements it holds for the account, so
+  another node may accept. A `PATCH` refused `account_transcode_limit` stays `scope: request`. Both were documented
+  and answered as identical on every node, which they never were.
+- Macha ships as a Debian package, `macha`, built by `tools/build-deb.sh` ([Packaging](docs/packaging.md)). The
+  node runs as the `macha` system user, in the `fuse` group, with `/var/lib/macha` as its state directory and
+  `CAP_LINUX_IMMUTABLE` as its one privilege; the unit is installed disabled. Its own library stays private in
+  `/usr/lib/macha`. A node installed from a tarball moves to the package one node at a time, as that page says.
+- The configuration is `/etc/macha/config.yaml` (it was `macha.yaml`); the package moves an existing
+  `macha.yaml` there once. A node not running as root with `fuse.allow_other` on refuses the mount, with one line
+  naming the fix, until `/etc/fuse.conf` says `user_allow_other`; the rest of the node keeps serving.
+- The web client is served from `/usr/share/macha/dashboard` when `web.root` is not set and that directory exists.
+- Built on Dannan 0.12.4 (from 0.11.1) and Dagda 0.5.0 (from 0.4.0). Install both first: `libdannan0.12` (0.12.4
+  or later) and `libdagda0.5.0`. Dannan's transfer pool keeps a returning extent buffer over smaller idle ones,
+  closing repair's remaining memory creep. RSA is refused across the stack: a cluster CA or node certificate must
+  be ES256 or Ed25519, and TLS refuses RSA anywhere in a chain. A stream channel no longer delivers out of order
+  when a gap's replay and a new message settle together.
+- A player back from a pause longer than `pipeline_idle_ms` resumes. Its next fragments answered 404 and nothing
+  restarted the pipeline; the first such request now restarts it at that fragment, and the resumed fragments join
+  the player's buffer exactly. A transcode past its entitlement may be refused with 429 and its code. Status counts
+  `pipelines_resumed`.
+- Copied video is planned from its keyframes on every path. A session transcoding only its audio planned copied
+  video on the encoder's fixed grid on every seek, so a source with GOPs longer than 4 s ran ahead of its playlist
+  without bound. Every fragment now opens on a sync sample, remux included.
+- A node that joins, or returns after missing sessions, is sent every session the others hold. A node refused
+  tokens minted before it joined.
+- FUSE: an idle file's inode holds no extent list, only a fingerprint of it; the list is loaded on open or read and
+  dropped when the file goes idle (181 MB of a 793 MB heap peak on one node). Status counts
+  `extent_lists_loaded` and `extent_lists_released` under `diagnostics.filesystem`.
+- FUSE: a file written and renamed (rsync's temp-then-rename) just before a crash keeps its contents. When the
+  crash came after the batch committed but before its per-operation markers, recovery recognised the batch but
+  gave the file neither its committed path nor its entry; the first namespace adoption then took the file's own
+  commit for replacement content and retired its writes as unlinked, publishing it empty.
+- FUSE: the frontend no longer reports itself idle in the moment between a recovered publication leaving its
+  wait for the first namespace adoption and being queued.
+- Playback: a create replaying an idempotent creation still in progress takes the configuration before the
+  creation's lock, so it can no longer deadlock against a session being deleted. Each waiting request answers
+  with its own copy of a failed creation's error.
+- JSON: a negative zero is written as `0`; written `-0` it read back as the integer 0.
+- Import: a file in an extras folder goes under the title its folder names, never a film of its own.
+- Matching: a film dated a year from TMDB's release is found; a title cut at its year loses the bracket the year
+  opened; a track with no album tag is looked up by its recording; a release whose tags carry a format, disc or
+  guest credit is found.
+
 ## 0.96.2: the allocator's own account of its memory
 
 - The observation log records glibc's account of the memory it holds, summed over every arena, once a minute:

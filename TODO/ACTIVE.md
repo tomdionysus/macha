@@ -42,26 +42,48 @@ hold the old-to-new maps.
    - `feature/match-fixes`: music decorations, extras under their title, film years a year off, `( (` folders,
      `Unknown Album` tracks by recording; found-issue 25 instrumented;
    - `feature/skip-segments`: phase 1, the `/segments` route from chapters (profile schema 4).
-   For the release (item 5): the CHANGELOG entry, the client announcement (`CLIENT-CONTRACTS.md`, both items),
+   For the release (item 6): the CHANGELOG entry, the client announcement (`CLIENT-CONTRACTS.md`, both items),
    then on the first node to run it rerun `build/stutter/repro.py` and measure the heap (`allocator_in_use`;
    `extent_lists_loaded` small on an idle mount).
-2. **Skip intro and credits, phase 2:** done and green on `feature/skip-segments-fingerprints` (`6b5084fe`); ships
+2. **The stack's configuration, in the release after 0.97.0** (the maintainer, 2026-12-01: "Next release"; Dannan's
+   answer of 2026-12-01, from its `docs/config.md` and `docs/guide/settings.md`). Read `config.yaml` through
+   `dannan::config::Reader` with `add_node_settings(reader, "MACHA")` and `node_config()`, and run `main` through
+   `dannan::supervise::run_node_program`. Every node setting goes under `cluster.*` (`state_path`, `key_file`,
+   `custody` as `cluster.custody.*`, `network`'s listen keys as `cluster.listen.*`, `bootstrap`); `log_level` becomes
+   `log.level`; `node.*` is run_node_program's (Macha has no `node:` section, so there is no clash). Layers: defaults,
+   the file, `secrets.yaml` beside it, `MACHA_<KEY>`, `--<key>`. Unknown keys are warned about, not refused. SIGHUP
+   reloads; a second SIGTERM stops at once. Macha's own sections are read on Dannan 0.13.0's reader, whose shape
+   Dannan gave on 2026-12-01 (its `TODO/2026-12-01-config-native.md`): `Settings::document()` is `config.yaml` with
+   `secrets.yaml` merged over it as a `YAML::Node`; `Settings::node(key)` returns a block whole; sections declared as
+   `Setting::Kind::node` are read as nodes and not warned about; yaml-cpp joins Dannan's interface (on Dannan's
+   develop as `ffa2c95` for 0.13.0, with `supervise::add_program_settings`; libdannan-dev depends on
+   libyaml-cpp-dev; Dannan tells us when 0.13.0 is tagged). Operators
+   migrate once. Lugh and Manannan (0.12.4) are the reference consumers. Together with 0.12.0's readiness checks,
+   RateLimiter, stored password and ProcessCommands.
+   Dagda's caught-up signal (its `TODO/2026-12-01-caught-up.md` on `feature/caught-up`, a later minor release) is
+   for Macha's formation and FUSE initial-namespace waits: with no peer holding the space it answers
+   `caught_up: true` with `peers_compared: 0`, so Macha reads the count to tell "no peers" from caught up.
+3. **Skip intro and credits, phase 2:** done and green on `feature/skip-segments-fingerprints` (`6b5084fe`); ships
    in the release after 0.97.0, once it has run on a node.
-3. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
-4. **The repin** above: in 0.97.0 (item 1).
-5. **The release** (`project_release_procedure`): the pre-merge gate on a Pi (`tools/ci.sh --local` with ASan, and the
-   coverage build); squash the port onto `develop`; GitHub CI green on `develop` (red since 2026-11-13 on the
+4. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
+5. **The repin** above: in 0.97.0 (item 1).
+6. **The release** (`project_release_procedure`). The maintainer's gate rule of 2026-12-01
+   (`CLAUDE-STYLE-2026.md`, Tests): the full local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs
+   only for a minor release (x.y.0), once; a finding is checked by the one configuration that found it, never by
+   rerunning the matrix. A patch release or a branch gets a release build and the suite on the cluster; its
+   sanitizers run on GitHub CI, read when it ends, never watched. A new Dannan or Dagda only at a minor release or
+   for a fix it carries. For 0.97.0: the one gate, then squash the port onto `develop`; GitHub CI green on `develop` (red since 2026-11-13 on the
    ingest/torrent ASan CHECK: ASan's registry overwritten, libtorrent the uninstrumented suspect); debs; tag; merge
    to `main`. Coverage at 0.95.5: 82.8% of lines; per file in `build/evidence/coverage-2026-11-23/list.txt`; untested (JSON `\u` escapes, FUSE chown/truncate/statfs, the remux packet
    path, WebVTT, playback rollback, media error answers, unmatched probing, acquisition file actions, Torznab).
-6. **Report the Dannan and Dagda versions** in Status and the clients (`BACKLOG.md`, "Status and clients"); an API
+7. **Report the Dannan and Dagda versions** in Status and the clients (`BACKLOG.md`, "Status and clients"); an API
    change, announced to Core and every client first. The catalogue's common error envelope (0.95.7) is held the same
    way (`CLIENT-CONTRACTS.md`).
-7. **GoogleTest:** Macha's `MACHA_TEST` cases move on their own branch, one process per case, the count matching
+8. **GoogleTest:** Macha's `MACHA_TEST` cases move on their own branch, one process per case, the count matching
    before and after; GoogleTest from Dannan's `dannan::testing` export.
-8. **The stack audits** (`2026-11-20-duplication-audit.md`, `2026-11-20-no-special-node-audit.md`) and **the deferred
+9. **The stack audits** (`2026-11-20-duplication-audit.md`, `2026-11-20-no-special-node-audit.md`) and **the deferred
    API intents** (`2026-11-18-port-api-announcement.md`): through the coordinating session; on the maintainer's word.
-9. **Macha's defects**, `2026-11-08-found-issues.md` in its order (24 and 23 fixed on the integration, item 1). 22 (`hosts_extents: auto` makes a
+10. **Macha's defects**, `2026-11-08-found-issues.md` in its order (24 and 23 fixed on the integration, item 1). 22 (`hosts_extents: auto` makes a
    node with disks cache-only when unreachable) waits: the maintainer, 2026-11-24, "revisit later".
 
 **Reopen on sight:** `credit wait abandoned`; `metadata merge recorded a conflict`; `RPC stalled (control)`; heap
@@ -71,18 +93,23 @@ corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 - **Repin done** (`4520edcf`): Dannan 0.12.2 / Dagda 0.5.0, suites 594 / 31 / 21; the status test's join race fixed.
 - **Packaging done** (`cf103db1`): `debian/`, `tools/build-deb.sh`, `docs/packaging.md`; config.yaml; the `macha`
-  service user; the allow_other check; the packaged web root. The first package build (a trixie container on
-  build-2, `build/pi/macha_deb_container.sh`, the stack's debs by path from /home/maintainer/stackdebs) is the next
-  check, with lintian.
+  service user; the allow_other check; the packaged web root. Built in a trixie container on build-2 against Dannan
+  0.12.4 and plain Dagda 0.5.0 debs: depends `libdannan0.12 (>= 0.12.4)`, `libdagda0.5.0 (>= 0.5.0)`, lintian
+  clean (CHANGELOG.md no longer taken as the Debian changelog).
+- **Gate, 2026-12-01:** ASan/UBSan green (597 / 31 / 21). TSan found a playback lock-order inversion, the FUSE
+  batch-identity recovery that published files empty, FUSE idle-accounting gaps and two test races; all fixed
+  (the maintainer: fix first). `tests/tsan.supp` covers uninstrumented system libraries only. The rerun is green
+  but for one known Dannan 0.12.x race (`TimeWait::poll` re-arm against cancel, `time_wait.cpp`), fixed in Dannan
+  0.13.0: Dannan's, recorded, not suppressed. Fuzzing: six targets; fuzz_json found -0 written as `-0` (fixed).
 - **Envelope:** prepared on `feature/catalogue-envelope` in the worktree ../macha-envelope (0.95.9 reverted, conflict
   resolved), uncommitted and unbuilt; ships only once web, Android TV and phone are told.
 - **Announcements:** Core and Tizen were not running; the text to send is in CLIENT-CONTRACTS.md. Before any deploy.
-- **Next:** CI (develop red since 2026-11-13), the gate (ASan/UBSan, TSan, fuzzing, coverage), docs and CHANGELOG,
-  tag, deploy from the package with each node moved to the `macha` user.
+- **Next:** the fuzz rerun and coverage, the commit, CI, the announcement, squash, merge, tag, deploy from the
+  package with each node moved to the `macha` user.
 
 ## Waiting on the maintainer
 
-- The word for the release (item 1, then item 5's gate).
+- The word for the release (item 1, then item 6's gate).
 - Where the Dagda 0.3.3 debs go (built by Dagda, local only).
 - Carried, unchecked: the media-kind import hint; truncated pack records; the `*.pre-migration.*` archives; the
   replica journal reader with no writer left.
