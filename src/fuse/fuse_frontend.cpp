@@ -4457,8 +4457,32 @@ struct FuseFrontend::State {
         uint64_t namespace_sequence{};
     };
 
+    // A journaled batch covered by the snapshot clock committed atomically even if its
+    // per-op markers were lost. Its pending operations are published: the inodes they name
+    // take their committed paths and entries, as after a marked publication, so adoption
+    // never mistakes a file's own commit for replacement content.
+    std::set<uint64_t> namespace_committed_by_identity(const JournalRecovery& recovery,
+                                                       const MetadataSnapshot& snapshot) const {
+        const auto fuse_clock = fuse_namespace_clock(snapshot);
+        std::set<uint64_t> out;
+        for (const auto& [sequence, op] : recovery.namespace_ops) {
+            if (recovery.namespace_done.contains(sequence) ||
+                recovery.namespace_published.contains(sequence))
+                continue;
+            auto batch = recovery.namespace_batches.upper_bound(sequence);
+            if (batch == recovery.namespace_batches.begin())
+                continue;
+            --batch;
+            if (sequence < batch->first + batch->second && fuse_clock >= batch->first)
+                out.insert(sequence);
+        }
+        return out;
+    }
+
+    // `committed_by_identity`: namespace_committed_by_identity()'s operations.
     RecoveryPaths recovery_paths(uint64_t inode, const JournalInode& descriptor,
-                                 const JournalRecovery& recovery) const {
+                                 const JournalRecovery& recovery,
+                                 const std::set<uint64_t>& committed_by_identity) const {
         RecoveryPaths result{descriptor.current_path, descriptor.published_path,
                              descriptor.namespace_sequence};
         for (const auto& [sequence, op] : recovery.namespace_ops) {
@@ -4467,7 +4491,8 @@ struct FuseFrontend::State {
             result.current = transformed_path(std::move(result.current), inode, op);
             result.namespace_sequence = std::max(result.namespace_sequence, sequence);
             if (recovery.namespace_published.contains(sequence) ||
-                recovery.namespace_done.contains(sequence)) {
+                recovery.namespace_done.contains(sequence) ||
+                committed_by_identity.contains(sequence)) {
                 auto published =
                     transformed_path(result.published.value_or(std::string{}), inode, op);
                 if (published.empty())
@@ -4517,6 +4542,7 @@ struct FuseFrontend::State {
                 recovery.namespace_done.insert(op.sequence);
         }
 
+        const auto committed_by_identity = namespace_committed_by_identity(recovery, snapshot);
         for (const auto& [inode, published] : recovery.data_published) {
             const auto done = recovery.data_done.find(inode);
             if (done != recovery.data_done.end() && done->second >= published.first)
@@ -4524,7 +4550,7 @@ struct FuseFrontend::State {
             auto descriptor = recovery.inodes.find(inode);
             if (descriptor == recovery.inodes.end())
                 throw std::runtime_error("FUSE journal data publication has no inode descriptor");
-            auto paths = recovery_paths(inode, descriptor->second, recovery);
+            auto paths = recovery_paths(inode, descriptor->second, recovery, committed_by_identity);
             if (!paths.published)
                 continue;
             auto entry = snapshot_entry(snapshot, fs.namespace_nodes(), *paths.published);
@@ -4893,6 +4919,9 @@ struct FuseFrontend::State {
             }
         }
 
+        const auto committed_by_identity = namespace_committed_by_identity(recovery, snapshot);
+        const auto fuse_clock = fuse_namespace_clock(snapshot);
+
         std::map<std::string, uint64_t, std::less<>> descriptor_by_published_path;
         std::map<uint64_t, RecoveryPaths> recovered_paths;
         for (auto id : needed) {
@@ -4900,7 +4929,7 @@ struct FuseFrontend::State {
             if (descriptor == recovery.inodes.end())
                 throw std::runtime_error(
                     "FUSE operation journal references an inode without descriptor");
-            auto state = recovery_paths(id, descriptor->second, recovery);
+            auto state = recovery_paths(id, descriptor->second, recovery, committed_by_identity);
             if (state.published)
                 descriptor_by_published_path[canonical_path(*state.published)] = id;
             recovered_paths[id] = std::move(state);
@@ -5053,17 +5082,8 @@ struct FuseFrontend::State {
         if (!paths.contains(canonical_path("/")))
             throw std::runtime_error("FUSE frontend cannot initialise without namespace root");
 
-        // A journaled batch covered by the snapshot clock committed atomically
-        // even if per-op markers were lost; never re-apply it (create + rename
-        // re-applied would overwrite the final file).
-        const auto fuse_clock = fuse_namespace_clock(snapshot);
-        const auto committed_in_batch = [&](uint64_t sequence) {
-            auto batch = recovery.namespace_batches.upper_bound(sequence);
-            if (batch == recovery.namespace_batches.begin())
-                return false;
-            --batch;
-            return sequence < batch->first + batch->second && fuse_clock >= batch->first;
-        };
+        // Never re-apply a batch committed by identity (create + rename re-applied
+        // would overwrite the final file): it waits only for confirmation.
         size_t recovered_namespace_operations = 0;
         size_t recovered_by_identity = 0;
         size_t namespace_pending = 0;
@@ -5077,7 +5097,7 @@ struct FuseFrontend::State {
                 ++recovered_namespace_operations;
                 if (recovery.namespace_published.contains(sequence)) {
                     namespace_unconfirmed.push_back(op);
-                } else if (committed_in_batch(sequence)) {
+                } else if (committed_by_identity.contains(sequence)) {
                     op.published_generation = view.generation;
                     namespace_unconfirmed.push_back(op);
                     ++recovered_by_identity;
@@ -5526,11 +5546,14 @@ struct FuseFrontend::State {
             confirm_data_from_snapshot(snapshot);
         for (auto id : detached)
             reclaim_inode_if_quiescent(id);
-        if (recovered_data_waits.exchange(false, std::memory_order_acq_rel)) {
-            if (recovered_data_wait_logged.load(std::memory_order_acquire))
+        // Queued before the wait clears: a recovered publication always counts as
+        // waiting or as pending, so idleness is never reported between the two.
+        if (recovered_data_waits.load(std::memory_order_acquire)) {
+            resume_recovered_data();
+            if (recovered_data_waits.exchange(false, std::memory_order_acq_rel) &&
+                recovered_data_wait_logged.load(std::memory_order_acquire))
                 Log::info("FUSE recovered publications resume after the first namespace adoption "
                           "code=fuse_recovered_data_resumed");
-            resume_recovered_data();
         }
         if (Log::enabled(LogLevel::debug))
             Log::debug(
@@ -6948,11 +6971,13 @@ FuseFrontendDiagnostics FuseFrontend::diagnostics() const noexcept {
 bool FuseFrontend::wait_for_idle(std::chrono::milliseconds timeout) {
     // Recovered publications waiting for the first adoption are not yet
     // queued, so status() does not count them.
+    // The wait is read before the sample: its publications are queued before it clears, so
+    // once it reads clear the sample sees them pending, active or done.
     const auto idle = [this] {
+        const bool recovered_waiting = state_->recovered_data_waits.load(std::memory_order_acquire);
         const auto current = status();
-        return !current.broker_pending && !current.pending_namespace && !current.pending_data &&
-               !current.active_data &&
-               !state_->recovered_data_waits.load(std::memory_order_acquire);
+        return !recovered_waiting && !current.broker_pending && !current.pending_namespace &&
+               !current.pending_data && !current.active_data;
     };
     const auto end = Clock::now() + timeout;
     while (Clock::now() < end) {

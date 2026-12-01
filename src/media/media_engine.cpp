@@ -894,8 +894,10 @@ class TimelineGate {
             return;
         MediaTimeline timeline;
         timeline.shift_us = *shift_us_;
-        for (size_t i = 0; i < first_dts_.size(); ++i)
-            timeline.track_start_dts.push_back(first_dts_[i] ? *first_dts_[i] + shift_ticks(i) : 0);
+        for (size_t i = 0; i < first_dts_.size(); ++i) {
+            const auto& first = first_dts_[i];
+            timeline.track_start_dts.push_back(first ? *first + shift_ticks(i) : 0);
+        }
         published_ = true;
         publish_(std::move(timeline));
     }
@@ -912,9 +914,12 @@ class TimelineGate {
 
     // A stream's first decode time after the shift, once it has one.
     std::optional<int64_t> start_dts(size_t index) const {
-        if (index >= first_dts_.size() || !first_dts_[index] || !shift_us_)
+        if (index >= first_dts_.size() || !shift_us_)
             return std::nullopt;
-        return *first_dts_[index] + shift_ticks(index);
+        const auto& first = first_dts_[index];
+        if (!first)
+            return std::nullopt;
+        return *first + shift_ticks(index);
     }
 
     // As av_interleaved_write_frame: takes the packet's reference.
@@ -947,9 +952,9 @@ class TimelineGate {
         }
         std::optional<int64_t> earliest;
         for (size_t i = 0; i < first_dts_.size(); ++i)
-            if (first_dts_[i]) {
+            if (const auto& first = first_dts_[i]) {
                 const auto us =
-                    av_rescale_q(*first_dts_[i], output_->streams[i]->time_base, AV_TIME_BASE_Q);
+                    av_rescale_q(*first, output_->streams[i]->time_base, AV_TIME_BASE_Q);
                 if (!earliest || us < *earliest)
                     earliest = us;
             }

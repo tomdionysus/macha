@@ -120,9 +120,9 @@ class PlaybackChoiceError final : public std::invalid_argument {
     Json::Array choices_;
 };
 
-// An account cap is identical on every node, so unlike node limits a client
-// must not walk the cluster on it. It carries its own code, the limit and the
-// current count rather than the generic resource_limit envelope.
+// An account's cap on this node: each node counts the sessions it holds for the
+// account. It carries its own code, the limit and the current count rather than
+// the generic resource_limit envelope.
 class AccountSessionLimitError final : public std::runtime_error {
   public:
     AccountSessionLimitError(size_t held, size_t limit)
@@ -232,6 +232,35 @@ class PlaybackStageError final : public std::runtime_error {
         return failure_;
     }
 };
+
+// An idempotent creation's failure is answered to every request waiting on it. Each throws its
+// own copy, of the type handle() answers by, made while the caller's reference to the creation
+// keeps the stored one alive, so requests on different threads never share one exception object.
+[[noreturn]] void rethrow_copy(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const JsonError& e) {
+        throw JsonError(e);
+    } catch (const PlaybackChoiceError& e) {
+        throw PlaybackChoiceError(e);
+    } catch (const PlaybackCapabilityError& e) {
+        throw PlaybackCapabilityError(e);
+    } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument(e.what());
+    } catch (const std::out_of_range& e) {
+        throw std::out_of_range(e.what());
+    } catch (const AccountSessionLimitError& e) {
+        throw AccountSessionLimitError(e);
+    } catch (const AccountTranscodeLimitError& e) {
+        throw AccountTranscodeLimitError(e);
+    } catch (const ResourceLimitError& e) {
+        throw ResourceLimitError(e);
+    } catch (const PlaybackStageError& e) {
+        throw PlaybackStageError(e);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(e.what());
+    }
+}
 
 PlaybackStageError stage_error(std::string trace, std::string stage, const std::exception& error) {
     if (const auto* media = dynamic_cast<const MediaError*>(&error))
@@ -2432,7 +2461,10 @@ struct PlaybackManager::Impl {
         // Another request resumed it first, at or before this fragment.
         if (active && (!index || *index >= active->segments()->first_segment()))
             return active;
-        const auto& plan = *session.vod_plan;
+        const auto& vod_plan = session.vod_plan;
+        if (!vod_plan)
+            throw std::logic_error("a pipeline resumes only for a session with a VOD plan");
+        const auto& plan = *vod_plan;
         std::optional<MediaTimeline> timeline;
         std::optional<Bytes> init;
         size_t from = 0;
@@ -3070,11 +3102,13 @@ struct PlaybackManager::Impl {
         // A fragment (or fMP4 init) of this generation with no pipeline to make
         // it, reclaimed while idle, or one before where a resumed pipeline began:
         // the pipeline resumes there and the request waits in the hold.
-        if (session->vod_plan && session->plan.mode != PlaybackMode::direct) {
+        const auto& vod_plan = session->vod_plan;
+        if (vod_plan && session->plan.mode != PlaybackMode::direct) {
+            const auto& vod = *vod_plan;
             const auto wanted = segment_index(name);
             const bool init =
                 name == "init.mp4" && session->plan.container != MediaContainer::mpegts;
-            const bool planned = wanted && *wanted < session->vod_plan->segment_durations.size();
+            const bool planned = wanted && *wanted < vod.segment_durations.size();
             const bool needed =
                 (init && !active) ||
                 (planned && (!active || *wanted < active->segments()->first_segment()));
@@ -3085,10 +3119,10 @@ struct PlaybackManager::Impl {
                 active = std::get<std::shared_ptr<MediaEngineSession>>(std::move(resumed));
             }
         }
-        if (!active && name == "media.m3u8" && session->vod_plan) {
+        if (!active && name == "media.m3u8" && vod_plan) {
             // The plan is the playlist, with or without a pipeline.
-            auto playlist = hls_vod_playlist(session->vod_plan->segment_durations,
-                                             session->vod_plan->playback.container);
+            const auto& vod = *vod_plan;
+            auto playlist = hls_vod_playlist(vod.segment_durations, vod.playback.container);
             Bytes bytes(playlist.begin(), playlist.end());
             auto response =
                 bytes_response(request, std::move(bytes), "application/vnd.apple.mpegurl");
@@ -3308,9 +3342,11 @@ struct PlaybackManager::Impl {
                 }
             }
             if (!idempotent_owner) {
+                // Before the creation's lock: tear_down_session() holds `mutex` while it
+                // takes creation locks, so the two are never taken in the other order.
+                const auto settings = current_config();
                 Lock lock(idempotent->mutex);
                 if (!idempotent->complete) {
-                    const auto settings = current_config();
                     const auto deadline =
                         Clock::now() + settings.probe_timeout + settings.startup_timeout;
                     if (!idempotent->cv.wait_until(lock.native(), deadline,
@@ -3321,7 +3357,7 @@ struct PlaybackManager::Impl {
                                           "matching session creation is still in progress");
                 }
                 if (idempotent->error)
-                    std::rethrow_exception(idempotent->error);
+                    rethrow_copy(idempotent->error);
                 auto existing_id = idempotent->session_id;
                 lock.unlock();
                 if (existing_id.empty())
@@ -4454,25 +4490,26 @@ HttpResponse PlaybackManager::handle(const HttpRequest& request) {
     } catch (const std::out_of_range& e) {
         return http_error(404, "not_found", e.what());
     } catch (const AccountSessionLimitError& e) {
-        // Not resource_limit: an account cap is identical on every node, so
-        // scope=request tells the client not to walk. The remedy is the
-        // caller's, not another node's.
+        // Not resource_limit: its own code and counts. The cap is per node (each node
+        // counts the account's sessions it holds), so a create may walk: scope=node.
+        const bool updating = request.method == "PATCH";
         Json::Object error{{"code", std::string("account_session_limit")},
                            {"message", std::string(e.what())},
-                           {"scope", std::string("request")},
+                           {"scope", std::string(updating ? "request" : "node")},
                            {"node_healthy", true},
-                           {"alternative_may_succeed", false},
+                           {"alternative_may_succeed", !updating},
                            {"sessions", static_cast<uint64_t>(e.held())},
                            {"max_sessions", static_cast<uint64_t>(e.limit())}};
         Json::Object root;
         root["error"] = std::move(error);
         return http_json(429, Json(std::move(root)).dump());
     } catch (const AccountTranscodeLimitError& e) {
-        // Same on every node: scope=request. Remux or direct needs no
-        // entitlement and may succeed here.
+        // Per node, like the session cap: a create may walk (scope=node); an update's
+        // session lives here, so its remedy is remux or direct here (scope=request).
+        const bool updating = request.method == "PATCH";
         Json::Object error{{"code", std::string("account_transcode_limit")},
                            {"message", std::string(e.what())},
-                           {"scope", std::string("request")},
+                           {"scope", std::string(updating ? "request" : "node")},
                            {"node_healthy", true},
                            {"alternative_may_succeed", true},
                            {"transcodes", static_cast<uint64_t>(e.held())},

@@ -25,6 +25,7 @@ dagda::store::StorageBackendOptions backend(const StorageBackendConfig& config) 
 
 std::vector<dagda::store::StorageBackendOptions> backends(const Config& config) {
     std::vector<dagda::store::StorageBackendOptions> out;
+    out.reserve(config.storage_backends.size());
     for (const auto& configured : config.storage_backends)
         out.push_back(backend(configured));
     return out;

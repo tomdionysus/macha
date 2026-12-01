@@ -29,8 +29,8 @@ Bytes seed_aad() {
 
 } // namespace
 
-MetadataSeed::MetadataSeed(std::filesystem::path state_path, std::array<uint8_t, 32> key)
-    : path_(std::move(state_path) / "metadata.seed"), key_(key) {}
+MetadataSeed::MetadataSeed(const std::filesystem::path& state_path, std::array<uint8_t, 32> key)
+    : path_(state_path / "metadata.seed"), key_(key) {}
 
 void MetadataSeed::remember(const MetadataRecord& record) {
     Lock lock(mutex_);

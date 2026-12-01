@@ -1998,6 +1998,12 @@ MACHA_TEST("rpc_cluster", test_replication_policy_change_on_restart) {
     auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
     c1.replication = c2.replication = 1;
     c1.metadata_write_copies = c2.metadata_write_copies = 1;
+    // Repair is Macha's maintenance loop's to drive, at a test's cadence.
+    for (auto* config : {&c1, &c2}) {
+        config->maintenance.interval = 50ms;
+        config->maintenance.foreground_quiet = 10ms;
+        config->maintenance.no_progress_backoff = 500ms;
+    }
 
     ObjectId object;
     Bytes input = pattern(128 * 1024);
@@ -2060,11 +2066,11 @@ MACHA_TEST("rpc_cluster", test_replication_policy_change_on_restart) {
             },
             20s));
 
-        REQUIRE(wait_until([&] {
-            (void)s1.store_node().run_maintenance_once();
-            (void)s2.store_node().run_maintenance_once();
-            return s1.store_node().data().has(object) && s2.store_node().data().has(object);
-        }));
+        REQUIRE(wait_until(
+            [&] {
+                return s1.store_node().data().has(object) && s2.store_node().data().has(object);
+            },
+            30s));
 
         s2.stop();
         s1.stop();
@@ -2119,6 +2125,12 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
     auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
     c1.replication = c2.replication = 2;
     c1.metadata_write_copies = c2.metadata_write_copies = 1;
+    // Repair is Macha's maintenance loop's to drive, at a test's cadence.
+    for (auto* config : {&c1, &c2}) {
+        config->maintenance.interval = 50ms;
+        config->maintenance.foreground_quiet = 10ms;
+        config->maintenance.no_progress_backoff = 500ms;
+    }
 
     std::vector<ObjectId> objects;
     Bytes input = pattern(2 * 1024 * 1024 + 12345);
@@ -2153,13 +2165,13 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
             return false;
         }
     }));
-    // R=2 is convergence, W=1 the floor; drive the store node's repair
-    // directly rather than waiting on the maintenance scheduler.
-    REQUIRE(wait_until([&] {
-        (void)s2->store_node().run_maintenance_once();
-        return std::all_of(objects.begin(), objects.end(),
-                           [&](const auto& id) { return s2->store_node().data().has(id); });
-    }));
+    // R=2 is convergence, W=1 the floor: the maintenance loop's repair brings node 2 up.
+    REQUIRE(wait_until(
+        [&] {
+            return std::all_of(objects.begin(), objects.end(),
+                               [&](const auto& id) { return s2->store_node().data().has(id); });
+        },
+        30s));
 
     // One metadata pass makes node 2 a durable checkpoint witness first.
     MetadataManager witness_repair(s2->node(), s2->local_state(), s2->metadata_server(),
@@ -2216,12 +2228,11 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
     // With the namespace recovered, repair repopulates the replacement from the survivor.
     REQUIRE(wait_until(
         [&] {
-            (void)replacement->store_node().run_maintenance_once();
             return std::all_of(objects.begin(), objects.end(), [&](const auto& id) {
                 return replacement->store_node().data().has(id);
             });
         },
-        10s));
+        30s));
 
     Bytes output(input.size());
     auto reader = replacement->filesystem().open_read("/media/recovery.bin");

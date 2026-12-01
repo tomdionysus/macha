@@ -26,7 +26,7 @@ class NodeRuntime;
 class LocalServices {
   public:
     LocalServices(const Config&, const NodeIdentity&, RecoveryProgress&,
-                  const LocalState::StageHook&, std::stop_token, NodeRuntime&,
+                  const LocalState::StageHook&, const std::stop_token&, NodeRuntime&,
                   dagda::Context& store, MessageRoutes&);
     LocalServices(const LocalServices&) = delete;
     LocalServices& operator=(const LocalServices&) = delete;

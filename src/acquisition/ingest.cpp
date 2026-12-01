@@ -2008,9 +2008,10 @@ std::optional<std::string> IngestManager::title_extra_destination(
             probe_media_candidates((title_folder / (name + ".mkv")).generic_string(), media);
         if (!as_film.empty() && as_film.front().probe.kind == MediaProbeKind::movie &&
             !as_film.front().probe.title.empty()) {
-            auto title = safe_component(as_film.front().probe.title, name);
-            if (as_film.front().probe.year)
-                title += " (" + std::to_string(*as_film.front().probe.year) + ")";
+            const auto& probe = as_film.front().probe;
+            auto title = safe_component(probe.title, name);
+            if (probe.year)
+                title += " (" + std::to_string(*probe.year) + ")";
             return normalize_path(join_namespace(scanner.movies.roots.front(), {title}) + below);
         }
     }

@@ -11,7 +11,7 @@ namespace macha {
 
 LocalServices::LocalServices(const Config& cfg, const NodeIdentity& identity,
                              RecoveryProgress& progress, const LocalState::StageHook& hook,
-                             std::stop_token stop, NodeRuntime& node, dagda::Context& store,
+                             const std::stop_token& stop, NodeRuntime& node, dagda::Context& store,
                              MessageRoutes& routes)
     : // Replay writes the tree's nodes here and replicates nothing: the
       // commit reached the floor when made, and rebuilding a local head must

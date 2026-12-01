@@ -2233,7 +2233,7 @@ MACHA_TEST("media_playback", test_playback_admission_bounds_slots_sessions_and_a
             CHECK(session_id_of(replayed) == session_id_of(mine));
         }
         {
-            // The account session cap is the same on every node: scope request.
+            // The account session cap is this node's count: a create may walk, scope node.
             auto playback = manager(2);
             REQUIRE(create_session(*playback, media_id, remux, {}, alice).status == 201);
             REQUIRE(create_session(*playback, media_id, remux, {}, alice).status == 201);
@@ -2242,8 +2242,9 @@ MACHA_TEST("media_playback", test_playback_admission_bounds_slots_sessions_and_a
             const auto refusal = body_of(refused);
             const auto* error = refusal.find("error");
             CHECK(error->find("code")->asString() == "account_session_limit");
-            CHECK(error->find("scope")->asString() == "request");
+            CHECK(error->find("scope")->asString() == "node");
             CHECK(error->find("node_healthy")->asBool() == true);
+            CHECK(error->find("alternative_may_succeed")->asBool() == true);
             CHECK(error->find("sessions")->asUInt64() == 2);
             CHECK(error->find("max_sessions")->asUInt64() == 2);
             CHECK(create_session(*playback, media_id, remux, {}, bob).status == 201);
@@ -2264,12 +2265,22 @@ MACHA_TEST("media_playback", test_playback_admission_bounds_slots_sessions_and_a
             const auto refusal = body_of(refused);
             const auto* error = refusal.find("error");
             CHECK(error->find("code")->asString() == "account_transcode_limit");
-            CHECK(error->find("scope")->asString() == "request");
+            CHECK(error->find("scope")->asString() == "node");
             CHECK(error->find("node_healthy")->asBool() == true);
             CHECK(error->find("alternative_may_succeed")->asBool() == true);
             CHECK(error->find("transcodes")->asUInt64() == 2);
             CHECK(error->find("max_transcodes")->asUInt64() == 2);
-            CHECK(create_session(*playback, media_id, remux, {}, alice).status == 201);
+            const auto remuxing = create_session(*playback, media_id, remux, {}, alice);
+            REQUIRE(remuxing.status == 201);
+            // An update's session lives here: its remedy is remux or direct here, scope request.
+            auto switched = session_call(*playback, "PATCH", session_id_of(remuxing),
+                                         Json::Object{{"preferences", Json(transcode)}}, alice);
+            REQUIRE(switched.status == 429);
+            const auto switch_refusal = body_of(switched);
+            const auto* switch_error = switch_refusal.find("error");
+            CHECK(switch_error->find("code")->asString() == "account_transcode_limit");
+            CHECK(switch_error->find("scope")->asString() == "request");
+            CHECK(switch_error->find("alternative_may_succeed")->asBool() == true);
             CHECK(create_session(*playback, media_id, transcode, {}, bob).status == 201);
             const auto listed = list(*playback, alice);
             CHECK(listed.find("account")->find("transcodes")->asUInt64() == 2);

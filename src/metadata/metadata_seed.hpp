@@ -18,7 +18,7 @@ namespace macha {
 // domain bound into the seal, as the store seals what it keeps at rest.
 class MetadataSeed {
   public:
-    MetadataSeed(std::filesystem::path state_path, std::array<uint8_t, 32> key);
+    MetadataSeed(const std::filesystem::path& state_path, std::array<uint8_t, 32> key);
 
     // Keeps `record` unless it is the head already kept. A failure to write is
     // a debug line: the seed is an aid, never a reason to fail a commit.

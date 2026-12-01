@@ -58,6 +58,23 @@ MACHA_TEST("foundations", test_json_unicode_escapes_decode_and_malformed_ones_ar
     CHECK(refused(R"("unterminated)"));
 }
 
+// A number's text is a fixed point: dumped, parsed and dumped again it is unchanged. Negative
+// zero is written as 0, since "-0" would read back as the integer 0.
+MACHA_TEST("foundations", test_json_numbers_dump_to_text_that_parses_to_the_same_text) {
+    const auto round_trip = [](const std::string& body) {
+        const auto first = Json::parse(body).dump();
+        return Json::parse(first).dump() == first ? first : std::string("unstable: ") + first;
+    };
+    CHECK(Json(-0.0).dump() == "0");
+    CHECK(round_trip("-0.00") == "0");
+    CHECK(round_trip("-0") == "0");
+    CHECK(round_trip("2.0") == "2");
+    CHECK(round_trip("-1.5") == "-1.5");
+    CHECK(round_trip("1e300") == "1.0000000000000001e+300");
+    CHECK(round_trip("18446744073709551615") == "18446744073709551615");
+    CHECK(round_trip("-9223372036854775808") == "-9223372036854775808");
+}
+
 // Repair's in-flight bytes are bounded by the memory budget, not by what it
 // takes the link to be: an eighth of the retained-memory budget, never less
 // than an extent, and the store's repair is given that bound.

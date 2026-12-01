@@ -476,7 +476,7 @@ std::string clean_music_album_directory(std::string value, std::optional<int32_t
 
 // A title cut where its year began keeps no bracket the year opened ("Some
 // Film (2010)", "Some Film [2015 rip]").
-std::string without_opened_bracket(std::string value) {
+std::string without_opened_bracket(const std::string& value) {
     static const std::regex opened(R"([\s._\-]*[(\[{][\s._\-]*$)");
     return std::regex_replace(value, opened, "");
 }
@@ -490,7 +490,7 @@ std::string movie_title_before_year(std::string value, const std::optional<int32
             else
                 value.resize(pos);
         }
-        value = without_opened_bracket(std::move(value));
+        value = without_opened_bracket(value);
     }
     value = strip_release_noise(std::move(value));
 
@@ -647,7 +647,7 @@ std::string title_for_movie_year(std::string core, const YearPosition& year) {
         core.erase(0, year.length);
     } else {
         core.resize(year.pos);
-        core = without_opened_bracket(std::move(core));
+        core = without_opened_bracket(core);
     }
     core = strip_collection_ordinal(core);
     return clean_title(core);

@@ -350,8 +350,8 @@ not what lets you hold two, and it is not needed for that.
 Creation and the collection listing both carry this block: what this account
 holds on this node right now, and what it may hold. Over the cap, creation is
 refused with `429` and code **`account_session_limit`**, stating both numbers
-as `error.sessions` and `error.max_sessions`, with `scope: request`,
-`node_healthy: true` and `alternative_may_succeed: false`.
+as `error.sessions` and `error.max_sessions`, with `scope: node`,
+`node_healthy: true` and `alternative_may_succeed: true`.
 
 `transcodes` is how many of the account's sessions on this node hold a
 transcode entitlement (video or audio, counted once per session), and
@@ -359,15 +359,17 @@ transcode entitlement (video or audio, counted once per session), and
 means no per-account bound). A create or `PATCH` that would give the account
 one more transcoding session is refused with `429` and code
 **`account_transcode_limit`**, stating `error.transcodes` and
-`error.max_transcodes`, with `scope: request`, `node_healthy: true` and
-`alternative_may_succeed: true`: the same request as remux or direct needs no
-entitlement and may succeed on this node.
+`error.max_transcodes`, with `node_healthy: true` and
+`alternative_may_succeed: true`. On a create it is `scope: node`; on a `PATCH`
+`scope: request`, since the session lives here and the same request as remux
+or direct needs no entitlement and may succeed on this node.
 
-**Those two fields matter as much as the status.** An account-scoped refusal
-is identical on every node, so a client must not walk the cluster looking for
-one that will accept - and must not charge the refusing node's health for it.
-That is the difference between this and the node-wide `max_sessions`, whose
-`429` is node-scoped and *is* worth taking elsewhere.
+**Those fields matter as much as the status.** Both caps are this node's: each
+node counts only the sessions and entitlements it holds for the account, so
+another node may accept a create this one refused, and a client may walk. The
+refusing node is healthy (`node_healthy: true`), so its health is not charged
+for it. The codes differ from the node-wide `resource_limit` because they state
+the account's counts.
 
 The count is deliberately absent from `GET /api/v1/status`, which clients
 cache. It is the most perishable number this API carries - it moves whenever
@@ -750,7 +752,7 @@ A direct MP4 can be assigned directly to a normal HTML `<video>` element. For tr
 
 ## Resource limits and cleanup
 
-`max_sessions`, `max_sessions_per_account`, `max_video_transcodes` and `max_audio_transcodes` are enforced independently. `max_sessions` bounds the node; `max_sessions_per_account` bounds one account on it, and its refusal is the distinct `account_session_limit` described above, because a client must treat the two differently. Transcode entitlements belong to a session: each session created is its own logical viewer, which a `PATCH` replacement inherits, so two sessions transcoding hold two entitlements even on one account. Transcode limits count those entitlements, not seeks, replacement generations or physical encoder processes. Once acquired, a logical session retains its entitlement through changes that still transcode, and releases it on DELETE or the page-exit close, on session expiry, **after `transcode_entitlement_idle_ms` with no stream activity**, or **when a `PATCH` leaves transcode**: a session switched to direct or remux gives up its video entitlement, and one whose audio is no longer transcoded gives up its audio entitlement. Switching back to transcode reacquires it like any other `PATCH`, and may then be refused with `resource_limit`. The release is per session: it clears only what that logical viewer holds, and is skipped while another session record still shares the same logical viewer. Admission reserves pending session/transcode capacity before pipeline startup, so simultaneous POST/PATCH requests cannot race through a limit before either session becomes visible. `video_transcodes` and `audio_transcodes` in status report those admission entitlements; `running_video_transcode_pipelines` and `running_audio_transcode_pipelines` separately report live physical encoders. Hitting a limit returns HTTP 429, and **the two 429s are not interchangeable**. `account_session_limit` and `account_transcode_limit` are identical on every node, so a client must not walk the cluster on them. `resource_limit` is this node's property, and its failure axes differ by path: on **create** it is `scope: node` - another node may have capacity, so walking is right - while on **update** it is `scope: request`, because the session already exists here and walking would mean abandoning a generation that is still serving. Both carry `node_healthy: true` and `alternative_may_succeed: true`: on the update path the alternative is a different instruction against this same node, such as remux instead of transcode or a lower `max_height`. In every case the viewer's current playback is untouched by the refusal. Malformed/incompatible playback requests return `400 bad_playback_request`, a copy the segment container cannot carry returns `422 copy_not_supported`, missing media/session state returns 404, a superseded generation returns 410, and media-engine failures return 503 (422 when the source is `source_unsupported`). Probe and pipeline-start failures use stage-specific error codes (`playback_probe_failed` or `playback_pipeline_start_failed`), include `trace`/`stage` (and `reason` when the engine gave one) in the `error` object; `trace` correlates with the `playback[trace]` server logs.
+`max_sessions`, `max_sessions_per_account`, `max_video_transcodes` and `max_audio_transcodes` are enforced independently. `max_sessions` bounds the node; `max_sessions_per_account` bounds one account on it, and its refusal is the distinct `account_session_limit` described above, which states the account's counts. Transcode entitlements belong to a session: each session created is its own logical viewer, which a `PATCH` replacement inherits, so two sessions transcoding hold two entitlements even on one account. Transcode limits count those entitlements, not seeks, replacement generations or physical encoder processes. Once acquired, a logical session retains its entitlement through changes that still transcode, and releases it on DELETE or the page-exit close, on session expiry, **after `transcode_entitlement_idle_ms` with no stream activity**, or **when a `PATCH` leaves transcode**: a session switched to direct or remux gives up its video entitlement, and one whose audio is no longer transcoded gives up its audio entitlement. Switching back to transcode reacquires it like any other `PATCH`, and may then be refused with `resource_limit`. The release is per session: it clears only what that logical viewer holds, and is skipped while another session record still shares the same logical viewer. Admission reserves pending session/transcode capacity before pipeline startup, so simultaneous POST/PATCH requests cannot race through a limit before either session becomes visible. `video_transcodes` and `audio_transcodes` in status report those admission entitlements; `running_video_transcode_pipelines` and `running_audio_transcode_pipelines` separately report live physical encoders. Hitting a limit returns HTTP 429, **with failure axes that depend on the path**. `account_session_limit` and `account_transcode_limit` count the account on this node only. All three are this node's property, and their failure axes differ by path: on **create** it is `scope: node` - another node may have capacity, so walking is right - while on **update** it is `scope: request`, because the session already exists here and walking would mean abandoning a generation that is still serving. All carry `node_healthy: true` and `alternative_may_succeed: true`: on the update path the alternative is a different instruction against this same node, such as remux instead of transcode or a lower `max_height`. In every case the viewer's current playback is untouched by the refusal. Malformed/incompatible playback requests return `400 bad_playback_request`, a copy the segment container cannot carry returns `422 copy_not_supported`, missing media/session state returns 404, a superseded generation returns 410, and media-engine failures return 503 (422 when the source is `source_unsupported`). Probe and pipeline-start failures use stage-specific error codes (`playback_probe_failed` or `playback_pipeline_start_failed`), include `trace`/`stage` (and `reason` when the engine gave one) in the `error` object; `trace` correlates with the `playback[trace]` server logs.
 
 Logical sessions expire after `session_idle_ms` without control or valid
 current-generation stream activity. Expiry cancels the in-process pipeline and
