@@ -133,8 +133,8 @@ versions, systemd setup, upgrades and removal:
 [Quick start](docs/quickstart.md).
 
 Macha runs on two shared libraries, [Dannan](https://github.com/tomdionysus/dannan)
-0.11.1 (the cluster transport) and [Dagda](https://github.com/tomdionysus/dagda)
-0.4.0 (the object store). Build and install them first, under `/usr/local`,
+0.12.2 (the cluster transport) and [Dagda](https://github.com/tomdionysus/dagda)
+0.5.0 (the object store). Build and install them first, under `/usr/local`,
 then Macha:
 
 ```bash

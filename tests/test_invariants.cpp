@@ -12,6 +12,9 @@
 #include <dannan/version.h>
 
 #if defined(__linux__)
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -1956,16 +1959,33 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
     }
 
     // A peer met over the transport: its storage figures in its adverts, its telemetry
-    // held back until asked for.
+    // held back until asked for. Held at its source: a node gossips telemetry at most once a
+    // second and again when it meets a peer, so whether a joining peer's first record arrives
+    // would otherwise be decided by how long the join took.
     constexpr uint64_t peer_capacity = 4ULL * 1024 * 1024 * 1024;
     constexpr uint64_t peer_control_capacity = 8ULL << 30;
     std::atomic_uint64_t peer_control_used{1ULL << 30};
+    std::mutex telemetry_gate_mutex;
+    std::condition_variable telemetry_gate;
+    bool telemetry_released = false;
+    const auto release_telemetry = [&] {
+        {
+            std::lock_guard lock(telemetry_gate_mutex);
+            telemetry_released = true;
+        }
+        telemetry_gate.notify_all();
+    };
     StandInPeer stand_in(cluster, "status-peer",
                          {.bootstrap = {{"127.0.0.1", config.port}},
                           .failure_domain = "test-lab",
                           .node_name = "Test Peer",
                           .telemetry =
-                              [&peer_control_used](dannan::status::Telemetry& record) {
+                              [&](dannan::status::Telemetry& record) {
+                                  {
+                                      std::unique_lock lock(telemetry_gate_mutex);
+                                      telemetry_gate.wait_for(lock, 60s,
+                                                              [&] { return telemetry_released; });
+                                  }
                                   HostedTelemetry hosted;
                                   hosted.storage_capacity = peer_capacity;
                                   // A measured zero differs from a missing observation.
@@ -1984,6 +2004,13 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
                                   record.set_traffic(10000, {{2, 5000, 100, 2500, 50}});
                               },
                           .telemetry_interval = std::chrono::hours(1)});
+    // Released before the peer stops, however the test ends, so its stop never waits on the gate.
+    struct ReleaseTelemetry {
+        std::function<void()> release;
+        ~ReleaseTelemetry() {
+            release();
+        }
+    } release_on_exit{release_telemetry};
     stand_in.advertise_storage(peer_capacity, 1024ULL * 1024 * 1024);
     stand_in.start();
     REQUIRE(wait_until([&] { return active_on(node, stand_in.id()); }, 15s));
@@ -2071,6 +2098,7 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
         CHECK(!diagnostics->find("filesystem")->find("available")->asBool());
     }
 
+    release_telemetry();
     stand_in.node().telemetry().refresh();
     // What the peer measured of itself, as it sent it, and the status that shows it. The
     // peer may measure again (a phase change refreshes it), so the two are read together:
