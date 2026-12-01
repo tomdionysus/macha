@@ -8,6 +8,37 @@ its files, never from a prior note.** The version before this rationalisation is
 before that day's history rewrite** (and before 2026-11-20 18:10Z, from before that day's); the maintainer's backups
 hold the old-to-new maps.
 
+## Resume here (paused 2026-12-01 ~21:00Z on the maintainer's token-cost decision)
+
+Start fresh; before the context passes about 200k tokens, write this section again and ask for a /clear.
+
+- **Released:** 0.97.0 (develop `f4aaa422`, main `d7f370de`, tag `0.97.0`, GitHub CI and CodeQL green, GitHub
+  release with the arm64 deb). The maintainer published Macha 0.97.0, Dannan 0.12.4 and Dagda 0.5.0 to the
+  tomcully.com apt repository (verified: index entries present, the deb's SHA-256 matches the build).
+- **0.97.1, committed, not tagged:** develop `e78e3b4f` (pushed): the packaged node's FUSE mount (lift the
+  mountpoint's immutable flag for fusermount3, set it again after), apt install docs, the tarball-to-package steps.
+  Release build and suite green on build-2 (598 / 31 / 21). GitHub CI run 46738807431 was in progress when paused:
+  read its result (`gh run view 46738807431`), do not watch it.
+- **Live nodes:** live-a moved to the 0.97.0 package (runs as `macha`, healthy, metadata writable 3/3) but **its
+  FUSE mount is down** until 0.97.1 (fusermount3 refuses the immutable mountpoint). Its backup and the cutover
+  script are in `/root/pre-0.97.0/` there; `/mnt/diskB` itself was given to `macha` (the FUSE journal's
+  directory). live-b and live-c are still on the 0.96.2 tarball, FUSE working. The rollout is paused.
+- **Next, in order:** (1) if CI is green, merge develop to main, tag `0.97.1`, push; (2) build the package from
+  the tag on a build Pi (`build/pi/macha_deb_container.sh` with `/home/maintainer/macha-deb` checked out at the
+  tag; stage the debs in `tomcully-apt/incoming/macha/0.97.1/`); the maintainer publishes; (3) `apt install macha`
+  on live-a and confirm FUSE mounts; (4) live-b, then live-c, one at a time, by `docs/packaging.md` "Moving a node
+  from a tarball install" (back up `/etc/macha`, the unit and drop-ins; pre-download; remove the tarball's own
+  file list; chown the paths listed there; the secrets `0640` group `macha`); (5) on the first 0.97.1 node rerun
+  `build/stutter/repro.py` and check the heap; (6) GitHub release 0.97.1 (notes from the CHANGELOG, the deb
+  attached).
+- **Owed:** Tizen: a media id with intro or credits chapters, and whether the container's start time is already
+  subtracted from chapter times (check on the first real file). Core: confirm when 0.98.0 (session renewal,
+  remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
+  `CLIENT-CONTRACTS.md`).
+- **Rules from 2026-12-01** (`CLAUDE-STYLE-2026.md`, Tests): full matrix only for x.y.0, once, reruns only until a
+  problem it found is fixed; patches get a release build and the suite, sanitizers on CI; never repeat a test run
+  more than 10 times; background jobs with one wake-up; claims released at once.
+
 ## Where it stands
 
 - **Three live nodes, all on Macha 0.96.2 with Dannan 0.11.1 and Dagda 0.4.0**, healthy, 3 of 3 online and storing,
