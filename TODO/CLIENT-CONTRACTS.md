@@ -24,6 +24,11 @@ Clear asks first (the maintainer's ruling, 2026-11-29; not yet told): `POST /api
 error_code, error}]` when the clear would delete an owned source (a torrent payload) with files that failed to
 import. The client asks the person and clears again with `{"source": "keep"}` or `{"source": "delete"}`; any other
 `source` is `400 bad_request`. A client that clears without a body sees the 409 only for such jobs.
+**To send before 0.97.0 deploys (2026-11-30; Core and Tizen not running when tried, so neither told yet):** one
+message to Core and every client with the four items here (clear's 409 `failed_files_present` and `source`; a
+reclaimed pipeline resuming, `pipelines_resumed`; sessions on every node, a new node's brief `401`; the copied-video
+seek and skip-segments items above). The envelope stays out of 0.97.0 unless web, Android TV and the phone client
+are told first.
 A reclaimed pipeline restarts (2026-11-29; Core told, Tizen told): a fragment of the current generation requested
 after `pipeline_idle_ms` reclaimed its pipeline restarts it at that fragment, on the same timeline, and is held,
 instead of `404`. A transcode restart past `transcode_entitlement_idle_ms` may be refused with its code.

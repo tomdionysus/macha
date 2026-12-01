@@ -67,6 +67,19 @@ hold the old-to-new maps.
 **Reopen on sight:** `credit wait abandoned`; `metadata merge recorded a conflict`; `RPC stalled (control)`; heap
 corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
+## In flight (2026-12-01)
+
+- **Repin done** (`4520edcf`): Dannan 0.12.2 / Dagda 0.5.0, suites 594 / 31 / 21; the status test's join race fixed.
+- **Packaging done** (`cf103db1`): `debian/`, `tools/build-deb.sh`, `docs/packaging.md`; config.yaml; the `macha`
+  service user; the allow_other check; the packaged web root. The first package build (a trixie container on
+  build-2, `build/pi/macha_deb_container.sh`, the stack's debs by path from /home/maintainer/stackdebs) is the next
+  check, with lintian.
+- **Envelope:** prepared on `feature/catalogue-envelope` in the worktree ../macha-envelope (0.95.9 reverted, conflict
+  resolved), uncommitted and unbuilt; ships only once web, Android TV and phone are told.
+- **Announcements:** Core and Tizen were not running; the text to send is in CLIENT-CONTRACTS.md. Before any deploy.
+- **Next:** CI (develop red since 2026-11-13), the gate (ASan/UBSan, TSan, fuzzing, coverage), docs and CHANGELOG,
+  tag, deploy from the package with each node moved to the `macha` user.
+
 ## Waiting on the maintainer
 
 - The word for the release (item 1, then item 5's gate).
