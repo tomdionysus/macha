@@ -8,7 +8,7 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
 
-project(macha VERSION 0.96.2 LANGUAGES CXX)
+project(macha VERSION 0.97.0 LANGUAGES CXX)
 
 # README.md states the version under its header as *vX.Y.Z*. Refuse to
 # configure when it disagrees with the project version, so a release cannot
@@ -139,6 +139,17 @@ if(MACHA_SANITIZE)
     message(STATUS "Sanitizers enabled: ${MACHA_SANITIZE}")
 endif()
 
+# libFuzzer targets for the parsers that read what a peer, a client or an imported file sends (fuzz/).
+# Clang only; the whole program is built with the fuzzer's coverage hooks, so the parsers in macha_core
+# are guided too. Build them with MACHA_SANITIZE=address,undefined.
+option(MACHA_BUILD_FUZZ "Build the libFuzzer targets in fuzz/" OFF)
+if(MACHA_BUILD_FUZZ)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "MACHA_BUILD_FUZZ requires Clang")
+    endif()
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(MACHA_INSTALL_SYSTEMD_DEFAULT ON)
 else()
@@ -157,9 +168,9 @@ find_package(CURL REQUIRED)
 # because src/http/http_compression.cpp calls deflate() itself.
 find_package(ZLIB REQUIRED)
 find_package(yaml-cpp QUIET)
-# The cluster's transport and node: Dannan 0.12.2, or a later patch of the same
+# The cluster's transport and node: Dannan 0.12.4, or a later patch of the same
 # minor (a patch keeps the minor's ABI; a minor is a new API).
-find_package(dannan 0.12.2 CONFIG REQUIRED)
+find_package(dannan 0.12.4 CONFIG REQUIRED)
 # The store: Dagda, the exact release, built on the same Dannan.
 find_package(dagda 0.5.0 CONFIG REQUIRED)
 
@@ -356,6 +367,10 @@ set(MACHA_CORE_SOURCES
 )
 
 add_library(macha_core SHARED ${MACHA_CORE_SOURCES})
+# Where a package installs the web client; served when web.root is not set and it exists. On the
+# file, since config.cpp is compiled into each executable that reads a configuration.
+set_source_files_properties(src/config.cpp PROPERTIES COMPILE_DEFINITIONS
+    MACHA_PACKAGED_WEB_ROOT="${CMAKE_INSTALL_FULL_DATADIR}/macha/dashboard")
 # Book support: the books scan provider, its readers, Open Library and
 # MOBI to EPUB conversion through libmobi's mobitool (a runtime tool, never
 # linked).
@@ -367,9 +382,6 @@ if(MACHA_ENABLE_BOOKS)
         src/catalogue/mobi_metadata.cpp
         src/catalogue/book_conversion.cpp)
     target_compile_definitions(macha_core PUBLIC MACHA_HAVE_BOOKS=1)
-# Where a package installs the web client; served when web.root is not set and it exists.
-target_compile_definitions(macha_core PRIVATE
-    MACHA_PACKAGED_WEB_ROOT="${CMAKE_INSTALL_FULL_DATADIR}/macha/dashboard")
     message(STATUS "Book support enabled")
 else()
     message(STATUS "Book support disabled (MACHA_ENABLE_BOOKS=OFF)")
@@ -549,6 +561,18 @@ if(MACHA_BUILD_SERVER)
         endif()
     endif()
 
+endif()
+
+if(MACHA_BUILD_FUZZ)
+    set(MACHA_FUZZ_TARGETS fuzz_json fuzz_http fuzz_auth_records fuzz_catalogue_snapshot)
+    if(MACHA_ENABLE_BOOKS)
+        list(APPEND MACHA_FUZZ_TARGETS fuzz_epub fuzz_mobi)
+    endif()
+    foreach(fuzz_target IN LISTS MACHA_FUZZ_TARGETS)
+        add_executable(${fuzz_target} fuzz/${fuzz_target}.cpp)
+        target_link_libraries(${fuzz_target} PRIVATE macha_core)
+        target_link_options(${fuzz_target} PRIVATE -fsanitize=fuzzer)
+    endforeach()
 endif()
 
 if(MACHA_BUILD_TESTS)

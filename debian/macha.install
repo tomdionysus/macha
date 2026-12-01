@@ -7,6 +7,6 @@ usr/bin/macha-users
 usr/bin/macha-recover
 usr/lib/macha/libmacha_core.so
 usr/lib/macha/plugins/*.so
-lib/systemd/system/macha.service
-lib/sysusers.d/macha.conf
+usr/lib/systemd/system/macha.service
+usr/lib/sysusers.d/macha.conf
 usr/share/doc/macha

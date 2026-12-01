@@ -6,18 +6,36 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
+# The suites run on the build machines at the release gate, under sanitizers too; a package
+# build that reran them would take hours on a Pi. DEB_BUILD_OPTIONS=nocheck is the default,
+# and with it the tests are not built either.
+ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+MACHA_TESTS = OFF
+else
+MACHA_TESTS = ON
+endif
+
 %:
 	dh $@ --buildsystem=cmake --builddirectory=debian/build
 
 override_dh_auto_configure:
 	dh_auto_configure -- \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DMACHA_BUILD_TESTS=$(MACHA_TESTS) \
 		-DMACHA_INSTALL_SYSTEMD=ON \
 		-DMACHA_SERVICE_USER=macha
 
-# The suites run on the build machines at the release gate, under sanitizers too; a package
-# build that reran them would take hours on a Pi. DEB_BUILD_OPTIONS=nocheck is the default.
+# Into debian/tmp, where macha.install takes it from: with one binary package, debhelper would
+# otherwise install straight into the package and take nothing from the list.
+override_dh_auto_install:
+	dh_auto_install --destdir=debian/tmp
+
 override_dh_auto_test:
+
+# In a native package the changelog is debian/changelog. CHANGELOG.md would be taken as the
+# upstream changelog and installed over it; CMake installs it with the other documents.
+override_dh_installchangelogs:
+	dh_installchangelogs -XCHANGELOG.md
 
 # The private libraries in /usr/lib/macha are found by their RUNPATH; dh_shlibdeps is told
 # where they are so it does not look for a package that provides them.

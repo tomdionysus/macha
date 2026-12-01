@@ -891,12 +891,12 @@ void parse_web(const ConfigNode& root, Config& c) {
         throw std::runtime_error("web.index must be a file name inside web.root");
 }
 
-void apply_web_root_default(Config& c) {
-#ifdef MACHA_PACKAGED_WEB_ROOT
-    apply_packaged_web_root(c.web, MACHA_PACKAGED_WEB_ROOT);
-#else
-    (void)c;
+#ifndef MACHA_PACKAGED_WEB_ROOT
+#error "MACHA_PACKAGED_WEB_ROOT is set on config.cpp by CMakeLists.txt"
 #endif
+
+void apply_web_root_default(Config& c) {
+    apply_packaged_web_root(c.web, MACHA_PACKAGED_WEB_ROOT);
 }
 
 void parse_custody(const ConfigNode& root, Config& c) {

@@ -14,7 +14,7 @@ xcode-select --install
 
 Macha requires CMake 3.24 or later (Dannan's and Dagda's floor), a C++20 compiler, OpenSSL, libcurl,
 zlib, yaml-cpp, Boost 1.83 or later (Asio) and FFmpeg 6 or later development
-libraries, [Dannan](https://github.com/tomdionysus/dannan) 0.12.2, the cluster
+libraries, [Dannan](https://github.com/tomdionysus/dannan) 0.12.4, the cluster
 transport, and [Dagda](https://github.com/tomdionysus/dagda) 0.5.0, the store,
 built and installed first. zlib comes with the macOS SDK.
 macFUSE supplies the mounted filesystem, and libtorrent-rasterbar 2.0 or later
@@ -46,11 +46,11 @@ brew install --cask macfuse
 prefix on both `/usr/local` Intel installations and `/opt/homebrew` Apple
 Silicon installations; it does not need to be force-linked.
 
-Build and install Dannan 0.12.2 and then Dagda 0.5.0 from their tags, then
+Build and install Dannan 0.12.4 and then Dagda 0.5.0 from their tags, then
 configure and build Macha as your normal user:
 
 ```bash
-git clone --branch 0.12.2 https://github.com/tomdionysus/dannan.git
+git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /usr/local
@@ -89,7 +89,7 @@ system location. MacPorts installs FFmpeg 7's pkg-config files below its
 versioned `libexec` directory, so expose that directory while configuring:
 
 ```bash
-git clone --branch 0.12.2 https://github.com/tomdionysus/dannan.git
+git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="/opt/local/libexec/boost/1.88;/opt/local"
 cmake --build dannan/build --parallel

@@ -23,7 +23,7 @@ if describe=$(git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/
     [ "${describe%%[-+]*}" = "$project" ]; then
     version=$(echo "$describe" | sed -E 's/-([0-9]+)-g([0-9a-f]+)/+git\1.g\2/; s/-dirty$/.dirty/')
 else
-    describe=$(git describe --always --dirty)
+    describe=$(git describe --always --dirty --exclude '*')
     version=$(echo "$project+git.g$describe" | sed -E 's/-dirty$/.dirty/')
 fi
 

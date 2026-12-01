@@ -2,7 +2,7 @@
 
 # Macha
 
-*v0.96.2*
+*v0.97.0*
 
 [![Release](https://img.shields.io/github/v/tag/tomdionysus/macha?sort=semver&label=release)](https://github.com/tomdionysus/macha/tags)
 [![CI](https://github.com/tomdionysus/macha/actions/workflows/ci.yml/badge.svg)](https://github.com/tomdionysus/macha/actions/workflows/ci.yml)
@@ -133,7 +133,7 @@ versions, systemd setup, upgrades and removal:
 [Quick start](docs/quickstart.md).
 
 Macha runs on two shared libraries, [Dannan](https://github.com/tomdionysus/dannan)
-0.12.2 (the cluster transport) and [Dagda](https://github.com/tomdionysus/dagda)
+0.12.4 (the cluster transport) and [Dagda](https://github.com/tomdionysus/dagda)
 0.5.0 (the object store). Build and install them first, under `/usr/local`,
 then Macha:
 

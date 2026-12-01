@@ -11,13 +11,13 @@ Macha ships as one Debian package, `macha`, for Debian trixie (arm64 and x86-64)
 | `/usr/bin/macha-users`, `macha-metadata-dump`, `macha-metadata-repair`, `macha-recover` | administration tools |
 | `/usr/lib/macha/libmacha_core.so` | Macha's private library, found by the binaries' RUNPATH; no `-dev` package |
 | `/usr/lib/macha/plugins/` | the FUSE and torrent subsystem plugins |
-| `/lib/systemd/system/macha.service` | the unit, installed disabled |
-| `/lib/sysusers.d/macha.conf` | the `macha` system user, in the `fuse` group |
+| `/usr/lib/systemd/system/macha.service` | the unit, installed disabled |
+| `/usr/lib/sysusers.d/macha.conf` | the `macha` system user, in the `fuse` group |
 | `/etc/macha/config.yaml` | the configuration, a conffile: the example until the operator edits it |
 | `/etc/macha/macha.yaml.example` | the example, kept for comparison |
 | `/usr/share/doc/macha/` | the documentation |
 
-It depends on `libdannan0.12` (0.12.2 or later, below 0.13) and `libdagda0.5.0` through
+It depends on `libdannan0.12` (0.12.4 or later, below 0.13) and `libdagda0.5.0` through
 `${shlibs:Depends}`, on `fuse3`, and on systemd's sysusers; it recommends `dannan-tools` for
 `dannan-custody`.
 
