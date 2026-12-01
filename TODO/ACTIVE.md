@@ -63,6 +63,11 @@ hold the old-to-new maps.
    Dagda's caught-up signal (its `TODO/2026-12-01-caught-up.md` on `feature/caught-up`, a later minor release) is
    for Macha's formation and FUSE initial-namespace waits: with no peer holding the space it answers
    `caught_up: true` with `peers_compared: 0`, so Macha reads the count to tell "no peers" from caught up.
+   **0.98.0, remux never silently transcoded** (the maintainer, 2026-12-01, raised by Core): an unusable keyframe
+   index refuses a remux on create, PATCH and the cached-plan path with `422 remux_unavailable`, reason
+   `unusable_keyframe_index`, scope request, node_healthy true, alternative_may_succeed true; the planner's H.264
+   fallback (`media_engine.cpp`, the VOD planner) and `allow_video_transcode_fallback` are removed. Core told; the
+   other clients with the 0.98.0 notice.
 3. **Skip intro and credits, phase 2:** done and green on `feature/skip-segments-fingerprints` (`6b5084fe`); ships
    in the release after 0.97.0, once it has run on a node.
 4. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
