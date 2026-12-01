@@ -2,6 +2,7 @@
 #include "cluster/public_connectivity.hpp"
 #include "cluster/store_node.hpp"
 #include "coverage.hpp"
+#include "fuse/fuse_conf.hpp"
 #include "fuse/fuse_mountpoint.hpp"
 #include "macha_version.hpp"
 #include "retained_memory.hpp"
@@ -1312,3 +1313,43 @@ MACHA_FAST_TEST("foundations", test_node_event_kinds_land_at_their_numbers) {
 namespace {} // namespace
 
 namespace {} // namespace
+
+MACHA_FAST_TEST("foundations", test_allow_other_is_refused_without_user_allow_other) {
+    // A process that is not root mounts with allow_other only when /etc/fuse.conf says
+    // user_allow_other; the refusal names the file and both fixes.
+    const auto refused = allow_other_refusal(true, false, std::string_view("# a comment\n"));
+    REQUIRE(refused.has_value());
+    CHECK(refused->find("/etc/fuse.conf") != std::string::npos);
+    CHECK(refused->find("fuse.allow_other: false") != std::string::npos);
+    CHECK(allow_other_refusal(true, false, std::nullopt).has_value()); // unreadable
+    CHECK(allow_other_refusal(true, false, std::string_view("#user_allow_other\n")).has_value());
+    CHECK(allow_other_refusal(true, false, std::string_view("user_allow_others\n")).has_value());
+    // Said, with a comment, surrounding blanks or a CRLF ending, it is enough.
+    CHECK(!allow_other_refusal(true, false,
+                               std::string_view("mount_max = 1000\nuser_allow_other\n")));
+    CHECK(!allow_other_refusal(true, false, std::string_view("  user_allow_other\t# needed\r\n")));
+    CHECK(!allow_other_refusal(true, false, std::string_view("user_allow_other")));
+    // Root, or no allow_other, needs nothing of the file.
+    CHECK(!allow_other_refusal(true, true, std::nullopt));
+    CHECK(!allow_other_refusal(false, false, std::nullopt));
+}
+
+MACHA_FAST_TEST("foundations", test_a_packaged_web_client_is_served_when_none_is_configured) {
+    // A package installs the web client in one place; a node whose configuration names no
+    // web.root serves it from there when it is there, and a named root always wins.
+    TempDir t;
+    const auto packaged = t.path() / "dashboard";
+    WebConfig web;
+    apply_packaged_web_root(web, packaged);
+    CHECK(web.root.empty()); // not installed: no web client
+    std::filesystem::create_directories(packaged);
+    apply_packaged_web_root(web, packaged);
+    CHECK(web.root == packaged);
+    WebConfig named;
+    named.root = t.path() / "own";
+    apply_packaged_web_root(named, packaged);
+    CHECK(named.root == t.path() / "own");
+    WebConfig none;
+    apply_packaged_web_root(none, {});
+    CHECK(none.root.empty());
+}

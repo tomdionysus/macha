@@ -132,7 +132,7 @@ tools (`macha-users`, `macha-recover`, `macha-metadata-dump`,
 `macha-metadata-repair`) beside it,
 `libmacha_core.dylib` under `/usr/local/lib/macha`, the FUSE and BitTorrent
 plugins that were built under `/usr/local/lib/macha/plugins`, and the
-configuration at `/usr/local/etc/macha/macha.yaml`. The library and plugin
+configuration at `/usr/local/etc/macha/config.yaml`. The library and plugin
 directory are part of the installation: an upgrade that copies only the
 executable leaves it running against the old core, or without its plugins.
 For the MacPorts build:
@@ -142,11 +142,11 @@ sudo cmake --install build-macports
 ```
 
 That installation uses the same layout under `/opt/local`, with
-`/opt/local/bin/macha` and `/opt/local/etc/macha/macha.yaml`. The installer
+`/opt/local/bin/macha` and `/opt/local/etc/macha/config.yaml`. The installer
 prints the exact paths and preserves an existing configuration during
 reinstall or upgrade.
 
-Edit the installed `macha.yaml` for this node. Set its advertised address,
+Edit the installed `config.yaml` for this node. Set its advertised address,
 storage paths, capacities and bootstrap peers (on the first node of a new
 cluster, remove the sample `bootstrap` list, since only a node with no
 bootstrap peers founds the cluster). Every node uses the same secret
@@ -191,13 +191,13 @@ requires root privileges, depending on the macFUSE configuration:
 Homebrew installation:
 
 ```bash
-sudo /usr/local/bin/macha --config /usr/local/etc/macha/macha.yaml
+sudo /usr/local/bin/macha --config /usr/local/etc/macha/config.yaml
 ```
 
 MacPorts installation:
 
 ```bash
-sudo /opt/local/bin/macha --config /opt/local/etc/macha/macha.yaml
+sudo /opt/local/bin/macha --config /opt/local/etc/macha/config.yaml
 ```
 
 Verify that the node is serving (the sample configuration binds the API to
@@ -246,14 +246,14 @@ install those first; a release that changes the on-disk layout says so in the
 until `dagda-migrate` has converted it.
 
 To remove the installed programs, libraries, plugins, `macha.yaml.example`
-and documentation while preserving `macha.yaml` and runtime data:
+and documentation while preserving `config.yaml` and runtime data:
 
 ```bash
 sudo cmake --build build-homebrew --target uninstall
 ```
 
 Use `build-macports` instead when that was the selected build. Unload and
-remove a launchd plist separately if you installed one. `macha.yaml`, keys,
+remove a launchd plist separately if you installed one. `config.yaml`, keys,
 state, cache, spool, mounts and media data are intentionally retained.
 
 ## Package references

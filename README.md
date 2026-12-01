@@ -145,14 +145,14 @@ sudo cmake --install build
 
 On Linux this installs the executables, the private `libmacha_core` library
 and plugins under `lib/macha`, a `macha.service` unit, the documentation and an
-initial `/etc/macha/macha.yaml` - copied from
+initial `/etc/macha/config.yaml` - copied from
 [`macha.yaml.example`](macha.yaml.example) only when no configuration exists,
 so upgrades never overwrite operator changes. Edit it, create the cluster
 key, an empty `state_path`, the node's key custody (`dannan-custody`, sealed
 as a systemd credential) and an empty directory for each DATA backend, then
 start the service ([Linux](docs/install-linux.md) has the details). Uninstall
 (`sudo cmake --build build --target uninstall`) deliberately preserves
-`macha.yaml`, keys, state, cache, spool, mounts and media data.
+`config.yaml`, keys, state, cache, spool, mounts and media data.
 
 ## Documentation
 

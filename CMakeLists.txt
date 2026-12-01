@@ -145,6 +145,8 @@ else()
     set(MACHA_INSTALL_SYSTEMD_DEFAULT OFF)
 endif()
 option(MACHA_INSTALL_SYSTEMD "Install the systemd service unit" ${MACHA_INSTALL_SYSTEMD_DEFAULT})
+# The account the systemd unit runs Macha as; the package creates it (packaging/macha.sysusers).
+set(MACHA_SERVICE_USER "macha" CACHE STRING "The user and group the systemd unit runs Macha as")
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
@@ -365,6 +367,9 @@ if(MACHA_ENABLE_BOOKS)
         src/catalogue/mobi_metadata.cpp
         src/catalogue/book_conversion.cpp)
     target_compile_definitions(macha_core PUBLIC MACHA_HAVE_BOOKS=1)
+# Where a package installs the web client; served when web.root is not set and it exists.
+target_compile_definitions(macha_core PRIVATE
+    MACHA_PACKAGED_WEB_ROOT="${CMAKE_INSTALL_FULL_DATADIR}/macha/dashboard")
     message(STATUS "Book support enabled")
 else()
     message(STATUS "Book support disabled (MACHA_ENABLE_BOOKS=OFF)")
@@ -802,7 +807,7 @@ endfunction()
 macha_full_install_path(MACHA_INSTALL_BINDIR "${CMAKE_INSTALL_BINDIR}")
 macha_full_install_path(MACHA_CONFIG_DIR "${MACHA_CONFIG_INSTALL_DIR}")
 macha_full_install_path(MACHA_SYSTEMD_UNIT_DIR "${MACHA_SYSTEMD_UNIT_INSTALL_DIR}")
-set(MACHA_CONFIG_FILE "${MACHA_CONFIG_DIR}/macha.yaml")
+set(MACHA_CONFIG_FILE "${MACHA_CONFIG_DIR}/config.yaml")
 set(MACHA_CONFIG_EXAMPLE "${MACHA_CONFIG_DIR}/macha.yaml.example")
 
 if(TARGET macha)
@@ -837,6 +842,9 @@ if(MACHA_INSTALL_SYSTEMD)
                    ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha.service @ONLY)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha.service
             DESTINATION ${MACHA_SYSTEMD_UNIT_INSTALL_DIR})
+    # The service's user, made by systemd-sysusers (a package's postinst runs it).
+    install(FILES packaging/macha.sysusers
+            DESTINATION lib/sysusers.d RENAME macha.conf)
 endif()
 
 install(FILES macha.yaml.example

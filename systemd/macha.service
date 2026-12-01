@@ -7,6 +7,14 @@ ConditionPathExists=@MACHA_CONFIG_FILE@
 
 [Service]
 Type=simple
+User=@MACHA_SERVICE_USER@
+Group=@MACHA_SERVICE_USER@
+# /var/lib/macha, made and owned by the service's user.
+StateDirectory=macha
+StateDirectoryMode=0750
+# The one privilege it needs: to keep fuse.mount_path immutable while nothing is mounted there.
+# No NoNewPrivileges: mounting as a user goes through the setuid fusermount3.
+AmbientCapabilities=CAP_LINUX_IMMUTABLE
 ExecStart=@MACHA_INSTALL_BINDIR@/macha --config @MACHA_CONFIG_FILE@
 Restart=on-failure
 RestartSec=3

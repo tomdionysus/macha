@@ -166,8 +166,9 @@ With the `/usr` prefix, this installs:
 - `/usr/lib/macha/plugins/libmacha-fuse.so` (when FUSE 3 was found)
 - `/usr/lib/macha/plugins/libmacha-torrent.so` (when libtorrent was found)
 - `/usr/lib/systemd/system/macha.service`
+- `/usr/lib/sysusers.d/macha.conf` (the `macha` service user)
 - `/etc/macha/macha.yaml.example`
-- `/etc/macha/macha.yaml` (copied from the example only if absent)
+- `/etc/macha/config.yaml` (copied from the example only if absent)
 - documentation under `/usr/share/doc/macha`
 
 `libmacha_core` and the plugin directory are part of the deployment, not
@@ -176,9 +177,9 @@ running against the old core, or without the capabilities whose plugins were
 not copied. See [Subsystem plugins](operations.md#subsystem-plugins).
 
 The installer prints the actual configuration and service paths. An existing
-`macha.yaml` is always preserved during reinstall or upgrade.
+`config.yaml` is always preserved during reinstall or upgrade.
 
-Edit `/etc/macha/macha.yaml` for this node. In particular, set its advertised
+Edit `/etc/macha/config.yaml` for this node. In particular, set its advertised
 address, storage paths, capacities and bootstrap peers; on the first node of
 a new cluster, remove the sample `bootstrap` list, since only a node with no
 bootstrap peers founds the cluster. Keep node-local paths and addresses
@@ -208,7 +209,7 @@ sudo systemd-run --wait --pipe -p LoadCredentialEncrypted=macha-custody \
   dannan-custody show --state /var/lib/macha --credential macha-custody
 ```
 
-Name the credential in `macha.yaml`:
+Name the credential in `config.yaml`:
 
 ```yaml
 custody:
@@ -227,6 +228,26 @@ because it is not empty (an ext4 root holds `lost+found`), and the backend
 stays offline. Storage directories are deliberately not auto-created: a disk
 that failed to mount must not silently become a directory on the root
 filesystem. See [Configuration](configuration.md) for the complete schema.
+
+**The service runs as the `macha` user**, never root. The install puts its
+definition in `/usr/lib/sysusers.d/macha.conf` (the user, in the `fuse` group);
+make it once, then give it what it uses. The Debian package does the first step
+itself.
+
+```bash
+sudo systemd-sysusers macha.conf
+sudo chown -R macha:macha /var/lib/macha        # state_path, after custody is made
+sudo chown macha:macha /mnt/disk1/data          # each DATA backend path
+sudo chown macha:macha /srv/media               # fuse.mount_path
+sudo chgrp macha /etc/macha.key && sudo chmod 640 /etc/macha.key
+```
+
+Give it the ingest `source_roots` and staging path the same way. The unit makes
+`/var/lib/macha` (its `StateDirectory`) and grants Macha one privilege,
+`CAP_LINUX_IMMUTABLE`, for the mount point below. With `fuse.allow_other: true`
+(other users may read the mount), add `user_allow_other` to `/etc/fuse.conf`:
+Macha does not edit that file, and without the line it refuses to mount, naming
+it, while the rest of the node keeps serving.
 
 On start Macha makes `fuse.mount_path` immutable (`chattr +i`) while no mount
 is present, and the flag stays set after it stops. Anything that writes into
@@ -299,7 +320,7 @@ sudo systemctl daemon-reload
 
 Uninstall removes the installed programs, libraries, plugins, systemd unit,
 `macha.yaml.example` and documentation, but deliberately preserves
-`macha.yaml`, keys, state,
+`config.yaml`, keys, state,
 cache, spool, mounts and media data.
 
 ## Distribution package references

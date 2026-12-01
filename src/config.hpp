@@ -554,6 +554,14 @@ struct WebConfig {
     std::string index{"index.html"};
 };
 
+// web.root when the configuration names none: `packaged`, where a package installs the web
+// client, if that directory exists. A node with neither serves no web client.
+inline void apply_packaged_web_root(WebConfig& web, const std::filesystem::path& packaged) {
+    std::error_code ec;
+    if (web.root.empty() && !packaged.empty() && std::filesystem::is_directory(packaged, ec))
+        web.root = packaged;
+}
+
 struct RuntimeConfig {
     // Caps glibc arenas so short-lived codec threads cannot ratchet retained memory.
     size_t glibc_arena_max{4};

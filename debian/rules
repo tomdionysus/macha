@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The CMake install rules say where everything goes; macha.install takes it.
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@ --buildsystem=cmake --builddirectory=debian/build
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DMACHA_INSTALL_SYSTEMD=ON \
+		-DMACHA_SERVICE_USER=macha
+
+# The suites run on the build machines at the release gate, under sanitizers too; a package
+# build that reran them would take hours on a Pi. DEB_BUILD_OPTIONS=nocheck is the default.
+override_dh_auto_test:
+
+# The private libraries in /usr/lib/macha are found by their RUNPATH; dh_shlibdeps is told
+# where they are so it does not look for a package that provides them.
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(CURDIR)/debian/macha/usr/lib/macha
+
+# The packaged configuration is an example, so the service is installed disabled and not
+# started. An upgrade restarts it if it is enabled or running.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable

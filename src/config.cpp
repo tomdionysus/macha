@@ -891,6 +891,14 @@ void parse_web(const ConfigNode& root, Config& c) {
         throw std::runtime_error("web.index must be a file name inside web.root");
 }
 
+void apply_web_root_default(Config& c) {
+#ifdef MACHA_PACKAGED_WEB_ROOT
+    apply_packaged_web_root(c.web, MACHA_PACKAGED_WEB_ROOT);
+#else
+    (void)c;
+#endif
+}
+
 void parse_custody(const ConfigNode& root, Config& c) {
     auto custody = root["custody"];
     if (!custody)
@@ -1087,6 +1095,7 @@ Config load_yaml_config(const std::filesystem::path& path) {
     parse_runtime(root, c);
     parse_session(root, c);
     parse_web(root, c);
+    apply_web_root_default(c);
     parse_custody(root, c);
 
     if (auto bootstrap = root["bootstrap"]) {
