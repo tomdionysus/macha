@@ -343,8 +343,9 @@ void dumpValue(std::string& out, const Json& value) {
         const double number = value.asNumber();
         if (!std::isfinite(number))
             throw JsonError("cannot encode non-finite JSON number");
+        // -0.0 as 0: written "-0" it would read back as the integer 0.
         std::ostringstream ss;
-        ss << std::setprecision(17) << number;
+        ss << std::setprecision(17) << (number == 0.0 ? 0.0 : number);
         out += ss.str();
         return;
     }

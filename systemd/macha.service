@@ -7,6 +7,14 @@ ConditionPathExists=@MACHA_CONFIG_FILE@
 
 [Service]
 Type=simple
+User=@MACHA_SERVICE_USER@
+Group=@MACHA_SERVICE_USER@
+# /var/lib/macha, made and owned by the service's user.
+StateDirectory=macha
+StateDirectoryMode=0750
+# The one privilege it needs: to keep fuse.mount_path immutable while nothing is mounted there.
+# No NoNewPrivileges: mounting as a user goes through the setuid fusermount3.
+AmbientCapabilities=CAP_LINUX_IMMUTABLE
 ExecStart=@MACHA_INSTALL_BINDIR@/macha --config @MACHA_CONFIG_FILE@
 Restart=on-failure
 RestartSec=3
@@ -14,6 +22,9 @@ KillSignal=SIGTERM
 TimeoutStopSec=60
 LimitNOFILE=65536
 UMask=0027
+# The root sealing the node's key custody, read from /etc/credstore.encrypted/macha-custody (or the other
+# credstore directories). Named without a path, so a node with no such credential still starts and says why.
+LoadCredentialEncrypted=macha-custody
 
 [Install]
 WantedBy=multi-user.target

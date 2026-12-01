@@ -5,7 +5,7 @@
 #include "contract/thread_safety.hpp"
 
 #include "auth/accounts.hpp"
-#include "cluster/distributed_store.hpp"
+#include "dagda/node.h"
 #include "fuse/fuse_frontend.hpp"
 #include "http/http.hpp"
 #include "metadata/metadata_manager.hpp"
@@ -32,18 +32,20 @@ struct StatusSources {
     const MaintenancePort* maintenance{};
     const SubsystemRegistry* registry{};
     const HttpServer* http{};
+    // The metadata replica's figures, once local state has recovered.
     LocalState* local{};
     MetadataView* metadata{};
     const SubsystemSupervisor* subsystems{};
-    const DistributedStore* store{};
+    // The store node's figures (its pool, repair, prompt replication and
+    // admission), once its store is open.
+    dagda::Node* store_node{};
 };
 
 // Reads the node it is built with; everything else arrives per request.
 class ClusterStatusService {
     NodeRuntime& node_;
     Accounts& accounts_;
-    const ActivityClocks& activity_;
-    const DataResourceArbiter& data_resources_;
+    std::function<std::chrono::milliseconds()> viewer_idle_for_;
     const RetainedMemoryLedger& retained_memory_;
     std::jthread persistence_;
     // Guards nothing; the observation thread waits on it.
@@ -62,7 +64,10 @@ class ClusterStatusService {
     HttpResponse connectivity_check(const std::optional<NodeId>& only);
 
   public:
-    ClusterStatusService(NodeRuntime&, Accounts&, const ActivityClocks&, const DataResourceArbiter&,
+    // `viewer_idle_for`: how long since a viewer was last present, on the clock the store
+    // and admission read.
+    ClusterStatusService(NodeRuntime&, Accounts&,
+                         std::function<std::chrono::milliseconds()> viewer_idle_for,
                          const RetainedMemoryLedger&);
     ~ClusterStatusService();
     void start();

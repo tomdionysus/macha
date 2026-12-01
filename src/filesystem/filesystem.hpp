@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "cluster/data_work.hpp"
-#include "cluster/distributed_store.hpp"
 #include "cluster/membership.hpp"
+#include "contract/retention_class.hpp"
 #include "contract/thread_safety.hpp"
-#include "ledger/object_trie.hpp"
+#include "dagda/context.h"
+#include "dagda/ledger/object_trie.h"
+#include "dagda/ledger/reference_counts.h"
 #include "metadata/metadata_manager.hpp"
 #include "metadata/metadata_server.hpp"
 #include "metadata/namespace_control_store.hpp"
@@ -42,8 +44,8 @@ class FsStaleBasis final : public FsError {
   public:
     explicit FsStaleBasis(const std::string& s) : FsError(EAGAIN, s) {}
 };
-// StorageUnavailable as the filesystem reports it: EIO to a caller that reads
-// only the code; a writer that can wait catches this.
+// No node present could take the bytes (a write that landed nowhere): EIO to
+// a caller that reads only the code; a writer that can wait catches this.
 class FsStorageUnavailable final : public FsError {
   public:
     explicit FsStorageUnavailable(const std::string& s) : FsError(EIO, s) {}
@@ -54,8 +56,8 @@ class PlaybackTracker;
 // What a namespace tree refers to, frozen at one root: its DATA extents and
 // the tree's own nodes (control objects). A record's value is its count.
 struct NamespaceReferences {
-    ObjectTrie::Snapshot extents;
-    ObjectTrie::Snapshot nodes;
+    dagda::ledger::ObjectTrie::Snapshot extents;
+    dagda::ledger::ObjectTrie::Snapshot nodes;
 };
 
 // The same, listed: each sorted and distinct.
@@ -67,8 +69,8 @@ struct NamespaceListing {
 struct MaintenanceObjects {
     // What the namespace refers to at `metadata_generation`: its DATA
     // extents and the tree's own nodes (empty for an inline namespace).
-    ObjectTrie::Snapshot referenced_extents;
-    ObjectTrie::Snapshot referenced_nodes;
+    dagda::ledger::ObjectTrie::Snapshot referenced_extents;
+    dagda::ledger::ObjectTrie::Snapshot referenced_nodes;
     // The extents of unresolved conflict alternatives, sorted and distinct:
     // live until resolved.
     std::vector<ObjectId> conflict_live;
@@ -142,7 +144,7 @@ struct FilesystemNamespaceBatchResult {
 };
 
 class ReadHandle {
-    DistributedStore& s_;
+    dagda::Context& c_;
     // e_, playback_ and playback_session_ are fixed at construction.
     const FsEntry e_;
     PlaybackTracker* const playback_{};
@@ -152,16 +154,19 @@ class ReadHandle {
     IoMutex m_;
     uint64_t last_ MACHA_GUARDED_BY(m_){};
     size_t cached_index_ MACHA_GUARDED_BY(m_){static_cast<size_t>(-1)};
-    DistributedStore::ObjectData cached_extent_ MACHA_GUARDED_BY(m_);
-    const Bytes& extent(size_t, Clock::time_point, std::atomic_bool*) MACHA_REQUIRES(m_);
+    // The store's own buffer, shared: kept until the next extent is wanted.
+    dagda::store::ObjectData cached_extent_ MACHA_GUARDED_BY(m_);
+    const Bytes& extent(size_t, Clock::time_point, const std::shared_ptr<std::atomic_bool>&)
+        MACHA_REQUIRES(m_);
 
   public:
-    ReadHandle(DistributedStore&, FsEntry, PlaybackTracker* = nullptr, std::string path = {},
+    ReadHandle(dagda::Context&, FsEntry, PlaybackTracker* = nullptr, std::string path = {},
                FrameType frame_type = FrameType::read_ahead);
     ~ReadHandle();
-    void promote(FrameType) noexcept;
+    // Copies into `out` on the caller's thread, before returning. `cancelled` is co-owned
+    // with the store, which may check it after a read has returned.
     size_t read(uint64_t, std::span<uint8_t>, Clock::time_point deadline = {},
-                std::atomic_bool* cancelled = nullptr);
+                const std::shared_ptr<std::atomic_bool>& cancelled = {});
 };
 enum class WriteDurability : uint8_t {
     immediate,
@@ -262,10 +267,23 @@ class WriteHandle final : public PublicationWriter {
     const bool cache_puts_{};
     const WriteDurability durability_{WriteDurability::immediate};
     const DataWorkContext work_context_{};
-    DistributedStore::DurabilityBatch durability_batch_ MACHA_GUARDED_BY(m_);
+    // A deferred extent and the ticket its barrier is asked through.
+    struct Durability {
+        ObjectId id;
+        dagda::Ticket ticket;
+    };
+    std::vector<Durability> deferred_extents_ MACHA_GUARDED_BY(m_);
+    // One wait over the extents' tickets. `lost`: copies a barrier refused for
+    // good (BarrierLoss) or tickets the store forgot, to be put again;
+    // `unmet`: anything else short of its level, a transient failure.
+    struct DurabilityOutcome {
+        bool unmet{};
+        std::vector<Durability> extents;
+    };
+    DurabilityOutcome await_durability(const std::vector<Durability>& extents) MACHA_REQUIRES(m_);
     struct StagedExtentResult {
         ExtentRef extent;
-        DistributedStore::DurabilityBatch durability;
+        dagda::Ticket ticket;
         std::chrono::milliseconds elapsed{};
     };
     struct PendingExtent {
@@ -395,7 +413,11 @@ class FileSystem final : public PublicationTarget {
     LocalState& local_;
     MetadataServer& metadata_server_;
     RetainedMemoryLedger& retained_memory_;
-    DistributedStore& s_;
+    // The store, through the contract Macha's code calls.
+    dagda::Context& context_;
+    // The namespace's reference counts, the store node's: the census is their
+    // single owner, on the maintenance thread.
+    dagda::ledger::ReferenceCounts& references_;
     MetadataView& m_;
     PlaybackTracker* playback_{};
     // Held across open_write()'s path resolution and getattr, and the rename
@@ -421,8 +443,19 @@ class FileSystem final : public PublicationTarget {
     void apply_namespace_batch_to(QueuedNamespaceBatch&, NamespaceWorkingSet&, MetadataSnapshot&,
                                   MetadataDelta&);
     // Cooperative cancellation of mount I/O at shutdown; extent transfers carry
-    // it into DistributedStore.
-    std::atomic_bool io_cancelled_{};
+    // it into the store.
+    // Co-owned with the store's reads, which may check it after a call returns.
+    std::shared_ptr<std::atomic_bool> io_cancelled_ = std::make_shared<std::atomic_bool>(false);
+    // One extent `id` through the Context under the mount's cancel: deferred
+    // for a publication generation, else at once; `budget` carries a
+    // no-progress budget and its counter when set. Failures are FsErrors
+    // (EINTR cancelled, FsStorageUnavailable when no node took it); the
+    // ticket is a deferred write's, for the barrier.
+    dagda::Ticket put_extent(const ObjectId& id, std::span<const uint8_t> bytes, bool deferred,
+                             FrameType frame, const DataWorkContext* budget);
+    // An existing extent through the Context, under the mount's cancel and no
+    // deadline: null when it could not be read.
+    dagda::store::ObjectData get_extent(const ObjectId& id, size_t stripe, FrameType frame);
     // Fixed process-lifetime executor for publication extents: a thread per
     // extent makes glibc's per-thread arenas retain gigabytes. The queue holds
     // two tasks per worker, matching the default per-publication pipeline.
@@ -441,7 +474,9 @@ class FileSystem final : public PublicationTarget {
     // into the manifest, a handle committing): the only events that can end a
     // retained-memory admission wait. Admitted quanta must not count, or a
     // failing node re-arms every no-progress deadline and never parks.
-    std::atomic_uint64_t write_progress_{};
+    // Co-owned with the store writes that read it as their progress.
+    std::shared_ptr<std::atomic_uint64_t> write_progress_ =
+        std::make_shared<std::atomic_uint64_t>(0);
     std::vector<std::jthread> extent_workers_ MACHA_GUARDED_BY(extent_tasks_mutex_);
     void extent_worker(const std::stop_token&);
     std::future<WriteHandle::StagedExtentResult>
@@ -516,7 +551,8 @@ class FileSystem final : public PublicationTarget {
     remove_abandoned_write_files(const std::filesystem::path& state_path, const NodeId& node);
     // Clears this node's abandoned write files first.
     FileSystem(const Config&, NodeId, const Membership&, LocalState&, MetadataServer&,
-               DistributedStore&, MetadataView&, RetainedMemoryLedger&, PlaybackTracker* = nullptr);
+               dagda::Context&, dagda::ledger::ReferenceCounts&, MetadataView&,
+               RetainedMemoryLedger&, PlaybackTracker* = nullptr);
     FsEntry getattr(const std::string&);
     std::vector<std::pair<std::string, FsEntry>> readdir(const std::string&);
     void mkdir(const std::string&, uint32_t, uint32_t, uint32_t);
@@ -556,17 +592,17 @@ class FileSystem final : public PublicationTarget {
     // Every path in this node's own head whose content is `id`, in order. From
     // the index.
     std::vector<std::string> media_paths(std::string_view id);
-    std::shared_ptr<WriteHandle> open_write(const std::string&, bool, bool cache_puts = false,
-                                            WriteDurability = WriteDurability::immediate,
-                                            uint64_t publication_pipeline_bytes = 0,
-                                            DataWorkContext work_context = DataWorkContext{});
+    std::shared_ptr<WriteHandle>
+    open_write(const std::string&, bool, bool cache_puts = false,
+               WriteDurability = WriteDurability::immediate,
+               uint64_t publication_pipeline_bytes = 0,
+               const DataWorkContext& work_context = DataWorkContext{});
     // open_write() for a publication generation, never truncating.
     uint64_t reachability_epoch() const noexcept override;
     std::shared_ptr<PublicationWriter> open_publication(const std::string& path, bool cache_puts,
                                                         uint64_t pipeline_bytes,
                                                         DataWorkContext work_context) override;
     std::optional<uint64_t> active_write_size(const std::string&);
-    std::vector<WriteHandleDiagnostics> active_write_diagnostics(const std::string&);
     // `stale_basis_is_replayable`: a mismatched basis is ESTALE, not EAGAIN. A
     // publication writer's basis is then permanently wrong, so the generation
     // must be replayed from the spool against a fresh writer. Foreground
@@ -575,9 +611,17 @@ class FileSystem final : public PublicationTarget {
                      FsEntry*, std::optional<int64_t> mtime_override = {},
                      bool stale_basis_is_replayable = false);
     std::pair<uint64_t, uint64_t> logical_capacity() const;
-    MetadataSnapshot local_snapshot() const;
     MetadataSnapshotView local_snapshot_view();
     std::optional<MetadataSnapshotView> available_snapshot_view() const;
+    // The latest mutation this node authored and accepted: a view lacking it
+    // is behind this node's own writes.
+    std::optional<MetadataDot> own_latest_mutation() const {
+        return local_.replica().author_accepted();
+    }
+    // Whether this node holds several heads to read, so a fold is coming.
+    bool metadata_fold_pending() const {
+        return local_.replica().usable_head_identities().size() > 1;
+    }
     uint64_t available_snapshot_generation() const noexcept {
         return m_.current_generation();
     }
@@ -604,36 +648,36 @@ class FileSystem final : public PublicationTarget {
     // What the namespace of `snapshot` refers to, from the counts brought to
     // its tree. None for a namespace that is not a tree.
     std::optional<NamespaceReferences> namespace_references(const MetadataSnapshot& snapshot);
-    DistributedStore& store() {
-        return s_;
+    dagda::Context& context() {
+        return context_;
     }
     // Read-only view of the namespace tree nodes. Cheap, so made per call
     // rather than cached, which also prevents writing through it.
     ControlNamespaceNodeStore namespace_nodes() {
-        return ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+        return ControlNamespaceNodeStore::for_reading(context_);
     }
     void note_interactive_activity(uint64_t bytes = 0) {
-        s_.interactive_activity(bytes);
+        context_.activity().note(FrameType::read_ahead, bytes);
     }
     void note_foreground_activity(uint64_t bytes = 0) {
-        s_.foreground_activity(bytes);
+        context_.activity().note(FrameType::foreground, bytes);
     }
     std::chrono::milliseconds idle_for(WorkClass work_class) const {
-        return s_.idle_for(work_class);
+        return context_.activity().idle_for(work_class);
     }
     void reset_io_cancellation() {
-        io_cancelled_.store(false, std::memory_order_relaxed);
+        io_cancelled_->store(false, std::memory_order_relaxed);
     }
     void request_io_cancellation() {
-        io_cancelled_.store(true, std::memory_order_relaxed);
+        io_cancelled_->store(true, std::memory_order_relaxed);
         extent_tasks_cv_.notify_all();
     }
     bool io_cancellation_requested() const {
-        return io_cancelled_.load(std::memory_order_relaxed);
+        return io_cancelled_->load(std::memory_order_relaxed);
     }
     ExtentExecutorDiagnostics extent_executor_diagnostics() const;
     std::atomic_bool* io_cancellation_flag() {
-        return &io_cancelled_;
+        return io_cancelled_.get();
     }
     const Config& config() const {
         return config_;
@@ -646,11 +690,11 @@ class FileSystem final : public PublicationTarget {
     }
     // Process-wide: memory one writer releases can admit another, so any
     // writer's progress re-arms every no-progress window.
-    const std::atomic_uint64_t& write_progress() const noexcept {
+    std::shared_ptr<const std::atomic_uint64_t> write_progress() const noexcept {
         return write_progress_;
     }
     void note_write_progress() noexcept {
-        write_progress_.fetch_add(1, std::memory_order_relaxed);
+        write_progress_->fetch_add(1, std::memory_order_relaxed);
     }
 };
 

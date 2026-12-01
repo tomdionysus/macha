@@ -5,10 +5,8 @@
 #include "catalogue/catalogue_hints.hpp"
 #include "catalogue/media_catalogue.hpp"
 #include "cluster/cluster.hpp"
-#include "cluster/distributed_store.hpp"
 #include "cluster/net.hpp"
 #include "cluster/placement.hpp"
-#include "cluster/replica_selector.hpp"
 #include "codec.hpp"
 #include "config.hpp"
 #include "crypto.hpp"
@@ -26,9 +24,6 @@
 #include "metadata/metadata.hpp"
 #include "metadata/metadata_manager.hpp"
 #include "service/service.hpp"
-#include "storage/local_store.hpp"
-#include "storage/persistent_cache.hpp"
-#include "storage/storage_pool.hpp"
 #include "test_framework.hpp"
 #include "test_support.hpp"
 #include "torrent/torrent.hpp"
@@ -108,10 +103,15 @@ class ConcurrentCapturingLogger final : public Logger {
 class FakeMediaEngineSession final : public MediaEngineSession {
     bool running_{true};
     std::shared_ptr<MediaSegmentStore> segments_;
+    std::optional<MediaTimeline> timeline_;
 
   public:
-    explicit FakeMediaEngineSession(std::shared_ptr<MediaSegmentStore> segments)
-        : segments_(std::move(segments)) {}
+    explicit FakeMediaEngineSession(std::shared_ptr<MediaSegmentStore> segments,
+                                    std::optional<MediaTimeline> timeline = std::nullopt)
+        : segments_(std::move(segments)), timeline_(std::move(timeline)) {}
+    std::optional<MediaTimeline> timeline() const override {
+        return timeline_;
+    }
     bool running() const override {
         return running_;
     }
@@ -136,6 +136,7 @@ class FakeMediaEngineSession final : public MediaEngineSession {
 class FakeMediaEngine : public MediaEngine {
     mutable std::mutex mutex_;
     std::vector<PlaybackPlan> started_plans_;
+    std::vector<HlsVodPlan> started_vod_plans_;
     std::atomic_uint probes_{};
     std::atomic_uint vod_prepares_{};
     std::atomic_uint subtitle_segments_{};
@@ -173,6 +174,11 @@ class FakeMediaEngine : public MediaEngine {
         vod.source_duration_seconds = duration_seconds;
         vod.seek_segment_seconds = segment;
         vod.reusable_seek = true;
+        // Copied video always carries the source's keyframe index, as from the real
+        // engine; one a second keeps whole-second seeks exact.
+        if (plan.video == MediaTransform::copy)
+            for (double seconds = 0.0; seconds < duration_seconds; seconds += 1.0)
+                vod.video_random_access_points.push_back(seconds);
         double left = duration_seconds - plan.seek.count() / 1000.0;
         while (left > segment + 0.001) {
             vod.segment_durations.push_back(segment);
@@ -188,19 +194,24 @@ class FakeMediaEngine : public MediaEngine {
         {
             std::lock_guard lock(mutex_);
             started_plans_.push_back(vod_plan.playback);
+            started_vod_plans_.push_back(vod_plan);
         }
-        auto store =
-            std::make_shared<MediaSegmentStore>(max_ahead_segments, memory_limit, spill_directory,
-                                                segment_duration, vod_plan.segment_durations);
+        auto store = std::make_shared<MediaSegmentStore>(
+            max_ahead_segments, memory_limit, spill_directory, segment_duration,
+            vod_plan.segment_durations, vod_plan.playback.container, steady_time_source(),
+            vod_plan.resume_segment);
         Bytes init{'i', 'n', 'i', 't'};
         Bytes segment{'s', 'e', 'g', 'm', 'e', 'n', 't'};
         REQUIRE(store->publish_init(std::move(init)));
         REQUIRE(store->publish_segment(std::move(segment), 4.0));
         // A sequential VOD producer: the playlist comes from the duration plan
-        // and only the first fragment exists at startup. Not marked finished:
-        // MediaSegmentStore would treat one fragment of a longer plan as a
-        // truncated pipeline.
-        return std::make_unique<FakeMediaEngineSession>(std::move(store));
+        // and only the first fragment (or a resume's) exists at startup. Not
+        // marked finished: MediaSegmentStore would treat one fragment of a
+        // longer plan as a truncated pipeline. A fresh generation's timeline
+        // shift is a fixed fake; a resume keeps its generation's.
+        return std::make_unique<FakeMediaEngineSession>(
+            std::move(store),
+            vod_plan.resume_segment ? vod_plan.resume_timeline : MediaTimeline{83'333, {0, 4'000}});
     }
     std::string extract_webvtt_segment(const MediaSource&, int,
                                        std::chrono::milliseconds range_start,
@@ -215,6 +226,10 @@ class FakeMediaEngine : public MediaEngine {
     std::vector<PlaybackPlan> started_plans() const {
         std::lock_guard lock(mutex_);
         return started_plans_;
+    }
+    std::vector<HlsVodPlan> started_vod_plans() const {
+        std::lock_guard lock(mutex_);
+        return started_vod_plans_;
     }
     unsigned probes() const {
         return probes_.load();
@@ -746,6 +761,8 @@ inline HttpReply http_request(uint16_t port, std::string_view method, std::strin
 // always admitted, as with no viewer. Starts released.
 class HeldLoaderAdmission final : public LoaderAdmission {
     std::atomic_bool held_{};
+    // Namespace publication alone, held apart from data.
+    std::atomic_bool namespace_held_{};
     Mutex wake_mutex_;
     std::function<void()> wake_ MACHA_GUARDED_BY(wake_mutex_);
 
@@ -767,12 +784,20 @@ class HeldLoaderAdmission final : public LoaderAdmission {
     void release() {
         set(false);
     }
+    void hold_namespace() {
+        namespace_held_.store(true, std::memory_order_release);
+    }
+    void release_namespace() {
+        namespace_held_.store(false, std::memory_order_release);
+        set(held_.load(std::memory_order_acquire));
+    }
 
     bool can_start(TimePoint) override {
         return !held_.load(std::memory_order_acquire);
     }
     bool namespace_can_start(TimePoint) override {
-        return !held_.load(std::memory_order_acquire);
+        return !held_.load(std::memory_order_acquire) &&
+               !namespace_held_.load(std::memory_order_acquire);
     }
     void started(TimePoint, bool) override {}
     void service_started(TimePoint) override {}

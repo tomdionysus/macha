@@ -7,6 +7,7 @@
 #include "log.hpp"
 #include "macha_version.hpp"
 #include "metadata/namespace_control_store.hpp"
+#include "process_allocator.hpp"
 #include "startup_progress.hpp"
 #include "supervised.hpp"
 #include <algorithm>
@@ -23,6 +24,27 @@
 #include <thread>
 
 namespace macha {
+namespace {
+
+// The store node over `node`'s Dannan node: registers the store's message types and
+// declares its planes; opens nothing. Its maintenance steps run on the pass's clock,
+// which a trace fixture moves by hand, and tell their decisions to the pass's trace.
+std::unique_ptr<dagda::Node> make_store_node(NodeRuntime& node, const ClusterKeys& keys,
+                                             MaintenanceClock& clock,
+                                             const MaintenanceTraceHook& trace,
+                                             std::chrono::milliseconds durability_batch_window,
+                                             const LocalState::StageHook& stage_hook) {
+    auto options =
+        store_node_options(node.config(), keys, node.hosts_extents(), durability_batch_window);
+    // Its planes' recovery stages, in Macha's names, through the root's hook.
+    options.startup_stage = stage_hook;
+    options.maintenance.time = &clock;
+    options.maintenance.wall = &clock;
+    options.maintenance.trace = trace;
+    return std::make_unique<dagda::Node>(node.node(), std::move(options), dagda::Node::OpenLater{});
+}
+
+} // namespace
 
 Service::Service(const Config& config, ClusterKeys keys,
                  std::chrono::milliseconds durability_batch_window,
@@ -32,21 +54,24 @@ Service::Service(const Config& config, ClusterKeys keys,
     : clock_(instruments.clock ? std::move(instruments.clock)
                                : std::make_shared<SystemMaintenanceClock>()),
       maintenance_trace_(std::move(instruments.trace)),
-      lifecycle_(std::move(instruments.lifecycle)), state_lock_(config.state_path),
-      identity_(config.state_path, keys), recovery_stage_hook_(startup_stage_hook),
+      lifecycle_(std::move(instruments.lifecycle)), recovery_stage_hook_(startup_stage_hook),
       durability_batch_window_(durability_batch_window), books_(config),
-      node_(config, identity_, progress_, books_.transcode_rates, routes_, books_.events,
+      node_(config, keys, progress_, books_.transcode_rates, routes_,
             std::move(startup_stage_hook)),
-      resources_(node_.config(), books_, node_.node().memory(),
-                 [clock = clock_] { return clock->now(); }),
-      accounts_(node_.config(), identity_, node_, resources_.events, routes_),
-      cluster_status_(node_, accounts_, resources_.activity, resources_.data, resources_.memory),
+      store_node_(make_store_node(node_, keys, *clock_, maintenance_trace_, durability_batch_window,
+                                  recovery_stage_hook_)),
+      resources_(books_, node_.node().memory(), node_.events()),
+      accounts_(node_.config(), node_.identity(), node_, routes_),
+      cluster_status_(
+          node_, accounts_, [this] { return viewer_idle_for(); }, resources_.memory),
       session_api_(node_, accounts_), users_api_(node_, accounts_),
       web_(node_.config().web, node_.config().catalogue.api.compression),
       maintenance_stage_hook_(std::move(maintenance_stage_hook)),
       startup_stall_handler_(std::move(startup_stall_handler)) {
     if (instruments.call_fault)
         node_.set_call_fault(std::move(instruments.call_fault));
+    // The node holds the state path's lock from here.
+    books_.transcode_rates.open();
     if (node_.config().catalogue.api.enabled) {
         catalogue_http_ = std::make_unique<HttpServer>(
             node_.config().catalogue.api,
@@ -76,10 +101,15 @@ Service::Service(const Config& config, ClusterKeys keys,
                 if (path == prefix || (path.size() > prefix.size() && path.starts_with(prefix) &&
                                        path[prefix.size()] == '/'))
                     return WorkClass::control;
-            return WorkClass::viewer;
+            return WorkClass::foreground;
         });
-        catalogue_http_->set_activity(
-            [this](WorkClass work, uint64_t) { resources_.activity.note(work); });
+        // Every API request and draining body is a viewer present (law 2), on the clock the
+        // store, repair and DATA admission read: the store node's, which exists once its
+        // store is open. Nothing paces by it before then.
+        catalogue_http_->set_activity([this](WorkClass work, uint64_t) {
+            if (store_open_.load(std::memory_order_acquire))
+                store_node_->context().activity().note(work);
+        });
         // Liveness reads two atomics: answered by the reactor, so no worker,
         // on either lane, can delay it.
         catalogue_http_->set_inline_route("/api/v1/health", [this] { return health_response(); });
@@ -93,12 +123,14 @@ StatusSources Service::status_sources() {
     sources.maintenance = &maintenance_port_;
     sources.registry = &registry_;
     sources.http = catalogue_http_.get();
-    if (progress_.complete())
+    if (progress_.complete()) {
         sources.local = &local_->state();
+        // Opened before local state completes.
+        sources.store_node = store_node_.get();
+    }
     if (services_ready_.load(std::memory_order_acquire)) {
         sources.metadata = &services_->metadata();
         sources.subsystems = &services_->subsystems();
-        sources.store = &services_->store();
     }
     return sources;
 }
@@ -508,12 +540,30 @@ void Service::wait_services_ready() {
     std::_Exit(1);
 }
 
+std::chrono::milliseconds Service::viewer_idle_for() {
+    // The store node's clock exists once its store is open; before then no viewer is served.
+    if (!store_open_.load(std::memory_order_acquire))
+        return std::chrono::hours(24);
+    return store_node_->context().activity().idle_for(WorkClass::foreground);
+}
+
 void Service::initialise_services(const std::stop_token& stop) {
     try {
         try {
-            local_ = std::make_unique<LocalServices>(node_.config(), identity_, progress_,
-                                                     recovery_stage_hook_, stop, node_, resources_,
-                                                     routes_, durability_batch_window_);
+            note_lifecycle("open store");
+            store_node_->open_store();
+            store_open_.store(true, std::memory_order_release);
+            // The store's server writes the hosting advert, following the
+            // node's inbound answer from here.
+            node_.follow_hosts_extents([server = &store_node_->server()](bool hosts) {
+                server->set_hosts_extents(hosts);
+            });
+            node_.follow_control_storage([control = &store_node_->control()] {
+                return ControlStorageFigures{control->limit(), control->used()};
+            });
+            local_ = std::make_unique<LocalServices>(node_.config(), node_.identity(), progress_,
+                                                     recovery_stage_hook_, stop, node_,
+                                                     store_node_->context(), routes_);
         } catch (const RecoveryCancelled&) {
             return;
         }
@@ -526,8 +576,8 @@ void Service::initialise_services(const std::stop_token& stop) {
             return;
 
         auto services = std::make_unique<NodeServices>(
-            node_, resources_, local_->state(), local_->metadata(), routes_, registry_,
-            maintenance_port_,
+            node_, resources_, local_->state(), *store_node_, local_->metadata(), routes_,
+            registry_, maintenance_port_,
             NodeServicesInstruments{clock_, maintenance_trace_, maintenance_stage_hook_, lifecycle_,
                                     constructed_});
         if (stop.stop_requested())
@@ -622,6 +672,11 @@ void Service::stop() {
         }
         startup_.join();
     }
+    // Peers' requests reach the services and the store through the routes,
+    // which stay bound until their owners are destroyed: closed here, before
+    // anything a handler reaches stops.
+    note_lifecycle("close routes");
+    routes_.close();
     // The HTTP server routes requests into the services, so it stops before
     // them; Status reads them only through providers, detached first, and
     // stays until the node goes.
@@ -631,6 +686,11 @@ void Service::stop() {
     }
     if (services_)
         services_->stop();
+    // After everything that writes into the store, before the node beneath it.
+    note_lifecycle("stop store");
+    node_.follow_hosts_extents({});
+    node_.follow_control_storage({});
+    store_node_->stop();
     request_stop();
     note_lifecycle("stop status");
     cluster_status_.stop();
@@ -650,6 +710,12 @@ void Service::stop() {
 std::map<std::string, uint64_t> Service::observation_gauges() {
     std::map<std::string, uint64_t> gauges{{"rss_bytes", process_resident_bytes()},
                                            {"maintenance_wakeups", maintenance_wakeups()}};
+    if (const auto allocator = process_allocator_usage()) {
+        gauges["allocator_heap_bytes"] = allocator->heap_bytes;
+        gauges["allocator_mapped_bytes"] = allocator->mapped_bytes;
+        gauges["allocator_in_use_bytes"] = allocator->in_use_bytes;
+        gauges["allocator_free_bytes"] = allocator->free_bytes;
+    }
     if (services_ready_.load(std::memory_order_acquire) &&
         !observation_stopping_.load(std::memory_order_acquire))
         gauges.merge(services_->observation_gauges());

@@ -4,7 +4,8 @@
 // deterministic source longer than 90 seconds with non-zero starts, audio
 // priming and a seek. From the fragments actually published it measures where
 // each stream starts, how much media each carries, and whether they stay
-// together. It cannot measure pitch.
+// together. It cannot measure pitch. The same generated sources drive the
+// remux (stream copy) path and WebVTT extraction from a SubRip stream.
 
 #include "test_backend_support.hpp"
 
@@ -19,10 +20,13 @@ extern "C" {
 #include <libavutil/samplefmt.h>
 }
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +64,19 @@ constexpr double kTimelineDriftToleranceSeconds = 0.25;
 // How far apart the two streams may begin: a frame, not a one-sided offset.
 constexpr double kStartGapToleranceSeconds = 0.15;
 
+// Keyframe times with irregular gaps, several longer than kSegmentDuration, B-frames
+// alongside: the shape of a real encode that a one-second GOP hides.
+std::vector<double> irregular_keyframes(double seconds) {
+    static constexpr double kGaps[] = {1.0, 6.0, 2.0, 9.0, 1.5, 7.0, 3.0, 4.5, 8.0, 2.5};
+    std::vector<double> keyframes{0.0};
+    for (size_t i = 0;; ++i) {
+        const double next = keyframes.back() + kGaps[i % std::size(kGaps)];
+        if (next >= seconds)
+            return keyframes;
+        keyframes.push_back(next);
+    }
+}
+
 void require_av(int rc, const char* what) {
     if (rc < 0) {
         char message[AV_ERROR_MAX_STRING_SIZE] = {};
@@ -75,7 +92,47 @@ struct Synthesized {
     double duration_seconds{};
     int video_stream{-1};
     int audio_stream{-1};
+    int subtitle_stream{-1};
 };
+
+struct SubtitleCue {
+    int64_t start_ms{};
+    int64_t duration_ms{};
+    std::string text;
+};
+
+// What to generate. Cues, in start order, add a SubRip stream after audio.
+struct SourceShape {
+    double seconds{kSourceSeconds};
+    double audio_start_seconds{kAudioStartSeconds};
+    std::vector<SubtitleCue> cues;
+    // Keyframe times, in order, instead of one a second: irregular GOPs, some
+    // longer than the segment target, as real encodes have.
+    std::vector<double> keyframe_seconds;
+    // B-frames reorder decode against presentation, so the packet before a
+    // keyframe in decode order belongs to the previous GOP.
+    int b_frames{};
+    // Audio stored this far behind the video it accompanies, as many real files
+    // do; written without interleaving so the file keeps that order.
+    double audio_lag_seconds{};
+};
+
+void write_cue(AVFormatContext* out, AVStream* stream, const SubtitleCue& cue) {
+    AVPacket* packet = av_packet_alloc();
+    if (!packet)
+        throw std::runtime_error("allocate subtitle packet");
+    const std::unique_ptr<AVPacket, void (*)(AVPacket*)> guard(
+        packet, [](AVPacket* p) { av_packet_free(&p); });
+    require_av(av_new_packet(packet, static_cast<int>(cue.text.size())),
+               "allocate subtitle payload");
+    std::memcpy(packet->data, cue.text.data(), cue.text.size());
+    packet->stream_index = stream->index;
+    packet->pts = av_rescale_q(cue.start_ms, AVRational{1, 1000}, stream->time_base);
+    packet->dts = packet->pts;
+    packet->duration = av_rescale_q(cue.duration_ms, AVRational{1, 1000}, stream->time_base);
+    packet->flags |= AV_PKT_FLAG_KEY;
+    require_av(av_interleaved_write_frame(out, packet), "write subtitle packet");
+}
 
 struct EncoderContext {
     AVCodecContext* ctx{};
@@ -86,7 +143,8 @@ struct EncoderContext {
 
 // Drains one encoder into the muxer; a null frame flushes what it still holds
 // (for AAC, the priming tail).
-void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, AVFrame* frame) {
+void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, AVFrame* frame,
+                   bool interleave = true) {
     require_av(avcodec_send_frame(enc, frame), "send frame to source encoder");
     AVPacket* packet = av_packet_alloc();
     if (!packet)
@@ -101,7 +159,10 @@ void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, 
         }
         packet->stream_index = stream->index;
         av_packet_rescale_ts(packet, enc->time_base, stream->time_base);
-        const int written = av_interleaved_write_frame(out, packet);
+        // av_interleaved_write_frame takes the packet's reference, av_write_frame
+        // does not; unreferencing a blank packet is a no-op.
+        const int written =
+            interleave ? av_interleaved_write_frame(out, packet) : av_write_frame(out, packet);
         av_packet_unref(packet);
         if (written < 0) {
             av_packet_free(&packet);
@@ -111,7 +172,8 @@ void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, 
     av_packet_free(&packet);
 }
 
-Synthesized synthesize_source(const std::filesystem::path& path, const char* muxer = "matroska") {
+Synthesized synthesize_source(const std::filesystem::path& path, const char* muxer = "matroska",
+                              const SourceShape& shape = {}) {
     // mpeg4: in every ordinary build, and fast; the source codec is not under test.
     const auto* video_codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
     const auto* audio_codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
@@ -137,8 +199,10 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
     video.ctx->pix_fmt = AV_PIX_FMT_YUV420P;
     video.ctx->time_base = AVRational{1, kFrameRate};
     video.ctx->framerate = AVRational{kFrameRate, 1};
-    // A keyframe every second, so a seek can land past the start.
-    video.ctx->gop_size = kFrameRate;
+    // A keyframe every second, so a seek can land past the start, unless the
+    // shape names its own keyframes.
+    video.ctx->gop_size = shape.keyframe_seconds.empty() ? kFrameRate : kFrameRate * 600;
+    video.ctx->max_b_frames = shape.b_frames;
     video.ctx->bit_rate = 200000;
     if (out->oformat->flags & AVFMT_GLOBALHEADER)
         video.ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -169,6 +233,19 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
     video_stream->time_base = video.ctx->time_base;
     audio_stream->time_base = audio.ctx->time_base;
 
+    // SubRip needs no encoder: a packet's payload is the cue's text.
+    AVStream* subtitle_stream = nullptr;
+    if (!shape.cues.empty()) {
+        subtitle_stream = avformat_new_stream(out, nullptr);
+        if (!subtitle_stream)
+            throw std::runtime_error("allocate source subtitle stream");
+        subtitle_stream->codecpar->codec_type = AVMEDIA_TYPE_SUBTITLE;
+        subtitle_stream->codecpar->codec_id = AV_CODEC_ID_SUBRIP;
+        subtitle_stream->time_base = AVRational{1, 1000};
+        require_av(av_dict_set(&subtitle_stream->metadata, "language", "eng", 0),
+                   "set source subtitle language");
+    }
+
     require_av(avio_open(&out->pb, path.c_str(), AVIO_FLAG_WRITE), "open source file");
     require_av(avformat_write_header(out, nullptr), "write source header");
 
@@ -193,14 +270,24 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
                "copy source frame layout");
     require_av(av_frame_get_buffer(audio_frame, 0), "allocate source audio buffer");
 
-    const int64_t total_video_frames = static_cast<int64_t>(kSourceSeconds * kFrameRate);
-    const int64_t total_audio_samples = static_cast<int64_t>(kSourceSeconds * kSampleRate);
-    const int64_t audio_start_sample = static_cast<int64_t>(kAudioStartSeconds * kSampleRate);
+    const int64_t total_video_frames = static_cast<int64_t>(shape.seconds * kFrameRate);
+    const int64_t total_audio_samples = static_cast<int64_t>(shape.seconds * kSampleRate);
+    const int64_t audio_start_sample =
+        static_cast<int64_t>(shape.audio_start_seconds * kSampleRate);
 
     // Cheap deterministic content: a moving luma ramp and a fixed tone, the
     // same bytes on every run and machine.
     int64_t audio_sample = 0;
+    size_t next_cue = 0;
+    size_t next_keyframe = 0;
+    const int64_t lag_samples = static_cast<int64_t>(shape.audio_lag_seconds * kSampleRate);
+    const bool interleave = lag_samples == 0;
     for (int64_t frame_index = 0; frame_index < total_video_frames; ++frame_index) {
+        // Cues go in at their time, so the muxer sees every stream in order.
+        const int64_t frame_ms = frame_index * 1000 / kFrameRate;
+        while (subtitle_stream && next_cue < shape.cues.size() &&
+               shape.cues[next_cue].start_ms <= frame_ms)
+            write_cue(out, subtitle_stream, shape.cues[next_cue++]);
         require_av(av_frame_make_writable(video_frame), "make source video frame writable");
         const auto luma = static_cast<uint8_t>(frame_index & 0xff);
         for (int y = 0; y < kHeight; ++y)
@@ -213,10 +300,19 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
                         static_cast<size_t>(kWidth / 2));
         }
         video_frame->pts = frame_index;
-        drain_encoder(out, video.ctx, video_stream, video_frame);
+        video_frame->pict_type = AV_PICTURE_TYPE_NONE;
+        while (next_keyframe < shape.keyframe_seconds.size() &&
+               std::llround(shape.keyframe_seconds[next_keyframe] * kFrameRate) <= frame_index) {
+            if (std::llround(shape.keyframe_seconds[next_keyframe] * kFrameRate) == frame_index)
+                video_frame->pict_type = AV_PICTURE_TYPE_I;
+            ++next_keyframe;
+        }
+        drain_encoder(out, video.ctx, video_stream, video_frame, interleave);
 
-        // Keep audio just ahead of video so the interleaver never buffers a whole stream.
-        const int64_t audio_target = av_rescale(frame_index + 1, kSampleRate, kFrameRate);
+        // Keep audio just ahead of video so the interleaver never buffers a whole
+        // stream, or the shape's lag behind it.
+        const int64_t audio_target =
+            av_rescale(frame_index + 1, kSampleRate, kFrameRate) - lag_samples;
         while (audio_sample < audio_target && audio_sample < total_audio_samples) {
             require_av(av_frame_make_writable(audio_frame), "make source audio frame writable");
             for (int channel = 0; channel < kChannels; ++channel) {
@@ -227,21 +323,39 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
                 }
             }
             audio_frame->pts = audio_start_sample + audio_sample;
-            drain_encoder(out, audio.ctx, audio_stream, audio_frame);
+            drain_encoder(out, audio.ctx, audio_stream, audio_frame, interleave);
             audio_sample += audio_frame_size;
         }
     }
+    // The lagging audio's tail.
+    while (lag_samples > 0 && audio_sample < total_audio_samples) {
+        require_av(av_frame_make_writable(audio_frame), "make source audio frame writable");
+        for (int channel = 0; channel < kChannels; ++channel) {
+            auto* samples = reinterpret_cast<float*>(audio_frame->data[channel]);
+            for (int i = 0; i < audio_frame_size; ++i) {
+                const double t = static_cast<double>(audio_sample + i) / kSampleRate;
+                samples[i] = static_cast<float>(0.25 * std::sin(2.0 * M_PI * 440.0 * t));
+            }
+        }
+        audio_frame->pts = audio_start_sample + audio_sample;
+        drain_encoder(out, audio.ctx, audio_stream, audio_frame, interleave);
+        audio_sample += audio_frame_size;
+    }
 
     // Flush both encoders; AAC still holds priming samples.
-    drain_encoder(out, video.ctx, video_stream, nullptr);
-    drain_encoder(out, audio.ctx, audio_stream, nullptr);
+    drain_encoder(out, video.ctx, video_stream, nullptr, interleave);
+    drain_encoder(out, audio.ctx, audio_stream, nullptr, interleave);
+    // Cues past the end of the A/V media.
+    while (subtitle_stream && next_cue < shape.cues.size())
+        write_cue(out, subtitle_stream, shape.cues[next_cue++]);
     require_av(av_write_trailer(out), "write source trailer");
     avio_closep(&out->pb);
 
     Synthesized result;
-    result.duration_seconds = kSourceSeconds;
+    result.duration_seconds = shape.seconds;
     result.video_stream = video_stream->index;
     result.audio_stream = audio_stream->index;
+    result.subtitle_stream = subtitle_stream ? subtitle_stream->index : -1;
 
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -269,7 +383,7 @@ class MemoryInput final : public MediaInput {
         return bytes_.size();
     }
     size_t read(uint64_t offset, std::span<uint8_t> destination, Clock::time_point,
-                std::atomic_bool*) override {
+                std::shared_ptr<std::atomic_bool>) override {
         if (offset >= bytes_.size())
             return 0;
         const auto available = static_cast<size_t>(bytes_.size() - offset);
@@ -288,6 +402,7 @@ struct StreamTimeline {
     double first_seconds{};
     double last_seconds{};
     double end_seconds{}; // last presentation time plus that packet's duration
+    bool first_key{};     // the first packet read is a sync sample
     // Media actually carried, start to end: the number drift moves.
     double span_seconds() const {
         return end_seconds - first_seconds;
@@ -405,6 +520,7 @@ Timeline measure(const Bytes& fragmented_mp4) {
             target->first_seconds = seconds;
             target->last_seconds = seconds;
             target->end_seconds = seconds + duration;
+            target->first_key = (packet->flags & AV_PKT_FLAG_KEY) != 0;
         }
         // Packets are not monotonic with B-frames: take the maximum, not the last.
         target->last_seconds = std::max(target->last_seconds, seconds);
@@ -413,6 +529,45 @@ Timeline measure(const Bytes& fragmented_mp4) {
         av_packet_unref(packet);
     }
     return timeline;
+}
+
+// Each track's tfdt (baseMediaDecodeTime) in one fMP4 fragment, by track id:
+// where a player appends the fragment.
+std::map<uint32_t, uint64_t> fragment_decode_times(const Bytes& fragment) {
+    const auto be32 = [](const uint8_t* p) {
+        return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3];
+    };
+    std::map<uint32_t, uint64_t> out;
+    const auto boxes = [&](const uint8_t* begin, const uint8_t* end, auto&& visit) {
+        for (const auto* p = begin; end - p >= 8;) {
+            const auto size = be32(p);
+            if (size < 8 || size > static_cast<size_t>(end - p))
+                break;
+            visit(std::string(reinterpret_cast<const char*>(p + 4), 4), p + 8, p + size);
+            p += size;
+        }
+    };
+    boxes(fragment.data(), fragment.data() + fragment.size(),
+          [&](const std::string& type, const uint8_t* body, const uint8_t* end) {
+              if (type != "moof")
+                  return;
+              boxes(body, end, [&](const std::string& t, const uint8_t* traf, const uint8_t* e) {
+                  if (t != "traf")
+                      return;
+                  uint32_t track = 0;
+                  std::optional<uint64_t> time;
+                  boxes(traf, e, [&](const std::string& b, const uint8_t* p, const uint8_t*) {
+                      if (b == "tfhd")
+                          track = be32(p + 4);
+                      else if (b == "tfdt")
+                          time = p[0] == 1 ? (uint64_t{be32(p + 4)} << 32) | be32(p + 8)
+                                           : uint64_t{be32(p + 4)};
+                  });
+                  if (time)
+                      out[track] = *time;
+              });
+          });
+    return out;
 }
 
 struct TranscodeRun {
@@ -432,10 +587,34 @@ struct TranscodeRun {
     int64_t start_preroll_total_us{-1};
     int64_t start_preroll_decoded_us{};
     int64_t start_output_media_us{};
+    // The generation's published seek fields.
+    int64_t seek_ms{};
+    int64_t seek_offset_ms{};
+    int64_t seek_requested_ms{};
+    // Whether each fragment, read alone after the init segment, opens on a video
+    // sync sample: what a player seeking into it needs.
+    std::vector<bool> fragment_opens_on_sync;
+    // Each fragment's first video and audio presentation time, read alone after
+    // the init segment, from the first fragment produced.
+    std::vector<double> fragment_video_starts;
+    std::vector<double> fragment_audio_starts;
+    size_t first_fragment{};
+    std::optional<MediaTimeline> media_timeline;
+    Bytes init;
+    std::vector<std::map<uint32_t, uint64_t>> fragment_decode_times;
 };
 
+// A generation with transcoded audio. Video is transcoded unless `video` says
+// copy. With `prepared_at`, the plan is prepared there and re-seeked to `seek`,
+// as a plan-cache hit or a seek-only PATCH does.
+// With `resume_segment`, the generation's pipeline is resumed there with
+// `timeline_shift_us`, as after an idle reclaim.
 TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
-                       const std::filesystem::path& spill, std::chrono::milliseconds seek) {
+                       const std::filesystem::path& spill, std::chrono::milliseconds seek,
+                       MediaTransform video = MediaTransform::transcode,
+                       std::optional<std::chrono::milliseconds> prepared_at = std::nullopt,
+                       size_t resume_segment = 0, MediaTimeline resume_timeline = {},
+                       std::optional<Bytes> resume_init = std::nullopt) {
     MediaSource source;
     source.media_id = "macha:transcode-timeline";
     source.logical_path = "/Movies/timeline.mkv";
@@ -454,15 +633,27 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
     plan.video_stream = synthesized.video_stream;
     plan.audio_stream = synthesized.audio_stream;
     plan.subtitle_stream = -1;
-    plan.video = MediaTransform::transcode;
+    plan.video = video;
     plan.audio = MediaTransform::transcode;
-    plan.video_codec = "h264";
+    plan.video_codec = video == MediaTransform::copy ? "mpeg4" : "h264";
     plan.audio_codec = "aac";
-    plan.seek = seek;
+    plan.seek = prepared_at.value_or(seek);
 
     auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, kSegmentDuration, false,
                                       std::chrono::milliseconds{60000});
     REQUIRE(!vod.segment_durations.empty());
+    REQUIRE(vod.playback.video == video);
+    if (prepared_at) {
+        std::string declined;
+        auto reseeked = reseek_hls_vod(vod, seek, &declined);
+        if (!reseeked)
+            std::cout << "re-seek declined: " << declined << "\n";
+        REQUIRE(reseeked.has_value());
+        vod = std::move(*reseeked);
+    }
+    vod.resume_segment = resume_segment;
+    vod.resume_timeline = std::move(resume_timeline);
+    vod.resume_init = std::move(resume_init);
 
     auto session = engine.start_hls(source, vod, kSegmentDuration, 8, 64ULL * 1024 * 1024, spill);
     REQUIRE(session != nullptr);
@@ -487,13 +678,17 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
     run.start_output_media_us = progress->output_media_us.load();
     run.probed_seconds = probe.duration_seconds;
     run.planned_segments = vod.segment_durations.size();
+    run.seek_ms = vod.playback.seek.count();
+    run.seek_offset_ms = vod.playback.seek_offset.count();
+    run.seek_requested_ms = vod.playback.seek_requested.count();
     run.planned_seconds = 0.0;
     for (double d : vod.segment_durations)
         run.planned_seconds += d;
 
     // Consume until the store stops producing rather than demanding one fragment
     // per planned entry.
-    for (size_t i = 0; i < vod.segment_durations.size(); ++i) {
+    run.first_fragment = resume_segment;
+    for (size_t i = resume_segment; i < vod.segment_durations.size(); ++i) {
         session->note_segment_requested(i);
         std::ostringstream name;
         name << "segment-" << std::setfill('0') << std::setw(6) << i << ".m4s";
@@ -517,6 +712,8 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
             std::strtod(run.playlist.c_str() + at + 8, nullptr));
     }
 
+    run.media_timeline = session->timeline();
+    run.init = *init;
     session->stop();
     run.timeline = measure(collected);
 
@@ -527,7 +724,12 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
     for (const auto& fragment : fragments) {
         Bytes one(init->begin(), init->end());
         one.insert(one.end(), fragment.begin(), fragment.end());
-        starts.push_back(measure(one).video.first_seconds);
+        const auto alone = measure(one);
+        starts.push_back(alone.video.first_seconds);
+        run.fragment_opens_on_sync.push_back(alone.video.first_key);
+        run.fragment_video_starts.push_back(alone.video.first_seconds);
+        run.fragment_decode_times.push_back(fragment_decode_times(fragment));
+        run.fragment_audio_starts.push_back(alone.audio.first_seconds);
     }
     for (size_t i = 0; i < starts.size(); ++i) {
         const double next = i + 1 < starts.size() ? starts[i + 1] : run.timeline.video.end_seconds;
@@ -543,11 +745,13 @@ bool transcode_available(MediaEngine& engine) {
 
 // Each declared EXTINF must match the media its fragment carries, since a
 // player builds its seek map by accumulating them.
-void check_playlist_describes_the_media(const TranscodeRun& run) {
+// A transcoded video plan opens with a short startup fragment; a copied one
+// follows the source's GOPs.
+void check_playlist_describes_the_media(const TranscodeRun& run, bool startup_fragment = true) {
     // One fragment per planned entry, so a playlist built from the plan is right.
     CHECK(run.segments == run.planned_segments);
     // The first fragment is the short startup fragment it was planned as.
-    if (!run.fragment_media_seconds.empty())
+    if (startup_fragment && !run.fragment_media_seconds.empty())
         CHECK(run.fragment_media_seconds.front() < 2.0 * kSegmentDuration.count() / 1000.0);
     REQUIRE(run.fragment_declared_seconds.size() == run.fragment_media_seconds.size());
     double declared_total = 0.0;
@@ -693,6 +897,140 @@ MACHA_HEAVY_TEST("transcode_timeline", test_a_transcode_start_reports_its_prerol
     CHECK(run.start_output_media_us > 0);
 }
 
+MACHA_HEAVY_TEST("transcode_timeline", test_a_resumed_pipeline_continues_its_generations_timeline) {
+    // After an idle reclaim a generation's pipeline resumes at the fragment its
+    // client asks for. Its fragments must be the fresh pipeline's: the same
+    // numbering and the same presentation times, video and audio, so the
+    // player's buffer joins them with no jump. Both video transforms: copied
+    // video resumes on the keyframe its planned cut is on, transcoded video on
+    // its fixed grid after pre-roll.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    if (!transcode_available(*engine)) {
+        std::cout << "skipped: this build has no H.264 or AAC encoder\n";
+        return;
+    }
+    TempDir temp;
+    SourceShape shape;
+    shape.keyframe_seconds = irregular_keyframes(shape.seconds);
+    shape.b_frames = 2;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    for (const auto video : {MediaTransform::copy, MediaTransform::transcode}) {
+        const auto label = video == MediaTransform::copy ? "copied video" : "transcoded video";
+        const auto fresh = transcode(*engine, synthesized, temp.path() / "fresh", 0ms, video);
+        REQUIRE(fresh.media_timeline.has_value());
+        REQUIRE(fresh.segments >= 6);
+        for (const size_t at : {size_t{3}, fresh.segments - 2}) {
+            const auto resumed =
+                transcode(*engine, synthesized, temp.path() / "resumed", 0ms, video, std::nullopt,
+                          at, *fresh.media_timeline, fresh.init);
+            // What a player that keeps its init segment sees, and the same bytes
+            // for one that fetches it again.
+            CHECK(resumed.init == fresh.init);
+            std::cout << label << " resumed at " << at << ": " << resumed.segments
+                      << " fragments, shift " << fresh.media_timeline->shift_us << " us\n";
+            CHECK(resumed.production_error.empty());
+            CHECK(resumed.media_timeline == fresh.media_timeline);
+            CHECK(resumed.playlist == fresh.playlist);
+            REQUIRE(resumed.segments == fresh.segments - at);
+            for (size_t i = 0; i < resumed.segments; ++i) {
+                const auto index = at + i;
+                const auto& was = fresh.fragment_decode_times[index];
+                const auto& now = resumed.fragment_decode_times[i];
+                std::cout << "  fragment " << index;
+                for (const auto& [track, time] : was)
+                    std::cout << " track " << track << " " << time << " -> "
+                              << (now.contains(track) ? std::to_string(now.at(track)) : "-");
+                std::cout << "\n";
+                // Each track is appended where the fresh pipeline put it. Video
+                // (track 1) to the tick its time base rounds a shift to. Audio
+                // (track 2, timed in samples) to within 64 samples: an AAC
+                // encoder started again lays its 1024-sample frames from where it
+                // starts, which lands a few samples off the first one's, far
+                // below anything a player resolves.
+                REQUIRE(now.size() == was.size());
+                for (const auto& [track, time] : was) {
+                    REQUIRE(now.contains(track));
+                    const auto off = std::llabs(static_cast<long long>(now.at(track)) -
+                                                static_cast<long long>(time));
+                    CHECK(off <= (track == 1 ? 1 : 64));
+                }
+                CHECK(resumed.fragment_opens_on_sync[i]);
+            }
+        }
+    }
+}
+
+MACHA_HEAVY_TEST("transcode_timeline",
+                 test_copied_video_with_transcoded_audio_keeps_to_its_plan_on_every_path) {
+    // Only the audio is encoded, so the video is copied and can be cut only on
+    // the source's keyframes. A fresh plan, a plan-cache hit and a seek-only PATCH
+    // must all plan from those keyframes: one fragment per entry, each the length
+    // its EXTINF says, each opening on a sync sample, and the seek split at the
+    // keyframe before the request.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    if (!engine->status().available || !engine->status().aac_encoder) {
+        std::cout << "skipped: this build has no AAC encoder\n";
+        return;
+    }
+
+    TempDir temp;
+    SourceShape shape;
+    shape.keyframe_seconds = irregular_keyframes(shape.seconds);
+    shape.b_frames = 2;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    struct Case {
+        const char* label;
+        std::chrono::milliseconds seek;
+        std::optional<std::chrono::milliseconds> prepared_at;
+    };
+    const Case cases[] = {
+        {"fresh from the start", std::chrono::milliseconds{0}, std::nullopt},
+        {"fresh mid-GOP", std::chrono::milliseconds{37'300}, std::nullopt},
+        {"plan-cache hit mid-GOP", std::chrono::milliseconds{37'300}, std::chrono::milliseconds{0}},
+        {"seek-only PATCH mid-GOP", std::chrono::milliseconds{61'700},
+         std::chrono::milliseconds{37'300}},
+    };
+    for (const auto& c : cases) {
+        const auto run = transcode(*engine, synthesized, temp.path() / "spill", c.seek,
+                                   MediaTransform::copy, c.prepared_at);
+        report(c.label, run);
+        CHECK(run.production_error.empty());
+        check_playlist_describes_the_media(run, false);
+        for (size_t i = 0; i < run.fragment_opens_on_sync.size(); ++i) {
+            if (!run.fragment_opens_on_sync[i])
+                std::cout << "  " << c.label << ": fragment " << i << " opens off a sync sample\n";
+            CHECK(run.fragment_opens_on_sync[i]);
+        }
+
+        // The seek: split at the keyframe at or before the request, exactly.
+        CHECK(run.seek_requested_ms == c.seek.count());
+        CHECK(run.seek_ms + run.seek_offset_ms == run.seek_requested_ms);
+        // The source places each keyframe on a whole frame.
+        const auto frame_ms = [](double k) {
+            return std::llround(k * kFrameRate) * 1000 / kFrameRate;
+        };
+        const auto keyframe =
+            std::find_if(shape.keyframe_seconds.rbegin(), shape.keyframe_seconds.rend(),
+                         [&](double k) { return frame_ms(k) <= c.seek.count(); });
+        REQUIRE(keyframe != shape.keyframe_seconds.rend());
+        CHECK(std::llabs(run.seek_ms - frame_ms(*keyframe)) <= 1);
+
+        // Every remaining second of the source, from the keyframe on.
+        REQUIRE(run.timeline.video.present);
+        REQUIRE(run.timeline.audio.present);
+        const double remaining = shape.seconds - static_cast<double>(run.seek_ms) / 1000.0;
+        CHECK(std::fabs(run.timeline.video.span_seconds() - remaining) < 0.5);
+        CHECK(std::fabs(run.timeline.audio.span_seconds() - run.timeline.video.span_seconds()) <=
+              kDurationGapToleranceSeconds);
+    }
+}
+
 MACHA_HEAVY_TEST("transcode_timeline", test_a_keyframe_index_places_every_keyframe_by_byte) {
     // Clients map byte ranges to times with this index: keyframes in byte
     // order, inside the file, anchored at the file's end.
@@ -748,4 +1086,338 @@ MACHA_HEAVY_TEST("transcode_timeline", test_a_keyframe_index_places_every_keyfra
             CHECK(audio->entries.size() <= static_cast<size_t>(kSourceSeconds) + 2);
         }
     }
+}
+
+namespace {
+
+MediaSource memory_source(const Synthesized& synthesized, std::string media_id) {
+    MediaSource source;
+    source.media_id = std::move(media_id);
+    source.logical_path = "/Movies/" + source.media_id + ".mkv";
+    source.size = synthesized.bytes.size();
+    source.open = [&synthesized](MediaReadPurpose) {
+        return std::make_shared<MemoryInput>(synthesized.bytes);
+    };
+    return source;
+}
+
+std::string fragment_name(size_t index) {
+    std::ostringstream name;
+    name << "segment-" << std::setfill('0') << std::setw(6) << index << ".m4s";
+    return name.str();
+}
+
+Bytes joined(const Bytes& init, const Bytes& fragment) {
+    Bytes out(init.begin(), init.end());
+    out.insert(out.end(), fragment.begin(), fragment.end());
+    return out;
+}
+
+struct RemuxRun {
+    std::vector<double> planned;
+    Bytes init;
+    std::vector<Bytes> fragments;
+    MediaSegmentStore::Snapshot state;
+    std::optional<int> exit_code;
+    std::string diagnostics;
+
+    double planned_seconds() const {
+        double total = 0.0;
+        for (const double d : planned)
+            total += d;
+        return total;
+    }
+    Bytes whole() const {
+        Bytes out(init.begin(), init.end());
+        for (const auto& fragment : fragments)
+            out.insert(out.end(), fragment.begin(), fragment.end());
+        return out;
+    }
+};
+
+// A stream-copy generation planned by the engine from the source's own keyframe
+// index, consumed in order until the store stops producing.
+RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
+               const std::filesystem::path& spill, std::chrono::milliseconds segment_duration) {
+    const auto source = memory_source(synthesized, "remux");
+    const auto probe = engine.probe(source, std::chrono::milliseconds{30000});
+
+    PlaybackPlan plan;
+    plan.mode = PlaybackMode::remux;
+    plan.container = MediaContainer::fmp4;
+    plan.video_stream = synthesized.video_stream;
+    plan.audio_stream = synthesized.audio_stream;
+    plan.subtitle_stream = -1;
+    plan.video = MediaTransform::copy;
+    plan.audio = MediaTransform::copy;
+    plan.video_codec = "mpeg4";
+    plan.audio_codec = "aac";
+
+    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, segment_duration, false,
+                                      std::chrono::milliseconds{60000});
+    REQUIRE(!vod.segment_durations.empty());
+    // Still a copy: the planner used the keyframe index rather than refusing it.
+    REQUIRE(vod.playback.video == MediaTransform::copy);
+    REQUIRE(vod.playback.audio == MediaTransform::copy);
+
+    RemuxRun run;
+    run.planned = vod.segment_durations;
+    // Look-ahead beyond the plan: the consumer's pace is not under test.
+    auto session = engine.start_hls(source, vod, segment_duration, run.planned.size() + 1,
+                                    64ULL * 1024 * 1024, spill);
+    REQUIRE(session != nullptr);
+    auto store = session->segments();
+    REQUIRE(store != nullptr);
+    const bool ready = store->wait_ready(std::chrono::milliseconds{60000});
+    if (!ready)
+        std::cout << "remux produced no fragment: " << store->snapshot().error << "\n";
+    REQUIRE(ready);
+    const auto init = store->object("init.mp4");
+    REQUIRE(init.has_value());
+    run.init = *init;
+    for (size_t i = 0; i <= run.planned.size(); ++i) {
+        session->note_segment_requested(i);
+        auto fragment = store->wait_object(fragment_name(i), std::chrono::milliseconds{60000});
+        if (!fragment)
+            break;
+        run.fragments.push_back(std::move(*fragment));
+    }
+    REQUIRE(wait_until([&] { return !session->running(); }, std::chrono::milliseconds{60000}));
+    run.state = store->snapshot();
+    run.exit_code = session->exit_code();
+    run.diagnostics = session->diagnostics();
+    session->stop();
+
+    std::cout << "remux: fragments=" << run.fragments.size() << " for a " << run.planned.size()
+              << "-entry plan of " << run.planned_seconds()
+              << "s produced_ms=" << run.state.produced_media_ms
+              << " exit=" << (run.exit_code ? *run.exit_code : -1) << " error=" << run.state.error
+              << "\n";
+    return run;
+}
+
+} // namespace
+
+MACHA_TEST("media_engine",
+           test_a_remux_copies_every_packet_into_fragments_cut_at_planned_keyframes) {
+    // Stream copy into fMP4: one fragment per planned entry, each opening on the
+    // video keyframe its entry starts at. An AAC frame is 21.3 ms and the
+    // boundaries are whole seconds, so a packet straddles every boundary; each
+    // lands in exactly one fragment, neither dropped nor repeated.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 12.0;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    const auto run = remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{2});
+    CHECK(run.exit_code == 0);
+    CHECK(run.state.error.empty());
+    REQUIRE(run.planned.size() >= 5);
+    REQUIRE(run.fragments.size() == run.planned.size());
+    // Published durations are the plan's, once each.
+    CHECK(std::llabs(static_cast<int64_t>(run.state.produced_media_ms) -
+                     std::llround(run.planned_seconds() * 1000.0)) <= 2);
+
+    const auto whole = measure(run.whole());
+    REQUIRE(whole.video.present);
+    REQUIRE(whole.audio.present);
+    CHECK(whole.video.span_seconds() > shape.seconds - 0.5);
+    CHECK(whole.audio.span_seconds() > shape.seconds - 0.5);
+
+    double boundary = 0.0;
+    Timeline previous;
+    for (size_t i = 0; i < run.fragments.size(); ++i) {
+        const auto one = measure(joined(run.init, run.fragments[i]));
+        REQUIRE(one.video.present);
+        REQUIRE(one.audio.present);
+        CHECK(one.video.first_key);
+        CHECK(std::fabs(one.video.first_seconds - boundary) <= 0.002);
+        if (i) {
+            // One 25 fps frame apart, never overlapping.
+            CHECK(one.video.first_seconds > previous.video.last_seconds);
+            CHECK(one.video.first_seconds - previous.video.last_seconds < 0.05);
+            // The straddling AAC packet: carried once, the next one frame on.
+            CHECK(one.audio.first_seconds > previous.audio.last_seconds);
+            CHECK(one.audio.first_seconds - previous.audio.last_seconds < 0.03);
+        }
+        boundary += run.planned[i];
+        previous = one;
+    }
+}
+
+MACHA_TEST("media_engine", test_every_remux_fragment_opens_on_a_sync_sample) {
+    // With B-frames the packet before a keyframe in decode order belongs to the
+    // previous GOP. Every packet written before a cut must land in the fragment it
+    // closes, not wait in the muxer's interleaving queue and open the next one.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 40.0;
+    shape.keyframe_seconds = irregular_keyframes(shape.seconds);
+    shape.b_frames = 2;
+    shape.audio_lag_seconds = 0.5;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    const auto run = remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{4});
+    CHECK(run.exit_code == 0);
+    CHECK(run.state.error.empty());
+    REQUIRE(run.planned.size() >= 4);
+    REQUIRE(run.fragments.size() == run.planned.size());
+    double boundary = 0.0;
+    for (size_t i = 0; i < run.fragments.size(); ++i) {
+        const auto one = measure(joined(run.init, run.fragments[i]));
+        REQUIRE(one.video.present);
+        if (!one.video.first_key)
+            std::cout << "fragment " << i << " opens off a sync sample\n";
+        CHECK(one.video.first_key);
+        // B-frames delay presentation by a frame or two; the fragment still begins
+        // at its planned keyframe.
+        CHECK(std::fabs(one.video.first_seconds - boundary) <= 0.1);
+        boundary += run.planned[i];
+    }
+}
+
+MACHA_TEST("media_engine",
+           test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward) {
+    // Audio begins 2.5 s in, after the planned boundaries at 1 s and 2 s. A cut
+    // there finds nothing the muxer can fragment yet, so the boundary passes
+    // without a fragment and its length is carried into a later one. The
+    // generation still ends clean, carries all the media, and publishes the
+    // plan's length exactly once: no planned second lost, none counted twice.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 12.0;
+    shape.audio_start_seconds = 2.5;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    const auto run = remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{1});
+    CHECK(run.exit_code == 0);
+    CHECK(run.state.error.empty());
+    REQUIRE(run.planned.size() >= 10);
+    REQUIRE(!run.fragments.empty());
+    // A boundary passed without a fragment.
+    CHECK(run.fragments.size() < run.planned.size());
+
+    // The first fragment holds the media of more than its own planned entry.
+    const auto first = measure(joined(run.init, run.fragments.front()));
+    REQUIRE(first.video.present);
+    CHECK(first.video.first_seconds < 0.002);
+    CHECK(first.video.end_seconds > run.planned.front() + 0.5);
+
+    const auto whole = measure(run.whole());
+    REQUIRE(whole.video.present);
+    REQUIRE(whole.audio.present);
+    CHECK(whole.video.span_seconds() > shape.seconds - 0.5);
+    // Late, less the AAC priming frame, but not shifted to zero.
+    CHECK(whole.audio.first_seconds > shape.audio_start_seconds - 0.1);
+
+    CHECK(std::llabs(static_cast<int64_t>(run.state.produced_media_ms) -
+                     std::llround(run.planned_seconds() * 1000.0)) <= 2);
+}
+
+namespace {
+
+// Two cues inside a 12 s source and one an hour in, past the A/V media.
+Synthesized subtitled_source(const std::filesystem::path& path) {
+    SourceShape shape;
+    shape.seconds = 12.0;
+    shape.cues = {{1'000, 1'500, "First cue"},
+                  {5'000, 1'500, "Second cue"},
+                  {3'725'500, 1'500, "An hour in"}};
+    auto synthesized = synthesize_source(path, "matroska", shape);
+    REQUIRE(synthesized.subtitle_stream >= 0);
+    return synthesized;
+}
+
+std::string webvtt(MediaEngine& engine, const Synthesized& synthesized, int64_t start_ms,
+                   int64_t end_ms, int64_t origin_ms = 0, std::optional<int> stream = {}) {
+    const auto source = memory_source(synthesized, "subtitled");
+    const int chosen = stream.value_or(synthesized.subtitle_stream);
+    return engine.extract_webvtt_segment(source, chosen, std::chrono::milliseconds{start_ms},
+                                         std::chrono::milliseconds{end_ms},
+                                         std::chrono::milliseconds{origin_ms});
+}
+
+template <class Exception, class Fn> bool throws(Fn&& fn) {
+    try {
+        fn();
+    } catch (const Exception&) {
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+MACHA_TEST("media_engine", test_a_webvtt_segment_carries_the_cues_that_start_inside_it) {
+    // SubRip in Matroska, decoded and written as WebVTT: a segment holds the
+    // cues that start in its range, numbered from one, each with its own end;
+    // a later segment seeks to its range and repeats nothing before it.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    const auto synthesized = subtitled_source(temp.path() / "subtitled.mkv");
+
+    CHECK(webvtt(*engine, synthesized, 0, 4'000) ==
+          "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nFirst cue\n\n");
+    CHECK(webvtt(*engine, synthesized, 4'000, 8'000) ==
+          "WEBVTT\n\n1\n00:00:05.000 --> 00:00:06.500\nSecond cue\n\n");
+    CHECK(webvtt(*engine, synthesized, 0, 8'000) ==
+          "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nFirst cue\n\n"
+          "2\n00:00:05.000 --> 00:00:06.500\nSecond cue\n\n");
+}
+
+MACHA_TEST("media_engine", test_webvtt_cue_times_are_hours_minutes_seconds_and_milliseconds) {
+    // Cue times are HH:MM:SS.mmm with every field padded, hours included.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    const auto synthesized = subtitled_source(temp.path() / "subtitled.mkv");
+
+    CHECK(webvtt(*engine, synthesized, 3'720'000, 3'730'000) ==
+          "WEBVTT\n\n1\n01:02:05.500 --> 01:02:07.000\nAn hour in\n\n");
+}
+
+MACHA_TEST("media_engine", test_webvtt_cue_times_are_relative_to_the_timeline_origin) {
+    // A seek generation's timeline starts at its origin: cue times are shifted
+    // by it, a cue that began before it shows from zero, and a cue that ended
+    // before it is left out.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    const auto synthesized = subtitled_source(temp.path() / "subtitled.mkv");
+
+    CHECK(webvtt(*engine, synthesized, 0, 4'000, 500) ==
+          "WEBVTT\n\n1\n00:00:00.500 --> 00:00:02.000\nFirst cue\n\n");
+    CHECK(webvtt(*engine, synthesized, 0, 4'000, 1'500) ==
+          "WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.000\nFirst cue\n\n");
+    CHECK(webvtt(*engine, synthesized, 0, 4'000, 3'000) == "WEBVTT\n\n");
+}
+
+MACHA_TEST("media_engine", test_a_webvtt_segment_without_a_cue_is_an_empty_document) {
+    // A range no cue starts in is a valid, empty WebVTT document, inside the
+    // A/V media or past it; an empty range or a stream that is not a subtitle
+    // is refused as the caller's error.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    const auto synthesized = subtitled_source(temp.path() / "subtitled.mkv");
+
+    CHECK(webvtt(*engine, synthesized, 8'000, 12'000) == "WEBVTT\n\n");
+    CHECK(webvtt(*engine, synthesized, 12'000, 60'000) == "WEBVTT\n\n");
+    CHECK(throws<std::invalid_argument>([&] { webvtt(*engine, synthesized, 4'000, 4'000); }));
+    CHECK(throws<std::invalid_argument>(
+        [&] { webvtt(*engine, synthesized, 0, 4'000, 0, synthesized.video_stream); }));
 }

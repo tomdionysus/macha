@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "service/node_services.hpp"
 
+#include "cluster/call_deadline.hpp"
+#include "dagda/domain/domain_id.h"
+#include "dagda/node.h"
 #include "fuse/fuse_frontend.hpp"
 #include "log.hpp"
 #include "media/media_engine.hpp"
@@ -23,18 +26,15 @@ std::shared_ptr<MediaEngine> media_engine_for(const Config& config) {
 } // namespace
 
 NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalState& local,
-                           MetadataServer& metadata_server, MessageRoutes& routes,
-                           SubsystemRegistry& registry, MaintenancePort& port,
-                           NodeServicesInstruments instruments)
-    : node_(node), resources_(resources), local_(local), metadata_server_(metadata_server),
-      routes_(routes), registry_(registry), port_(port), instruments_(std::move(instruments)),
-      store_(node_, local_, resources_.activity, resources_.data, resources_.memory,
-             resources_.events,
-             DistributedStoreOptions{node_.config().state_path / "repair" / "push-position",
-                                     instruments_.trace}),
+                           dagda::Node& store, MetadataServer& metadata_server,
+                           MessageRoutes& routes, SubsystemRegistry& registry,
+                           MaintenancePort& port, NodeServicesInstruments instruments)
+    : node_(node), resources_(resources), local_(local), store_node_(store),
+      context_(store.context()), metadata_server_(metadata_server), routes_(routes),
+      registry_(registry), port_(port), instruments_(std::move(instruments)),
       // The guard reaches the catalogue, declared after this: it runs only
       // for a commit, which nothing makes before construction finishes.
-      metadata_(node_, local_, metadata_server_, store_,
+      metadata_(node_, local_, metadata_server_, context_,
                 MetadataPublicationRetention{[this](const MetadataPublicationContext& context) {
                                                  return retain_metadata_publication(context);
                                              },
@@ -43,21 +43,18 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
                                                  retain_on_peers(origin, sequence, claims);
                                              }},
                 steady_time_source()),
-      ledger_(local_.retention(), local_.data(), local_.control()),
-      data_unreferenced_(node_.config().state_path / "retention" / "unreferenced-data.bin"),
-      control_unreferenced_(node_.config().state_path / "retention" / "unreferenced-control.bin"),
-      availability_(node_, local_, store_, ledger_, resources_.events, routes_,
+      availability_(context_, store_node_.ledger(),
                     node_.config().state_path / "availability" / "last-survey.bin"),
-      catalogue_(node_, local_, metadata_server_, store_, metadata_, ledger_),
+      catalogue_(node_, metadata_server_, context_, metadata_),
       catalogue_installer_(catalogue_, resources_.events),
       filesystem_(node_.config(), node_.node_id(), node_.membership(), local_, metadata_server_,
-                  store_, metadata_, resources_.memory, &playback_),
+                  context_, store_node_.references(), metadata_, resources_.memory, &playback_),
       catalogue_hints_(node_.config().state_path), media_engine_(media_engine_for(node_.config())),
       media_information_(filesystem_, catalogue_, media_engine_, node_.config().state_path),
       scanner_(node_, metadata_server_, filesystem_, catalogue_, catalogue_hints_,
                node_.config().catalogue.scanner, std::unique_ptr<HttpClient>{},
                std::chrono::seconds(5), media_engine_, &media_information_),
-      hydration_(store_, playback_, filesystem_, catalogue_, node_.config().hydration,
+      hydration_(context_, playback_, filesystem_, catalogue_, node_.config().hydration,
                  node_.config().read_ahead_extents),
       ingest_(node_, filesystem_, catalogue_hints_, node_.config().ingest, &media_information_),
       torrent_search_(node_.config().torrent), cluster_jobs_(node_, ingest_, registry_),
@@ -128,13 +125,12 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
           },
           steady_time_source()),
       subsystems_(node_.config().plugin_path.value_or(std::filesystem::path{})),
-      horizon_builder_(filesystem_, catalogue_, local_.control(), store_),
+      reachability_(filesystem_, catalogue_, metadata_, metadata_server_, context_),
       files_api_(filesystem_, availability_),
       maintenance_(MaintenanceDependencies{
-          node_, local_, metadata_server_, store_, metadata_, metadata_, catalogue_,
-          horizon_builder_, ledger_, data_unreferenced_, control_unreferenced_, availability_,
-          media_information_, resources_.events, port_, instruments_.clock, instruments_.trace,
-          instruments_.maintenance_stage_hook, instruments_.constructed}) {
+          node_, local_, metadata_server_, store_node_, metadata_, metadata_, catalogue_,
+          availability_, media_information_, resources_.events, port_, instruments_.clock,
+          instruments_.trace, instruments_.maintenance_stage_hook, instruments_.constructed}) {
     routes_.bind(MessageType::get_ingest_jobs,
                  [this](const NodeInfo&, FrameType, const RpcMessage& request) {
                      return RpcMessage{MessageType::ingest_jobs_reply,
@@ -192,19 +188,22 @@ std::map<std::string, uint64_t> NodeServices::observation_gauges() {
         gauges["memory_ledger_caches_bytes"] = config.ledger_cache;
         gauges["memory_catalogue_bytes"] = catalogue_.resident_bytes();
     }
-    gauges["viewer_idle_ms"] = idle_ms(store_.idle_for(WorkClass::viewer));
-    gauges["loader_idle_ms"] = idle_ms(store_.idle_for(WorkClass::loader));
-    const auto repair = store_.repair_diagnostics();
+    gauges["viewer_idle_ms"] = idle_ms(context_.activity().idle_for(WorkClass::foreground));
+    gauges["loader_idle_ms"] = idle_ms(context_.activity().idle_for(WorkClass::loader));
+    // Repair's figures are the store node's.
+    const auto repair = store_node_.store().repair_diagnostics();
+    const auto gates = store_node_.repair().gates();
     gauges["repair_push_examined"] = repair.push_examined;
     gauges["repair_pull_examined"] = repair.pull_examined;
     gauges["repair_bytes_transferred"] = repair.bytes_transferred;
     gauges["repair_passes_completed"] = repair.passes_completed;
     gauges["repair_pull_unsourceable"] = repair.pull_unsourceable;
-    gauges["repair_gate_ran"] = repair.gate_ran;
-    gauges["repair_gate_share"] = repair.gate_share;
-    gauges["repair_gate_credit"] = repair.gate_credit;
-    gauges["repair_prompt_copies"] = repair.prompt_copies;
-    gauges["repair_estimated_network_bps"] = static_cast<uint64_t>(store_.estimated_network_bps());
+    gauges["repair_gate_ran"] = gates.ran;
+    gauges["repair_gate_share"] = gates.share;
+    gauges["repair_gate_credit"] = gates.credit;
+    gauges["repair_prompt_copies"] = store_node_.store().prompt_replication_stats().copies;
+    gauges["repair_estimated_network_bps"] =
+        static_cast<uint64_t>(store_node_.store().estimated_network_bps());
     // Held for the call, so a subsystem restart cannot pull the frontend out
     // from under it.
     if (auto frontend = registry_.fuse()) {
@@ -255,10 +254,10 @@ void NodeServices::start() {
     SubsystemContext context;
     context.config = &node_.config();
     context.node = &node_;
-    context.data_resources = &resources_.data;
     context.retained_memory = &resources_.memory;
     context.routes = &routes_;
     context.local_state = &local_;
+    context.store = &context_;
     context.ingest = &ingest_;
     context.registry = &registry_;
     context.filesystem = &filesystem_;
@@ -268,6 +267,12 @@ void NodeServices::start() {
     subsystems_.start(context);
     for (const auto& subsystem : subsystems_.statuses())
         note("subsystem " + subsystem.name);
+    // What Macha's state refers to: the inventory repair surveys and the
+    // collector judges by. The pass sweeps only on a node set to reclaim
+    // (maintenance.collect_garbage).
+    note("register reachability");
+    store_node_.register_reachability(dagda::domain::domain_v1, reachability_);
+    reachability_registered_ = true;
     note("start maintenance");
     maintenance_.start();
 }
@@ -323,6 +328,12 @@ void NodeServices::stop() {
     metadata_.stop_replication();
     note("stop maintenance");
     maintenance_.stop();
+    if (reachability_registered_) {
+        // Waits for a pass in progress, so the node reads the provider no more.
+        note("unregister reachability");
+        store_node_.unregister_reachability(dagda::domain::domain_v1);
+        reachability_registered_ = false;
+    }
     note("stop catalogue-installer");
     catalogue_installer_.stop();
     note("stop streaming");
@@ -401,7 +412,7 @@ NodeServices::retain_metadata_publication(const MetadataPublicationContext& cont
     // Either namespace may be a tree, so reads go through the namespace
     // primitives. An entry missed here never gets liveness evidence and can be
     // collected while still referenced.
-    auto namespace_nodes = ControlNamespaceNodeStore::for_reading(local_.control(), store_);
+    auto namespace_nodes = ControlNamespaceNodeStore::for_reading(context_);
     {
         const bool merge = !context.proposed.merge_parents.empty();
         if (context.delta) {
@@ -502,14 +513,15 @@ NodeServices::retain_metadata_publication(const MetadataPublicationContext& cont
     // This node's own claims, asking no peer. Only an object this commit
     // brings in that is not held here is looked for on the nodes present.
     const auto data_started = Clock::now();
-    const auto elsewhere = store_.retain_data_here(data, dot);
+    const auto elsewhere = context_.claims().retain_data_here(data, dot);
     std::vector<ObjectId> sought;
     for (const auto& id : introduced)
         if (!carried.contains(id) && std::binary_search(elsewhere.begin(), elsewhere.end(), id))
             sought.push_back(id);
     if (!sought.empty()) {
-        const auto unheld = store_.retain_data(sought, dot);
-        if (!unheld.empty()) {
+        const auto evidence = context_.claims().retain(RetentionClass::data, std::move(sought), dot,
+                                                       {}, call_deadline::metadata);
+        if (!evidence.finished || !evidence.unheld.empty()) {
             data_ms = since_ms(data_started);
             report("data-unheld");
             throw MetadataNotReady(
@@ -519,14 +531,17 @@ NodeServices::retain_metadata_publication(const MetadataPublicationContext& cont
     data_ms = since_ms(data_started);
     const auto control_started = Clock::now();
     const bool control_ok =
-        control.empty() || store_.retain_control(control, dot, DistributedStore::ClaimScope::here);
+        control.empty() || context_.claims()
+                               .retain(RetentionClass::control, control, dot, {},
+                                       call_deadline::metadata, dagda::Context::Claims::Scope::here)
+                               .held_here;
     control_ms = since_ms(control_started);
     if (!control_ok) {
         report("control-claim-failed");
         throw std::runtime_error("CONTROL retention claim could not be recorded on this node");
     }
     report("ok");
-    resources_.events.notify(NodeEvent::claims);
+    resources_.events.notify(node_event::claims);
     return {std::move(data), std::move(control)};
 }
 
@@ -540,10 +555,16 @@ void NodeServices::retain_on_peers(const NodeId& origin, uint64_t sequence,
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t).count());
     };
     const auto started = Clock::now();
-    (void)store_.retain_data(claims.data, dot);
+    // A claim still running at the deadline may yet land; one that does not
+    // is owed, and repair finds what is unheld.
+    if (!claims.data.empty())
+        (void)context_.claims().retain(RetentionClass::data, claims.data, dot, {},
+                                       call_deadline::metadata);
     const auto data_ms = ms_since(started);
     if (!claims.control.empty())
-        (void)store_.retain_control(claims.control, dot, DistributedStore::ClaimScope::every_node);
+        (void)context_.claims().retain(RetentionClass::control, claims.control, dot, {},
+                                       call_deadline::metadata,
+                                       dagda::Context::Claims::Scope::every_node);
     const auto total_ms = ms_since(started);
     if (total_ms >= 250 && Log::enabled(LogLevel::debug))
         Log::debug("metadata claims on peers dot=" + to_string(origin).substr(0, 6) + ":" +

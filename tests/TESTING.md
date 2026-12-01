@@ -113,6 +113,18 @@ ThreadSanitizer keeps its own shadow state and cannot share a process with
 AddressSanitizer's, so the configure step refuses the combination rather than
 letting the compiler reject it later and less legibly.
 
+A TSan run uses `tests/tsan.supp` joined with the suppressions Dannan installs
+(TSan reads a single file):
+
+```sh
+cat "$(find "$DANNAN_PREFIX" -name '*tsan*supp*' | head -1)" tests/tsan.supp > build-tsan/tsan.supp
+TSAN_OPTIONS="halt_on_error=1:suppressions=$PWD/build-tsan/tsan.supp" ./run-tests.sh build-tsan
+```
+
+`tests/tsan.supp` covers only system libraries that are not built with TSan
+(FFmpeg, libtorrent, libstdc++'s `exception_ptr`), whose own synchronization
+TSan cannot see. A race with Macha code on both sides is fixed, not suppressed.
+
 Case deadlines are scaled automatically in a sanitizer build (3x under ASan,
 10x under TSan), because the declared 30/60/120 second deadlines were chosen
 against an ordinary build and a spurious timeout would hide the sanitizer

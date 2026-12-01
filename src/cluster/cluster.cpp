@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cluster/cluster.hpp"
+
 #include "cluster/call_deadline.hpp"
 #include "cluster/dannan_bridge.hpp"
 #include "cluster/rpc_wait.hpp"
 #include "cluster/telemetry_bridge.hpp"
 #include "diagnostics.hpp"
+#include <dagda/store/placement.h>
 
 #include "codec.hpp"
 #include "log.hpp"
 #include "macha_version.hpp"
 #include "supervised.hpp"
 
+#include <dagda/version.h>
 #include <dannan/reach/upnp.h>
+#include <dannan/version.h>
 
 #include <algorithm>
 #include <array>
@@ -34,12 +38,9 @@ NodeInfo self_info(const Config& config, const NodeId& id, uint8_t flags) {
     return node;
 }
 
-// Macha's recovery planes, by the names the node's readiness declares.
-constexpr std::array<std::pair<RecoveryProgress::Plane, const char*>, 5> recovery_planes{{
-    {RecoveryProgress::data_storage, "data_storage"},
-    {RecoveryProgress::control_storage, "control_storage"},
-    {RecoveryProgress::cache, "cache"},
-    {RecoveryProgress::retention, "retention"},
+// Macha's own recovery plane, by the name the node's readiness declares. The store's
+// planes are the store node's to declare and mark.
+constexpr std::array<std::pair<RecoveryProgress::Plane, const char*>, 1> recovery_planes{{
     {RecoveryProgress::metadata, "metadata"},
 }};
 
@@ -92,26 +93,24 @@ PlaybackBudgets enforced_playback_budgets(const StreamingConfig& streaming) {
     return playback;
 }
 
-NodeRuntime::NodeRuntime(Config config, const NodeIdentity& identity, RecoveryProgress& progress,
+NodeRuntime::NodeRuntime(Config config, ClusterKeys keys, RecoveryProgress& progress,
                          TranscodeRateBook& transcode_rates, MessageRoutes& routes,
-                         NodeEvents& events, StartupStageHook startup_stage_hook)
-    : cfg_(normalize_config(std::move(config))), identity_(identity), progress_(progress),
-      transcode_rates_(transcode_rates), events_(events),
-      startup_stage_hook_(std::move(startup_stage_hook)), startup_unix_ms_(unix_ms()),
+                         StartupStageHook startup_stage_hook)
+    : cfg_(normalize_config(std::move(config))), keys_(keys), progress_(progress),
+      transcode_rates_(transcode_rates), startup_stage_hook_(std::move(startup_stage_hook)),
+      startup_unix_ms_(unix_ms()),
       host_(node_config(), routes, 2,
             [this](const NodeInfo&, const RpcMessage& notice) { on_metadata_notice(notice); }),
+      identity_(keys_, host_.node().identity()),
       members_(
           self_info(cfg_, identity_.id,
                     node_flags_for(host_.node().inbound().capable(),
                                    resolve_hosts_extents(cfg_, host_.node().inbound().capable()))),
           cfg_.dead_after),
       telemetry_(std::make_shared<DannanTelemetry>(host_.node().telemetry())) {
-    // One identity file, read by both: a mismatch is a state path in two minds.
-    if (host_.node().identity().id() != dannan_id(identity_.id))
-        throw std::logic_error(
-            "the node's id is not Macha's: " + to_string(macha_id(host_.node().identity().id())) +
-            " and " + to_string(identity_.id));
     auto& node = host_.node();
+    // Before the store node, which names the same kinds.
+    node_event::name_kinds(node.events());
     members_.follow(std::make_shared<DannanMembership>(node.nodes(), node.nodes().self().id));
     // Ready once the planes are and recovery has built what runs on them.
     node.readiness().hold_until_marked();
@@ -126,7 +125,7 @@ NodeRuntime::~NodeRuntime() {
 }
 
 dannan::NodeConfig NodeRuntime::node_config() {
-    auto config = dannan_node_config(cfg_, dannan_cluster_key(identity_.keys));
+    auto config = dannan_node_config(cfg_, dannan_cluster_key(keys_));
     config.version = std::string(kServerVersion);
     for (const auto& [plane, name] : recovery_planes)
         config.planes.emplace_back(name);
@@ -148,26 +147,36 @@ dannan::NodeConfig NodeRuntime::node_config() {
 }
 
 void NodeRuntime::write_telemetry(dannan::status::Telemetry& record) const {
-    // Telemetry runs during recovery: unready planes report zero capacity and
-    // usage rather than the node vanishing from the cluster.
+    // The store's figures from this node's own record, as its server last
+    // advertised them. Telemetry runs during recovery: a store not yet open
+    // reports zero capacity and usage rather than the node vanishing.
+    const auto self = host_.node().nodes().self();
+    const auto figures = dagda::store::figures_of(self).value_or(dagda::store::StoreFigures{});
     HostedTelemetry hosted;
-    hosted.storage_capacity = advertised_storage_capacity_.load(std::memory_order_relaxed);
-    hosted.storage_used = advertised_storage_used_.load(std::memory_order_relaxed);
-    hosted.cache_capacity = advertised_cache_capacity_.load(std::memory_order_relaxed);
-    hosted.cache_used = advertised_cache_used_.load(std::memory_order_relaxed);
+    hosted.storage_capacity = self.advert_u64(dagda::store::capacity_advert).value_or(0);
+    hosted.storage_used = figures.used;
+    hosted.cache_capacity = figures.cache_capacity;
+    hosted.cache_used = figures.cache_used;
+    {
+        Lock lock(control_storage_mutex_);
+        if (control_storage_) {
+            const auto control = control_storage_();
+            hosted.control_storage_capacity = control.capacity;
+            hosted.control_storage_used = control.used;
+        }
+    }
     hosted.metadata_generation = advertised_metadata_generation_.load(std::memory_order_relaxed);
-    hosted.storage_backends_online = advertised_backends_online_.load(std::memory_order_relaxed);
+    hosted.storage_backends_online = static_cast<uint32_t>(figures.backends_online);
     hosted.api_endpoint = advertised_api_endpoint(cfg_.catalogue.api, members_.self().host);
+    hosted.dannan_version = dannan::library_version();
+    hosted.dagda_version = dagda::library_version();
     hosted.playback = enforced_playback_budgets(cfg_.streaming);
     if (cfg_.streaming.enabled)
         hosted.playback.transcode_rates = transcode_rates_.summary();
-    hosted.cache.hits = advertised_cache_hits_.load(std::memory_order_relaxed);
-    hosted.cache.misses = advertised_cache_misses_.load(std::memory_order_relaxed);
-    hosted.cache.evictions = advertised_cache_evictions_.load(std::memory_order_relaxed);
+    hosted.cache.hits = figures.cache_hits;
+    hosted.cache.misses = figures.cache_misses;
+    hosted.cache.evictions = figures.cache_evictions;
     write_hosted_telemetry(record, hosted);
-    // A core field the node leaves unwritten: the routes usable now.
-    if (const auto stats = readable_node().client_stats())
-        record.set_u64(dannan::status::field::connections_canonical, stats->canonical_connections);
 }
 
 bool NodeRuntime::all_local_state_ready() const noexcept {
@@ -177,44 +186,32 @@ bool NodeRuntime::all_local_state_ready() const noexcept {
 NodeReadiness NodeRuntime::readiness() const {
     NodeReadiness out;
     out.control_plane_online = control_plane_online_.load(std::memory_order_acquire);
-    out.data_storage_ready = progress_.has(RecoveryProgress::data_storage);
+    // The store's planes, as the store node marks them on the node's readiness.
+    const auto& planes = readable_node().readiness();
+    out.data_storage_ready = planes.has("data_storage");
+    // No disk online, as the store's server last advertised its figures.
+    const auto figures = dagda::store::figures_of(host_.node().nodes().self());
     out.data_storage_degraded = out.data_storage_ready && !cfg_.storage_backends.empty() &&
-                                advertised_backends_online_.load(std::memory_order_relaxed) == 0;
-    out.control_storage_ready = progress_.has(RecoveryProgress::control_storage);
-    out.cache_ready = progress_.has(RecoveryProgress::cache);
-    out.retention_ready = progress_.has(RecoveryProgress::retention);
+                                figures && figures->backends_online == 0;
+    out.control_storage_ready = planes.has("control_storage");
+    out.cache_ready = planes.has("cache");
+    out.retention_ready = planes.has("retention");
     out.metadata_ready = progress_.has(RecoveryProgress::metadata);
     out.local_state_ready = all_local_state_ready();
-    out.failed = progress_.failed();
+    // A store plane's failure is marked on the node's readiness as it happens, while
+    // the other planes may still be recovering; Macha's own, when its recovery ends.
+    out.failed = progress_.failed() || planes.failed();
     out.started_unix_ms = startup_unix_ms_;
     out.ready_unix_ms = progress_.ready_unix_ms();
-    out.error = progress_.error();
+    out.error = progress_.failed() ? progress_.error() : planes.error();
     return out;
 }
 
 void NodeRuntime::publish_self() {
-    auto& nodes = host_.node().nodes();
-    nodes.advertise(advert::capacity,
-                    dannan::membership::u64_advert(
-                        advertised_storage_capacity_.load(std::memory_order_relaxed)));
-    nodes.advertise(advert::used, dannan::membership::u64_advert(
-                                      advertised_storage_used_.load(std::memory_order_relaxed)));
-    nodes.advertise(advert::metadata_generation,
-                    dannan::membership::u64_advert(
-                        advertised_metadata_generation_.load(std::memory_order_relaxed)));
-}
-
-void NodeRuntime::advertise_storage(uint64_t used, uint64_t capacity) {
-    members_.storage(used, capacity);
-    advertised_storage_used_.store(used, std::memory_order_relaxed);
-    advertised_storage_capacity_.store(capacity, std::memory_order_relaxed);
-    auto& nodes = host_.node().nodes();
-    nodes.advertise(advert::capacity, dannan::membership::u64_advert(capacity));
-    nodes.advertise(advert::used, dannan::membership::u64_advert(used));
-}
-
-void NodeRuntime::advertise_storage_backends(uint32_t online) {
-    advertised_backends_online_.store(online, std::memory_order_relaxed);
+    host_.node().nodes().advertise(
+        advert::metadata_generation,
+        dannan::membership::u64_advert(
+            advertised_metadata_generation_.load(std::memory_order_relaxed)));
 }
 
 void NodeRuntime::advertise_metadata_generation(uint64_t generation) {
@@ -222,14 +219,6 @@ void NodeRuntime::advertise_metadata_generation(uint64_t generation) {
     advertised_metadata_generation_.store(generation, std::memory_order_relaxed);
     host_.node().nodes().advertise(advert::metadata_generation,
                                    dannan::membership::u64_advert(generation));
-}
-
-void NodeRuntime::advertise_cache(uint64_t capacity, uint64_t used, const CacheActivity& activity) {
-    advertised_cache_capacity_.store(capacity, std::memory_order_relaxed);
-    advertised_cache_used_.store(used, std::memory_order_relaxed);
-    advertised_cache_hits_.store(activity.hits, std::memory_order_relaxed);
-    advertised_cache_misses_.store(activity.misses, std::memory_order_relaxed);
-    advertised_cache_evictions_.store(activity.evictions, std::memory_order_relaxed);
 }
 
 bool NodeRuntime::wait_local_state_ready(std::chrono::milliseconds timeout) {
@@ -368,60 +357,14 @@ RpcReply NodeRuntime::call(const Endpoint& endpoint, MessageType type,
 }
 
 AsyncRpc NodeRuntime::call_async(const NodeInfo& node, MessageType type,
-                                 std::span<const uint8_t> payload,
-                                 std::chrono::milliseconds deadline) {
-    return call_async(node, type, payload, default_frame_type(type), deadline);
-}
-
-AsyncRpc NodeRuntime::call_async(const Endpoint& endpoint, MessageType type,
-                                 std::span<const uint8_t> payload,
-                                 std::chrono::milliseconds deadline) {
-    return call_async(endpoint, type, payload, default_frame_type(type), deadline);
-}
-
-AsyncRpc NodeRuntime::call_async(const NodeInfo& node, MessageType type,
                                  std::span<const uint8_t> payload, FrameType frame_type,
                                  std::chrono::milliseconds deadline) {
     refuse_when_stopping();
     return place(node, type, payload, frame_type, deadline);
 }
 
-AsyncRpc NodeRuntime::call_async(const Endpoint& endpoint, MessageType type,
-                                 std::span<const uint8_t> payload, FrameType frame_type,
-                                 std::chrono::milliseconds deadline) {
-    refuse_when_stopping();
-    return host_.call_async(endpoint, type, payload, frame_type, deadline);
-}
-
-size_t NodeRuntime::broadcast_best_effort(const RpcMessage& message, FrameType frame_type) {
-    return host_.node().channels().broadcast_best_effort(dannan_message(message),
-                                                         dannan_frame(frame_type));
-}
-
 size_t NodeRuntime::broadcast_notify(const RpcMessage& message, FrameType frame_type) {
-    return host_.node().channels().notify(dannan_message(message), dannan_frame(frame_type));
-}
-
-TrafficTotals NodeRuntime::traffic_totals() const {
-    const auto traffic = host_.node().traffic();
-    TrafficTotals totals;
-    totals.in_bytes = traffic.in_bytes;
-    totals.out_bytes = traffic.out_bytes;
-    return totals;
-}
-
-bool NodeRuntime::peer_viewers_active(std::chrono::milliseconds fresh_for) const {
-    for (const auto& view : telemetry_.views(fresh_for)) {
-        if (view.telemetry.node_id == node_id() || !view.fresh)
-            continue;
-        for (const auto& entry : view.telemetry.traffic) {
-            const auto type = static_cast<FrameType>(entry.frame_class);
-            if ((type == FrameType::foreground || type == FrameType::read_ahead) &&
-                (entry.in_bytes_per_s || entry.out_bytes_per_s))
-                return true;
-        }
-    }
-    return false;
+    return host_.node().channels().notify(dannan_message(message), frame_type);
 }
 
 void NodeRuntime::announce_metadata_generation(uint64_t generation) {
@@ -431,7 +374,7 @@ void NodeRuntime::announce_metadata_generation(uint64_t generation) {
     // pre-sibling snapshot until the cache TTL expires.
     metadata_announcements_.fetch_add(1, std::memory_order_relaxed);
     remote_metadata_epoch_.fetch_add(1, std::memory_order_acq_rel);
-    events_.notify(NodeEvent::metadata);
+    events().notify(node_event::metadata);
     advertise_metadata_generation(generation);
     Writer writer;
     writer.u64(generation);
@@ -458,7 +401,7 @@ void NodeRuntime::on_metadata_notice(const RpcMessage& notice) {
     // Only a notice made stale by a strictly newer generation is ignored.
     if (current <= generation) {
         remote_metadata_epoch_.fetch_add(1, std::memory_order_acq_rel);
-        events_.notify(NodeEvent::metadata);
+        events().notify(node_event::metadata);
     }
 }
 
@@ -467,22 +410,21 @@ void NodeRuntime::on_roster_change(const dannan::RosterChange& change) {
     if (node.id == identity_.id)
         return;
     const auto previous_generation = remote_metadata_generation_.load();
-    bool topology = false;
+    // Joins, leaves and place changes are Dannan's membership events; what
+    // Macha raises is metadata: a higher generation heard of, or a peer's
+    // write floor changed.
+    bool floor_changed = false;
     switch (change.kind) {
     case dannan::RosterChange::Kind::joined:
-        topology = true;
         roster_told_[node.id] = node;
         break;
     case dannan::RosterChange::Kind::left:
-        topology = true;
         roster_told_.erase(node.id);
         break;
     case dannan::RosterChange::Kind::changed: {
         auto [told, inserted] = roster_told_.try_emplace(node.id, node);
-        const auto& before = told->second;
-        topology = inserted || before.host != node.host || before.port != node.port ||
-                   before.failure_domain != node.failure_domain || before.flags != node.flags ||
-                   before.metadata_write_replicas_required != node.metadata_write_replicas_required;
+        floor_changed = !inserted && told->second.metadata_write_replicas_required !=
+                                         node.metadata_write_replicas_required;
         told->second = node;
         break;
     }
@@ -492,8 +434,8 @@ void NodeRuntime::on_roster_change(const dannan::RosterChange& change) {
         raise_remote_metadata_generation(node.metadata_generation);
         newer = node.metadata_generation > previous_generation;
     }
-    if (topology || newer)
-        events_.notify(topology ? NodeEvent::topology : NodeEvent::metadata);
+    if (newer || floor_changed)
+        events().notify(node_event::metadata);
 }
 
 void NodeRuntime::wake_runtime() {
@@ -541,21 +483,31 @@ void NodeRuntime::follow_self() {
         " source=" + (connectivity ? connectivity->advertised_source : std::string("configured")));
 }
 
-// The node logs its inbound change, with hosts_extents beside it; here placement
-// moves as for a join or leave.
+// The node logs its inbound change, with hosts_extents beside it.
 void NodeRuntime::follow_inbound() {
     const bool capable = host_.node().inbound().capable();
     if (inbound_applied_ == capable)
         return;
-    const bool first = !inbound_applied_;
     inbound_applied_ = capable;
     const bool hosts = resolve_hosts_extents(cfg_, capable);
-    if (hosts)
-        host_.node().nodes().advertise(advert::hosts_extents, dannan::net::Bytes{1});
-    else
-        host_.node().nodes().withdraw(advert::hosts_extents);
-    if (members_.set_flags(capable, hosts) && !first)
-        events_.notify(NodeEvent::topology);
+    // Dannan raises membership for the capability, and topology for the
+    // store's advert, which its server writes.
+    (void)members_.set_flags(capable, hosts);
+    Lock lock(hosts_mutex_);
+    if (hosts_listener_)
+        hosts_listener_(hosts);
+}
+
+void NodeRuntime::follow_control_storage(std::function<ControlStorageFigures()> reader) {
+    Lock lock(control_storage_mutex_);
+    control_storage_ = std::move(reader);
+}
+
+void NodeRuntime::follow_hosts_extents(std::function<void(bool)> listener) {
+    Lock lock(hosts_mutex_);
+    hosts_listener_ = std::move(listener);
+    if (hosts_listener_)
+        hosts_listener_(hosts_extents());
 }
 
 // The highest generation heard of is only worth chasing while some node
@@ -581,7 +533,7 @@ void NodeRuntime::settle_remote_generation() {
         return;
     auto expected = heard;
     if (remote_metadata_generation_.compare_exchange_strong(expected, backed))
-        events_.notify(NodeEvent::metadata);
+        events().notify(node_event::metadata);
     remote_generation_unbacked_since_.reset();
 }
 

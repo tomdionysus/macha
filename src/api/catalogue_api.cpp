@@ -2,6 +2,7 @@
 #include "api/catalogue_api.hpp"
 #include "api/paging.hpp"
 #include "catalogue/media_information.hpp"
+#include "catalogue/skip_segments.hpp"
 #include "macha_version.hpp"
 #include "media/media_containers.hpp"
 
@@ -22,6 +23,7 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <variant>
 
 namespace macha {
 namespace {
@@ -785,22 +787,25 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
                 return error(400, "bad_media_id", "immutable macha media ID required");
             return media_content(request, media_id);
         }
-        constexpr std::string_view profile_suffix = "/profile";
-        if (request.method == "GET" && request.path.starts_with(media_prefix) &&
-            request.path.ends_with(profile_suffix)) {
+        // A media id's stored profile, produced now on the foreground path a session
+        // create uses when none is stored; else the answer for why there is none.
+        // The profile and segments routes answer alike for media they cannot place.
+        const auto media_profile_or_answer =
+            [&](std::string_view suffix,
+                std::string_view not_applicable) -> std::variant<MediaProbeResult, HttpResponse> {
             auto encoded = std::string_view(request.path).substr(media_prefix.size());
-            encoded.remove_suffix(profile_suffix.size());
+            encoded.remove_suffix(suffix.size());
             auto media_id = url_decode(encoded);
             if (!media_id.starts_with("macha:"))
                 return error(400, "bad_media_id", "immutable macha media ID required");
             // A book has no streams to profile; it is read through its content.
             if (book_media(media_id))
-                return json(422, "{\"error\":\"profile_not_applicable\",\"message\":"
-                                 "\"a book's file has no playback profile\",\"kind\":\"book\"}");
+                return json(422, "{\"error\":\"" + std::string(not_applicable) +
+                                     "\",\"message\":\"a book's file has no playback profile\","
+                                     "\"kind\":\"book\"}");
             auto profile = catalogue_.media_profile(media_id);
             if (!profile && resolve_media_profile_) {
-                // No stored profile: produce and persist one now on the foreground path a
-                // session create uses; background profiling yields to it.
+                // Background profiling yields to this.
                 try {
                     profile = resolve_media_profile_(media_id);
                 } catch (const MediaEngineUnavailable& e) {
@@ -826,13 +831,52 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
                 response.headers["Location"] = request.path;
                 return response;
             }
+            return std::move(*profile);
+        };
+
+        constexpr std::string_view profile_suffix = "/profile";
+        if (request.method == "GET" && request.path.starts_with(media_prefix) &&
+            request.path.ends_with(profile_suffix)) {
+            auto resolved = media_profile_or_answer(profile_suffix, "profile_not_applicable");
+            if (auto* answer = std::get_if<HttpResponse>(&resolved))
+                return std::move(*answer);
+            const auto& profile = std::get<MediaProbeResult>(resolved);
+            auto encoded = std::string_view(request.path).substr(media_prefix.size());
+            encoded.remove_suffix(profile_suffix.size());
+            const auto media_id = url_decode(encoded);
             // A media id names its bytes, so its size never changes; a size
             // this node cannot find yet is not cached as an answer.
             const auto size = media_size_ ? media_size_(media_id) : std::nullopt;
-            auto response = json(200, media_profile_json(media_id, *profile, size).dump());
+            auto response = json(200, media_profile_json(media_id, profile, size).dump());
             response.headers["Cache-Control"] =
                 size ? "private, max-age=31536000, immutable" : "private, no-cache";
             response.headers["ETag"] = json_escape(media_id);
+            return response;
+        }
+
+        // The stretches a viewer may skip, from the media's chapters. Later sources
+        // (fingerprints, manual edits) can change them, so the answer is not cached.
+        constexpr std::string_view segments_suffix = "/segments";
+        if (request.method == "GET" && request.path.starts_with(media_prefix) &&
+            request.path.ends_with(segments_suffix)) {
+            auto resolved = media_profile_or_answer(segments_suffix, "segments_not_applicable");
+            if (auto* answer = std::get_if<HttpResponse>(&resolved))
+                return std::move(*answer);
+            const auto& profile = std::get<MediaProbeResult>(resolved);
+            auto encoded = std::string_view(request.path).substr(media_prefix.size());
+            encoded.remove_suffix(segments_suffix.size());
+            Json::Array segments;
+            for (const auto& segment : chapter_skip_segments(profile.chapters))
+                segments.emplace_back(Json::Object{
+                    {"kind", std::string(skip_segment_kind_name(segment.kind))},
+                    {"start_ms", segment.start_ms},
+                    {"end_ms", segment.end_ms},
+                    {"source", std::string(skip_segment_source_name(segment.source))}});
+            auto response = json(200, Json(Json::Object{{"status", "ok"},
+                                                        {"media_id", url_decode(encoded)},
+                                                        {"segments", Json(std::move(segments))}})
+                                          .dump());
+            response.headers["Cache-Control"] = "private, no-cache";
             return response;
         }
 

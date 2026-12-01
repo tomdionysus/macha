@@ -241,7 +241,7 @@ ViewerWeightedAdmission::ViewerWeightedAdmission(FileSystem& filesystem, const F
       share_(config.viewer_weight, config.loader_weight) {}
 
 bool ViewerWeightedAdmission::viewer_active() const {
-    return quiet_.count() > 0 && fs_.idle_for(WorkClass::viewer) < quiet_;
+    return quiet_.count() > 0 && fs_.idle_for(WorkClass::foreground) < quiet_;
 }
 
 bool ViewerWeightedAdmission::can_start(TimePoint now) {
@@ -266,7 +266,7 @@ void ViewerWeightedAdmission::finished(TimePoint now) {
 
 std::optional<std::chrono::milliseconds> ViewerWeightedAdmission::retry_after(TimePoint now) {
     // The earlier of the viewer window closing and the loader's cooldown.
-    const auto idle = fs_.idle_for(WorkClass::viewer);
+    const auto idle = fs_.idle_for(WorkClass::foreground);
     if (quiet_.count() <= 0 || idle >= quiet_)
         return std::chrono::milliseconds(0);
     auto retry = quiet_ - idle;
@@ -380,7 +380,18 @@ struct FuseFrontend::State {
         mutable IoMutex mutex;
         // Set before the inode is shared.
         uint64_t id{};
+        // The committed content. Its extent list is held only while the inode is
+        // in use (open, dirty, publishing or awaiting confirmation); idle, it is
+        // dropped and loaded again from the namespace view when next needed. The
+        // fingerprint and count stand for the list meanwhile.
         FsEntry base MACHA_GUARDED_BY(mutex);
+        bool base_extents_held MACHA_GUARDED_BY(mutex){true};
+        // Whether the namespace view can supply the list again: false for a base
+        // recovered from the journal alone, whose list is then never dropped.
+        bool base_reloadable MACHA_GUARDED_BY(mutex){};
+        uint64_t base_extents_fingerprint MACHA_GUARDED_BY(mutex){};
+        size_t base_extent_count MACHA_GUARDED_BY(mutex){};
+        // What callers see: attributes only, never extents.
         FsEntry visible MACHA_GUARDED_BY(mutex);
         std::string current_path MACHA_GUARDED_BY(mutex);
         std::optional<std::string> published_path MACHA_GUARDED_BY(mutex);
@@ -445,6 +456,12 @@ struct FuseFrontend::State {
         uint64_t unconfirmed_data_sequence MACHA_GUARDED_BY(mutex){};
         uint64_t unconfirmed_publication_bytes MACHA_GUARDED_BY(mutex){};
         std::optional<FsEntry> unconfirmed_data_entry MACHA_GUARDED_BY(mutex);
+        // This node's latest mutation when the inode last published: a view
+        // that lacks it is behind the inode, never a replacement of it.
+        MetadataDot published_dot MACHA_GUARDED_BY(mutex);
+        // An adoption of this inode's path waited for its publication in flight;
+        // the path is looked at again when the publication finishes.
+        bool adoption_deferred MACHA_GUARDED_BY(mutex){};
 
         ~Inode() {
             if (spool_fd >= 0)
@@ -790,12 +807,27 @@ struct FuseFrontend::State {
     // Serialises namespace refreshes; guards no state. Held across journal
     // appends and namespace node reads.
     IoMutex refresh_mutex;
+    Mutex refresh_stage_mutex;
+    std::function<void()> refresh_view_taken MACHA_GUARDED_BY(refresh_stage_mutex);
+    std::function<void(uint64_t)> publication_committed MACHA_GUARDED_BY(refresh_stage_mutex);
     std::atomic_uint64_t refreshed_namespace_revision{};
     // The tree `paths` was last brought into line with. A refresh applies
     // what differs between it and the new tree, unless the view may have
     // parted from it: an operation applied here and then retired without
     // being published. Then, and the first time, the whole tree is walked.
     std::optional<ObjectId> adopted_namespace_root MACHA_GUARDED_BY(namespace_mutex);
+    // The clock of the view last adopted. Adoption only moves forward: a view
+    // lacking any of it would read another node's changes as undone.
+    std::map<NodeId, uint64_t> adopted_clock MACHA_GUARDED_BY(namespace_mutex);
+    // Paths whose adoption waited for a publication in flight on their inode:
+    // the view may hold its commit before the inode's base does. Adopted again,
+    // by the same rules, once a publication on one of them has finished.
+    std::set<std::string, std::less<>> deferred_adoptions MACHA_GUARDED_BY(namespace_mutex);
+    std::atomic_bool deferred_adoption_ready{false};
+    // Recovered publications start after the first adoption since start, so it
+    // judges each recovered inode against the view before any of them runs.
+    std::atomic_bool recovered_data_waits{false};
+    std::atomic_bool recovered_data_wait_logged{false};
     std::atomic_bool namespace_view_diverged{true};
     // Last revision whose deferred adoption was logged; logs once per view.
     std::atomic_uint64_t namespace_refresh_deferred_logged_revision{};
@@ -866,6 +898,10 @@ struct FuseFrontend::State {
     std::atomic_uint64_t journal_recovery_quarantined_bytes{};
     std::atomic_uint64_t recovery_dropped_operations{};
     std::atomic_uint64_t publications_abandoned{};
+    // Idle inodes hold no extent list: how often one was loaded for use and
+    // dropped again.
+    std::atomic_uint64_t extent_lists_loaded{};
+    std::atomic_uint64_t extent_lists_released{};
     // Earliest backed-off inode due time (steady-clock ns; 0 = none); the idle
     // data loop sleeps to it.
     std::atomic<int64_t> deferred_retry_due_ns{0};
@@ -1712,7 +1748,7 @@ struct FuseFrontend::State {
         payload.u8(inode->published_path ? 1 : 0);
         if (const auto published = inode->published_path)
             payload.string(*published);
-        encode_fuse_entry(payload, inode->base);
+        encode_fuse_entry(payload, journal_base_locked(*inode));
         encode_fuse_entry(payload, inode->visible);
         payload.u64(inode->namespace_sequence);
         payload.u64(inode->next_data_sequence);
@@ -2594,6 +2630,133 @@ struct FuseFrontend::State {
         return ids;
     }
 
+    // Stands for an extent list while it is not held: equal lists, equal
+    // fingerprints. Empty is 0, an inode's starting value.
+    static uint64_t extents_fingerprint(const std::vector<ExtentRef>& extents) {
+        if (extents.empty())
+            return 0;
+        uint64_t hash = 0xcbf29ce484222325ULL;
+        const auto mix = [&hash](const void* data, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            for (size_t i = 0; i < size; ++i) {
+                hash ^= bytes[i];
+                hash *= 0x100000001b3ULL;
+            }
+        };
+        for (const auto& extent : extents) {
+            mix(&extent.offset, sizeof extent.offset);
+            mix(&extent.length, sizeof extent.length);
+            mix(extent.id.bytes.data(), extent.id.bytes.size());
+            const uint8_t hole = extent.hole ? 1 : 0;
+            mix(&hole, sizeof hole);
+        }
+        return hash;
+    }
+
+    // An entry's attributes, without copying its extent list.
+    static FsEntry attributes_of(const FsEntry& entry) {
+        FsEntry out;
+        out.type = entry.type;
+        out.mode = entry.mode;
+        out.uid = entry.uid;
+        out.gid = entry.gid;
+        out.size = entry.size;
+        out.ctime_ns = entry.ctime_ns;
+        out.mtime_ns = entry.mtime_ns;
+        out.version = entry.version;
+        out.provenance = entry.provenance;
+        return out;
+    }
+
+    static bool inode_in_use_locked(const Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        return inode.open_handles != 0 || !inode.data_ops.empty() ||
+               inode.durability_pending != 0 || inode.unconfirmed_data_entry || inode.data_queued ||
+               inode.data_running || inode.data_enqueue_pending || inode.data_deferred ||
+               inode.data_publication;
+    }
+
+    // Whether `entry` holds the inode's committed content, extents compared by
+    // fingerprint when the list is not held.
+    static bool same_base_content_locked(const Inode& inode, const FsEntry& entry)
+        MACHA_REQUIRES(inode.mutex) {
+        if (inode.base.type != entry.type || inode.base.size != entry.size)
+            return false;
+        if (inode.base_extents_held)
+            return inode.base.extents == entry.extents;
+        return inode.base_extent_count == entry.extents.size() &&
+               inode.base_extents_fingerprint == extents_fingerprint(entry.extents);
+    }
+
+    // The inode takes `entry` as its committed content; an idle inode keeps only
+    // its attributes and the list's fingerprint, unless the namespace view
+    // cannot supply the list again (`reloadable` false).
+    static void set_base_locked(Inode& inode, const FsEntry& entry, bool reloadable = true)
+        MACHA_REQUIRES(inode.mutex) {
+        inode.base_extents_fingerprint = extents_fingerprint(entry.extents);
+        inode.base_extent_count = entry.extents.size();
+        inode.base_reloadable = reloadable;
+        if (!reloadable || entry.extents.empty() || inode_in_use_locked(inode)) {
+            inode.base = entry;
+            inode.base_extents_held = true;
+            return;
+        }
+        inode.base = attributes_of(entry);
+        inode.base_extents_held = false;
+    }
+
+    // Drops the extent list once nothing needs it.
+    void release_base_extents_if_idle_locked(Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        if (!inode.base_extents_held || !inode.base_reloadable || !inode.published_path ||
+            inode.base.extents.empty() || inode_in_use_locked(inode))
+            return;
+        std::vector<ExtentRef>{}.swap(inode.base.extents);
+        inode.base_extents_held = false;
+        extent_lists_released.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Loads the extent list for use from the accepted namespace view. A view
+    // holding other content at the inode's path holds newer content, which the
+    // idle inode adopts as a namespace refresh would.
+    void hold_base_extents_locked(Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        if (inode.base_extents_held)
+            return;
+        const auto path = inode.published_path;
+        if (!path)
+            throw FsError(ENOENT, "FUSE file is no longer in the namespace");
+        std::optional<FsEntry> entry;
+        if (auto view = fs.available_snapshot_view())
+            entry = snapshot_entry(*view->snapshot, fs.namespace_nodes(), *path);
+        if (!entry || entry->type != inode.base.type)
+            throw FsError(ENOENT, "FUSE file is no longer in the namespace");
+        if (!same_base_content_locked(inode, *entry)) {
+            inode.visible = attributes_of(*entry);
+            inode.admitted_size = entry->size;
+        }
+        inode.base_extents_fingerprint = extents_fingerprint(entry->extents);
+        inode.base_extent_count = entry->extents.size();
+        inode.base = std::move(*entry);
+        inode.base_extents_held = true;
+        inode.base_reloadable = true;
+        extent_lists_loaded.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // The base a journal descriptor records: with its extents, which recovery
+    // may publish from. An idle inode's list is fetched for the record and not
+    // kept; if the view no longer holds its content (the file left or changed
+    // under it), the record carries attributes only and recovery reads the view.
+    FsEntry journal_base_locked(const Inode& inode) MACHA_REQUIRES(inode.mutex) {
+        if (inode.base_extents_held || !inode.published_path)
+            return inode.base;
+        auto out = inode.base;
+        if (auto view = fs.available_snapshot_view()) {
+            auto entry =
+                snapshot_entry(*view->snapshot, fs.namespace_nodes(), *inode.published_path);
+            if (entry && same_base_content_locked(inode, *entry))
+                out.extents = std::move(entry->extents);
+        }
+        return out;
+    }
+
     void note_inode_inserted_locked() MACHA_REQUIRES(namespace_mutex) {
         const auto current = inode_count.fetch_add(1, std::memory_order_relaxed) + 1;
         auto peak = peak_inode_count.load(std::memory_order_relaxed);
@@ -2609,7 +2772,9 @@ struct FuseFrontend::State {
         auto found = inodes.find(id);
         if (found == inodes.end() || id == 1)
             return;
-        const auto& inode = found->second;
+        // Held by value, before the lock: erasing the table's entry below may drop the last
+        // other owner, and the lock must be released before the inode and its mutex go.
+        const auto inode = found->second;
         Lock inode_lock(inode->mutex);
         const bool detached = !inode->published_path;
         const bool no_handles = !inode->open_handles && !inode->writable_handles;
@@ -3067,7 +3232,7 @@ struct FuseFrontend::State {
                     found->second->published_path = op.from;
                     if (snapshot) {
                         if (auto entry = snapshot_entry(*snapshot, fs.namespace_nodes(), op.from))
-                            found->second->base = *entry;
+                            set_base_locked(*found->second, *entry);
                     }
                 }
             }
@@ -3075,15 +3240,44 @@ struct FuseFrontend::State {
     }
 
     void namespace_loop(const std::stop_token& stop) {
+        // While recovered publications wait for the first adoption and no
+        // namespace work ends in a refresh, the refresh is tried on a backoff.
+        auto first_adoption_retry = std::chrono::milliseconds(0);
         while (!stop.stop_requested() && !stopping.load()) {
             std::vector<NamespaceOp> batch;
             {
                 Lock lock(namespace_queue_mutex);
-                namespace_cv.wait(lock.native(), stop, [&]() MACHA_REQUIRES(namespace_queue_mutex) {
+                const auto ready = [&]() MACHA_REQUIRES(namespace_queue_mutex) {
                     return !namespace_queue.empty() || stopping.load();
-                });
+                };
+                bool retry_first_adoption = false;
+                if (recovered_data_waits.load(std::memory_order_acquire)) {
+                    if (!namespace_cv.wait_for(lock.native(), stop, first_adoption_retry, ready)) {
+                        first_adoption_retry =
+                            std::clamp(first_adoption_retry * 2, std::chrono::milliseconds(100),
+                                       std::chrono::milliseconds(5000));
+                        retry_first_adoption = true;
+                    }
+                } else {
+                    // Woken too when recovered publications start waiting.
+                    namespace_cv.wait(
+                        lock.native(), stop, [&]() MACHA_REQUIRES(namespace_queue_mutex) {
+                            return ready() || recovered_data_waits.load(std::memory_order_acquire);
+                        });
+                }
                 if (stop.stop_requested() || stopping.load())
                     break;
+                if (!retry_first_adoption && namespace_queue.empty())
+                    continue;
+                if (retry_first_adoption) {
+                    lock.unlock();
+                    refresh_namespace_off_request("first-adoption");
+                    if (recovered_data_waits.load(std::memory_order_acquire) &&
+                        !recovered_data_wait_logged.exchange(true, std::memory_order_acq_rel))
+                        Log::info("FUSE recovered publications wait for the first namespace "
+                                  "adoption code=fuse_recovered_data_waiting");
+                    continue;
+                }
                 batch.push_back(namespace_queue.front());
                 namespace_queue.pop_front();
                 size_t encoded_bytes = encoded_namespace_op_size(batch.front());
@@ -3352,6 +3546,24 @@ struct FuseFrontend::State {
                 namespace_inflight_operations = 0;
             }
             namespace_cv.notify_all();
+            // A deferred adoption that waited behind this batch runs now, not
+            // at the next request.
+            if (deferred_adoption_ready.load(std::memory_order_acquire) ||
+                recovered_data_waits.load(std::memory_order_acquire))
+                refresh_namespace_off_request("namespace-batch");
+        }
+    }
+
+    // A refresh no request asked for: a failure is logged and its trigger
+    // (deferred_adoption_ready, recovered_data_waits) stays set, so the next
+    // trigger or the first-adoption retry tries again.
+    void refresh_namespace_off_request(std::string_view caller) {
+        try {
+            refresh_namespace_if_stale();
+        } catch (const std::exception& error) {
+            Log::warn("FUSE namespace refresh off a request failed "
+                      "code=fuse_background_refresh_failed caller=" +
+                      std::string(caller) + " error=" + error.what());
         }
     }
 
@@ -3459,6 +3671,7 @@ struct FuseFrontend::State {
             refresh_retained_owners_locked(*inode);
             if (inode->data_ops.empty())
                 spool_clean = retire_spool_locked(*inode);
+            release_base_extents_if_idle_locked(*inode);
         }
         if (journal_idle && spool_clean)
             reset_journal_if_idle();
@@ -3532,7 +3745,13 @@ struct FuseFrontend::State {
                     throw FsError(*error, "FUSE inode has asynchronous backend error");
             }
             if (!snapshot.published_path) {
+                // The name is gone (unlinked here or by a peer): POSIX drops the
+                // writes, and the log says so.
                 const auto retired = snapshot.operations.size();
+                Log::info(
+                    "FUSE writes retired unpublished code=fuse_writes_retired_unlinked inode=" +
+                    std::to_string(inode->id) + " operations=" + std::to_string(retired) +
+                    " through_sequence=" + std::to_string(snapshot.target_sequence));
                 const bool journal_idle =
                     journal_data_done(inode->id, snapshot.target_sequence, retired);
                 bool spool_clean = true;
@@ -3552,6 +3771,7 @@ struct FuseFrontend::State {
                         std::max(inode->published_data_sequence, snapshot.target_sequence);
                     if (inode->data_ops.empty() && !inode->durability_pending)
                         spool_clean = retire_spool_locked(*inode);
+                    release_base_extents_if_idle_locked(*inode);
                 }
                 if (journal_idle && spool_clean)
                     reset_journal_if_idle();
@@ -3576,7 +3796,7 @@ struct FuseFrontend::State {
                     *snapshot.published_path, config.write_through_cache && !publication->recovered,
                     config.publication_pipeline_bytes,
                     DataWorkContext(FrameType::loader, config.publication_quantum_bytes, {},
-                                    nullptr, &fs.write_progress(),
+                                    nullptr, fs.write_progress(),
                                     config.publication_no_progress_deadline));
             } catch (const FsError& e) {
                 if (e.code() == ENOENT && publication_path_may_still_appear(inode))
@@ -3736,13 +3956,24 @@ struct FuseFrontend::State {
             throw;
         }
         auto committed = publication->writer->committed_entry();
+        std::function<void(uint64_t)> committed_stage;
+        {
+            Lock lock(refresh_stage_mutex);
+            committed_stage = publication_committed;
+        }
+        if (committed_stage)
+            committed_stage(inode->id);
 
         // Journaled before the in-memory watermark moves; a crash before it
         // replays idempotently.
         journal_data_published(inode->id, snapshot.target_sequence, committed);
+        // Read after the commit returns: this commit's mutation or a later one.
+        const auto published_dot = fs.own_latest_mutation();
         {
             Lock lock(inode->mutex);
-            inode->base = committed;
+            if (published_dot)
+                inode->published_dot = *published_dot;
+            set_base_locked(*inode, committed);
             inode->published_data_sequence =
                 std::max(inode->published_data_sequence, snapshot.target_sequence);
             inode->unconfirmed_data_sequence = snapshot.target_sequence;
@@ -4153,9 +4384,11 @@ struct FuseFrontend::State {
                     completed = true; // the generation is gone; nothing to run.
             }
 
+            bool readopt = false;
             {
                 Lock lock(inode->mutex);
                 inode->data_running = false;
+                readopt = std::exchange(inode->adoption_deferred, false);
                 // Yields and retryable failures keep the writer and cursor (a
                 // failed extent stays at the queue head, so retry leaves no
                 // hole); completion and terminal errors discard them.
@@ -4173,6 +4406,7 @@ struct FuseFrontend::State {
                            !inode->unconfirmed_data_entry) {
                     inode->data_deferred = true;
                 }
+                release_base_extents_if_idle_locked(*inode);
             }
             {
                 Lock lock(data_queue_mutex);
@@ -4188,6 +4422,11 @@ struct FuseFrontend::State {
             }
             data_cv.notify_all();
             admit_deferred();
+            // Its deferred path is adopted now, not at some later change.
+            if (readopt) {
+                deferred_adoption_ready.store(true, std::memory_order_release);
+                refresh_namespace_off_request("publication");
+            }
             reclaim_inode_if_quiescent(inode->id);
         }
     }
@@ -4218,8 +4457,32 @@ struct FuseFrontend::State {
         uint64_t namespace_sequence{};
     };
 
+    // A journaled batch covered by the snapshot clock committed atomically even if its
+    // per-op markers were lost. Its pending operations are published: the inodes they name
+    // take their committed paths and entries, as after a marked publication, so adoption
+    // never mistakes a file's own commit for replacement content.
+    std::set<uint64_t> namespace_committed_by_identity(const JournalRecovery& recovery,
+                                                       const MetadataSnapshot& snapshot) const {
+        const auto fuse_clock = fuse_namespace_clock(snapshot);
+        std::set<uint64_t> out;
+        for (const auto& [sequence, op] : recovery.namespace_ops) {
+            if (recovery.namespace_done.contains(sequence) ||
+                recovery.namespace_published.contains(sequence))
+                continue;
+            auto batch = recovery.namespace_batches.upper_bound(sequence);
+            if (batch == recovery.namespace_batches.begin())
+                continue;
+            --batch;
+            if (sequence < batch->first + batch->second && fuse_clock >= batch->first)
+                out.insert(sequence);
+        }
+        return out;
+    }
+
+    // `committed_by_identity`: namespace_committed_by_identity()'s operations.
     RecoveryPaths recovery_paths(uint64_t inode, const JournalInode& descriptor,
-                                 const JournalRecovery& recovery) const {
+                                 const JournalRecovery& recovery,
+                                 const std::set<uint64_t>& committed_by_identity) const {
         RecoveryPaths result{descriptor.current_path, descriptor.published_path,
                              descriptor.namespace_sequence};
         for (const auto& [sequence, op] : recovery.namespace_ops) {
@@ -4228,7 +4491,8 @@ struct FuseFrontend::State {
             result.current = transformed_path(std::move(result.current), inode, op);
             result.namespace_sequence = std::max(result.namespace_sequence, sequence);
             if (recovery.namespace_published.contains(sequence) ||
-                recovery.namespace_done.contains(sequence)) {
+                recovery.namespace_done.contains(sequence) ||
+                committed_by_identity.contains(sequence)) {
                 auto published =
                     transformed_path(result.published.value_or(std::string{}), inode, op);
                 if (published.empty())
@@ -4278,6 +4542,7 @@ struct FuseFrontend::State {
                 recovery.namespace_done.insert(op.sequence);
         }
 
+        const auto committed_by_identity = namespace_committed_by_identity(recovery, snapshot);
         for (const auto& [inode, published] : recovery.data_published) {
             const auto done = recovery.data_done.find(inode);
             if (done != recovery.data_done.end() && done->second >= published.first)
@@ -4285,7 +4550,7 @@ struct FuseFrontend::State {
             auto descriptor = recovery.inodes.find(inode);
             if (descriptor == recovery.inodes.end())
                 throw std::runtime_error("FUSE journal data publication has no inode descriptor");
-            auto paths = recovery_paths(inode, descriptor->second, recovery);
+            auto paths = recovery_paths(inode, descriptor->second, recovery, committed_by_identity);
             if (!paths.published)
                 continue;
             auto entry = snapshot_entry(snapshot, fs.namespace_nodes(), *paths.published);
@@ -4654,6 +4919,9 @@ struct FuseFrontend::State {
             }
         }
 
+        const auto committed_by_identity = namespace_committed_by_identity(recovery, snapshot);
+        const auto fuse_clock = fuse_namespace_clock(snapshot);
+
         std::map<std::string, uint64_t, std::less<>> descriptor_by_published_path;
         std::map<uint64_t, RecoveryPaths> recovered_paths;
         for (auto id : needed) {
@@ -4661,7 +4929,7 @@ struct FuseFrontend::State {
             if (descriptor == recovery.inodes.end())
                 throw std::runtime_error(
                     "FUSE operation journal references an inode without descriptor");
-            auto state = recovery_paths(id, descriptor->second, recovery);
+            auto state = recovery_paths(id, descriptor->second, recovery, committed_by_identity);
             if (state.published)
                 descriptor_by_published_path[canonical_path(*state.published)] = id;
             recovered_paths[id] = std::move(state);
@@ -4684,8 +4952,8 @@ struct FuseFrontend::State {
                                          auto inode = std::make_shared<Inode>();
                                          Lock inode_lock(inode->mutex);
                                          inode->id = path == "/" ? 1 : next_inode++;
-                                         inode->base = entry;
-                                         inode->visible = entry;
+                                         set_base_locked(*inode, entry);
+                                         inode->visible = attributes_of(entry);
                                          inode->current_path = path;
                                          inode->published_path = path;
                                          paths[key] = inode;
@@ -4711,10 +4979,12 @@ struct FuseFrontend::State {
                 std::optional<FsEntry> committed;
                 if (rpaths.published)
                     committed = snapshot_entry(snapshot, fs.namespace_nodes(), *rpaths.published);
-                inode->base = committed ? *committed : descriptor.base;
-                inode->visible = inode->base;
+                // A base only the journal holds cannot be loaded again.
+                set_base_locked(*inode, committed ? *committed : descriptor.base,
+                                committed.has_value());
+                inode->visible = attributes_of(inode->base);
                 if (!committed && descriptor.visible.type == inode->base.type)
-                    inode->visible = descriptor.visible;
+                    inode->visible = attributes_of(descriptor.visible);
                 auto operations = recovery.data_ops.find(id);
                 const auto done = recovery.data_done[id];
                 if (operations != recovery.data_ops.end()) {
@@ -4749,7 +5019,7 @@ struct FuseFrontend::State {
                     inode->published_data_sequence = published->second.first;
                     inode->unconfirmed_data_sequence = published->second.first;
                     inode->unconfirmed_data_entry = published->second.second;
-                    inode->base = published->second.second;
+                    set_base_locked(*inode, published->second.second, false);
                 } else {
                     inode->published_data_sequence = done;
                 }
@@ -4812,17 +5082,8 @@ struct FuseFrontend::State {
         if (!paths.contains(canonical_path("/")))
             throw std::runtime_error("FUSE frontend cannot initialise without namespace root");
 
-        // A journaled batch covered by the snapshot clock committed atomically
-        // even if per-op markers were lost; never re-apply it (create + rename
-        // re-applied would overwrite the final file).
-        const auto fuse_clock = fuse_namespace_clock(snapshot);
-        const auto committed_in_batch = [&](uint64_t sequence) {
-            auto batch = recovery.namespace_batches.upper_bound(sequence);
-            if (batch == recovery.namespace_batches.begin())
-                return false;
-            --batch;
-            return sequence < batch->first + batch->second && fuse_clock >= batch->first;
-        };
+        // Never re-apply a batch committed by identity (create + rename re-applied
+        // would overwrite the final file): it waits only for confirmation.
         size_t recovered_namespace_operations = 0;
         size_t recovered_by_identity = 0;
         size_t namespace_pending = 0;
@@ -4836,7 +5097,7 @@ struct FuseFrontend::State {
                 ++recovered_namespace_operations;
                 if (recovery.namespace_published.contains(sequence)) {
                     namespace_unconfirmed.push_back(op);
-                } else if (committed_in_batch(sequence)) {
+                } else if (committed_by_identity.contains(sequence)) {
                     op.published_generation = view.generation;
                     namespace_unconfirmed.push_back(op);
                     ++recovered_by_identity;
@@ -4952,9 +5213,9 @@ struct FuseFrontend::State {
             if (path) {
                 auto entry = snapshot_entry(snapshot, fs.namespace_nodes(), *path);
                 if (entry)
-                    inode->base = *entry;
+                    set_base_locked(*inode, *entry);
             } else {
-                inode->base = expected;
+                set_base_locked(*inode, expected, false);
             }
             inode->data_ops.erase(
                 std::remove_if(inode->data_ops.begin(), inode->data_ops.end(),
@@ -4974,6 +5235,7 @@ struct FuseFrontend::State {
             more = inode->requested_data_sequence > inode->published_data_sequence;
             if (more)
                 inode->data_deferred = true;
+            release_base_extents_if_idle_locked(*inode);
         }
         if (journal_idle && spool_clean)
             reset_journal_if_idle();
@@ -5008,7 +5270,9 @@ struct FuseFrontend::State {
         const auto current_revision = refreshed_namespace_revision.load(std::memory_order_acquire);
         const bool pending_confirmation = have_unconfirmed_namespace();
         const auto available_revision = fs.available_namespace_revision();
-        if (available_revision <= current_revision && !pending_confirmation)
+        const bool revisit = deferred_adoption_ready.load(std::memory_order_acquire) ||
+                             recovered_data_waits.load(std::memory_order_acquire);
+        if (available_revision <= current_revision && !pending_confirmation && !revisit)
             return;
 
         // Log why a newer view is not adopted, once per revision, so a stalled
@@ -5045,6 +5309,13 @@ struct FuseFrontend::State {
         }
         const auto& view = *available;
         const auto& snapshot = *view.snapshot;
+        std::function<void()> view_taken;
+        {
+            Lock lock(refresh_stage_mutex);
+            view_taken = refresh_view_taken;
+        }
+        if (view_taken)
+            view_taken();
 
         // Publications retire only once observed in the decoded view, so an
         // older view cannot resurrect a rename/unlink or hide a mkdir/create.
@@ -5055,12 +5326,36 @@ struct FuseFrontend::State {
             return;
         }
         if (view.namespace_revision <=
-            refreshed_namespace_revision.load(std::memory_order_acquire)) {
+                refreshed_namespace_revision.load(std::memory_order_acquire) &&
+            !revisit) {
             deferred("view-not-newer", view.namespace_revision);
             return;
         }
 
+        // A view behind the adopted one is a concurrent head: wait for the fold
+        // its arrival wakes. With no fold coming, a head was set aside or
+        // dropped, and the view is all there is to read.
+        bool behind = false;
+        {
+            Lock lock(namespace_mutex);
+            behind = !clock_covers(snapshot.mutation_sequences, adopted_clock);
+        }
+        if (behind) {
+            if (fs.metadata_fold_pending()) {
+                deferred("view-behind", view.namespace_revision);
+                return;
+            }
+            Log::warn("FUSE namespace view behind the adopted one with no fold pending; adopting "
+                      "it whole code=fuse_view_behind_adopted revision=" +
+                      std::to_string(view.namespace_revision) +
+                      " generation=" + std::to_string(view.generation));
+            namespace_view_diverged.store(true, std::memory_order_release);
+        }
+
         std::vector<uint64_t> detached;
+        // An inode lost its name: its publication left unconfirmed against that
+        // name is confirmed below, against this same view.
+        bool replaced_any = false;
         size_t adopted_new = 0;
         // Counted during the walk; a tree-backed snapshot has no size.
         size_t walked = 0;
@@ -5086,8 +5381,8 @@ struct FuseFrontend::State {
                     auto inode = std::make_shared<Inode>();
                     Lock inode_lock(inode->mutex);
                     inode->id = path == "/" ? 1 : next_inode++;
-                    inode->base = entry;
-                    inode->visible = entry;
+                    set_base_locked(*inode, entry);
+                    inode->visible = attributes_of(entry);
                     inode->current_path = path;
                     inode->published_path = path;
                     paths[key] = inode;
@@ -5098,7 +5393,23 @@ struct FuseFrontend::State {
                 }
                 auto inode = found->second;
                 Lock inode_lock(inode->mutex);
-                const bool content_changed = !same_file_content(inode->base, entry);
+                // A view without the inode's last publication is behind it:
+                // the inode keeps its path and state until the view holds it.
+                if (inode->published_dot &&
+                    !clock_covers(snapshot.mutation_sequences, inode->published_dot)) {
+                    inode->published_path = path;
+                    return;
+                }
+                // A view may hold the commit of a publication in flight before
+                // the inode's base does: the inode keeps its path until the
+                // publication finishes, then the path is adopted again.
+                if (inode->data_running) {
+                    inode->published_path = path;
+                    inode->adoption_deferred = true;
+                    deferred_adoptions.insert(path);
+                    return;
+                }
+                const bool content_changed = !same_base_content_locked(*inode, entry);
                 // Snapshots carry no stable inode id. A dirty or open inode whose
                 // path now holds replacement content is detached, so old writes
                 // cannot commit into the new file. For an open read-only inode,
@@ -5110,12 +5421,13 @@ struct FuseFrontend::State {
                      inode->unconfirmed_data_entry ||
                      (inode->open_handles != 0 && entry.version <= inode->base.version));
                 if (replaced_open_inode && path != "/") {
+                    replaced_any = true;
                     inode->published_path.reset();
                     auto replacement = std::make_shared<Inode>();
                     Lock replacement_lock(replacement->mutex);
                     replacement->id = next_inode++;
-                    replacement->base = entry;
-                    replacement->visible = entry;
+                    set_base_locked(*replacement, entry);
+                    replacement->visible = attributes_of(entry);
                     replacement->current_path = path;
                     replacement->published_path = path;
                     found->second = replacement;
@@ -5126,22 +5438,35 @@ struct FuseFrontend::State {
                 inode->published_path = path;
                 if (inode->data_ops.empty() && !inode->durability_pending &&
                     !inode->unconfirmed_data_entry) {
-                    inode->base = entry;
-                    inode->visible = entry;
+                    set_base_locked(*inode, entry);
+                    inode->visible = attributes_of(entry);
                     inode->admitted_size = entry.size;
                 }
             };
             // Remote unlink, POSIX semantics: the name goes now; open or dirty
             // state keeps the inode but cannot resurrect the path.
-            const auto drop_path = [&](decltype(paths)::iterator it)
-                                       MACHA_REQUIRES(namespace_mutex) {
-                                           auto inode = it->second;
-                                           Lock inode_lock(inode->mutex);
-                                           inode->published_path.reset();
-                                           // Reclaimed after namespace_mutex is released.
-                                           detached.push_back(inode->id);
-                                           return paths.erase(it);
-                                       };
+            const auto drop_path =
+                [&](decltype(paths)::iterator it) MACHA_REQUIRES(namespace_mutex) {
+                    auto inode = it->second;
+                    Lock inode_lock(inode->mutex);
+                    // Behind the inode's last publication,
+                    // the name's absence is not an unlink.
+                    if (inode->published_dot &&
+                        !clock_covers(snapshot.mutation_sequences, inode->published_dot))
+                        return std::next(it);
+                    // Nor while a publication on it is in flight: looked at
+                    // again once it finishes.
+                    if (inode->data_running) {
+                        inode->adoption_deferred = true;
+                        deferred_adoptions.insert(it->first);
+                        return std::next(it);
+                    }
+                    inode->published_path.reset();
+                    replaced_any = true;
+                    // Reclaimed after namespace_mutex is released.
+                    detached.push_back(inode->id);
+                    return paths.erase(it);
+                };
 
             const bool by_difference = snapshot.namespace_root && adopted_namespace_root &&
                                        !namespace_view_diverged.load(std::memory_order_acquire);
@@ -5189,12 +5514,47 @@ struct FuseFrontend::State {
                         it = drop_path(it);
                 }
             }
+            // Paths deferred for a publication in flight, again, through the
+            // same rules (a path whose publication is still running stays
+            // deferred).
+            if (deferred_adoption_ready.exchange(false, std::memory_order_acq_rel)) {
+                auto pending = std::exchange(deferred_adoptions, {});
+                auto next = pending.begin();
+                try {
+                    for (; next != pending.end(); ++next) {
+                        const auto& path = *next;
+                        if (const auto entry = namespace_entry(snapshot, &adopt_nodes, path)) {
+                            adopt_entry(path, *entry);
+                            continue;
+                        }
+                        if (auto it = paths.find(canonical_path(path)); it != paths.end())
+                            drop_path(it);
+                    }
+                } catch (...) {
+                    // The paths not yet adopted wait for the next refresh.
+                    deferred_adoptions.insert(next, pending.end());
+                    deferred_adoption_ready.store(true, std::memory_order_release);
+                    throw;
+                }
+            }
             adopted_namespace_root = snapshot.namespace_root;
+            adopted_clock = snapshot.mutation_sequences;
             namespace_view_diverged.store(false, std::memory_order_release);
             refreshed_namespace_revision.store(view.namespace_revision, std::memory_order_release);
         }
+        if (replaced_any)
+            confirm_data_from_snapshot(snapshot);
         for (auto id : detached)
             reclaim_inode_if_quiescent(id);
+        // Queued before the wait clears: a recovered publication always counts as
+        // waiting or as pending, so idleness is never reported between the two.
+        if (recovered_data_waits.load(std::memory_order_acquire)) {
+            resume_recovered_data();
+            if (recovered_data_waits.exchange(false, std::memory_order_acq_rel) &&
+                recovered_data_wait_logged.load(std::memory_order_acquire))
+                Log::info("FUSE recovered publications resume after the first namespace adoption "
+                          "code=fuse_recovered_data_resumed");
+        }
         if (Log::enabled(LogLevel::debug))
             Log::debug(
                 "FUSE namespace adopted revision=" + std::to_string(view.namespace_revision) +
@@ -5249,8 +5609,11 @@ struct FuseFrontend::State {
         }
 
         // Recovered state is complete before workers start; publication
-        // resumes once they all run.
-        resume_recovered_data();
+        // resumes after the first adoption, which the namespace loop runs.
+        {
+            Lock queue_lock(namespace_queue_mutex);
+            recovered_data_waits.store(true, std::memory_order_release);
+        }
         namespace_cv.notify_all();
     }
 
@@ -5828,6 +6191,8 @@ FuseOpenHandle FuseFrontend::open(std::string_view path, bool readable, bool wri
             inode->visible.ctime_ns = now;
             inode->admitted_size = 0;
         }
+        // Reads need the extent list; an idle file did not hold it.
+        state_->hold_base_extents_locked(*inode);
         ++inode->open_handles;
         if (writable) {
             ++inode->writable_handles;
@@ -5909,164 +6274,176 @@ FuseOpenHandle FuseFrontend::create(std::string_view path, uint32_t mode, uint32
 
 size_t FuseFrontend::read_impl(uint64_t inode_id,
                                const std::shared_ptr<FuseReadSession>& read_session,
-                               uint64_t offset, std::span<uint8_t> output) {
-    return dispatch(FuseOperationClass::read, [this, inode_id, read_session, offset,
-                                               output](Clock::time_point deadline,
-                                                       std::atomic_bool& cancelled) {
-        auto inode = state_->resolve_inode(inode_id);
-        struct ReadOverlay {
-            uint64_t begin{};
-            uint64_t end{};
-            uint64_t spool_offset{};
-            bool zero{};
-        };
-        std::optional<FsEntry> base_snapshot;
-        uint64_t base_size = 0;
-        uint64_t base_version = 0;
-        uint64_t visible_size = 0;
-        size_t count = 0;
-        std::vector<ReadOverlay> overlay;
-        std::filesystem::path spool_path;
-        std::string logical_path;
-        {
-            Lock lock(inode->mutex);
-            if (inode->visible.type != EntryType::file)
-                throw FsError(EISDIR, "directory");
-            visible_size = inode->visible.size;
-            if (offset >= visible_size || output.empty())
-                return size_t{0};
-            count = static_cast<size_t>(std::min<uint64_t>(output.size(), visible_size - offset));
-            base_size = inode->base.size;
-            base_version = inode->base.version;
+                               uint64_t offset, std::span<uint8_t> reply_to) {
+    // The worker fills a buffer this request owns; the caller's buffer is written only
+    // here, on the caller's thread, once dispatch has the answer. A read that times out
+    // while running leaves its worker writing nothing the caller still sees.
+    auto reply = std::make_shared<Bytes>(reply_to.size());
+    const auto read_bytes = dispatch(
+        FuseOperationClass::read,
+        [this, inode_id, read_session, offset,
+         reply](Clock::time_point deadline, const std::shared_ptr<std::atomic_bool>& cancelled) {
+            const std::span<uint8_t> output(reply->data(), reply->size());
+            auto inode = state_->resolve_inode(inode_id);
+            struct ReadOverlay {
+                uint64_t begin{};
+                uint64_t end{};
+                uint64_t spool_offset{};
+                bool zero{};
+            };
+            std::optional<FsEntry> base_snapshot;
+            uint64_t base_size = 0;
+            uint64_t base_version = 0;
+            uint64_t visible_size = 0;
+            size_t count = 0;
+            std::vector<ReadOverlay> overlay;
+            std::filesystem::path spool_path;
+            std::string logical_path;
+            {
+                Lock lock(inode->mutex);
+                if (inode->visible.type != EntryType::file)
+                    throw FsError(EISDIR, "directory");
+                // A read without an open handle can find an idle inode; loading
+                // may adopt newer content, so it precedes every size read here.
+                state_->hold_base_extents_locked(*inode);
+                visible_size = inode->visible.size;
+                if (offset >= visible_size || output.empty())
+                    return size_t{0};
+                count =
+                    static_cast<size_t>(std::min<uint64_t>(output.size(), visible_size - offset));
+                base_size = inode->base.size;
+                base_version = inode->base.version;
+                if (offset < base_size) {
+                    bool need_snapshot = !read_session;
+                    if (read_session) {
+                        Lock session_lock(read_session->mutex);
+                        need_snapshot =
+                            !read_session->reader || read_session->base_version != base_version;
+                    }
+                    if (need_snapshot)
+                        base_snapshot = inode->base;
+                }
+                spool_path = inode->spool_path;
+                logical_path =
+                    inode->current_path.empty() ? std::string("<unlinked>") : inode->current_path;
+
+                auto range = inode->data_overlay.lower_bound(offset);
+                if (range != inode->data_overlay.begin()) {
+                    auto previous = std::prev(range);
+                    if (previous->second.end > offset)
+                        range = previous;
+                }
+                uint64_t examined = 0;
+                const auto requested_end = offset + count;
+                for (; range != inode->data_overlay.end() && range->first < requested_end;
+                     ++range) {
+                    ++examined;
+                    const auto copy_begin = std::max(offset, range->first);
+                    const auto copy_end = std::min(requested_end, range->second.end);
+                    if (copy_begin >= copy_end)
+                        continue;
+                    overlay.push_back({copy_begin, copy_end,
+                                       range->second.zero ? 0
+                                                          : range->second.spool_offset +
+                                                                (copy_begin - range->first),
+                                       range->second.zero});
+                }
+                state_->data_overlay_read_queries.fetch_add(1, std::memory_order_relaxed);
+                state_->data_overlay_ranges_examined.fetch_add(examined, std::memory_order_relaxed);
+                state_->data_overlay_descriptors_copied.fetch_add(overlay.size(),
+                                                                  std::memory_order_relaxed);
+            }
+            std::fill_n(output.data(), count, uint8_t{0});
+
             if (offset < base_size) {
-                bool need_snapshot = !read_session;
+                const auto base_count =
+                    static_cast<size_t>(std::min<uint64_t>(count, base_size - offset));
+                std::shared_ptr<ReadHandle> reader;
                 if (read_session) {
                     Lock session_lock(read_session->mutex);
-                    need_snapshot =
-                        !read_session->reader || read_session->base_version != base_version;
-                }
-                if (need_snapshot)
-                    base_snapshot = inode->base;
-            }
-            spool_path = inode->spool_path;
-            logical_path =
-                inode->current_path.empty() ? std::string("<unlinked>") : inode->current_path;
-
-            auto range = inode->data_overlay.lower_bound(offset);
-            if (range != inode->data_overlay.begin()) {
-                auto previous = std::prev(range);
-                if (previous->second.end > offset)
-                    range = previous;
-            }
-            uint64_t examined = 0;
-            const auto requested_end = offset + count;
-            for (; range != inode->data_overlay.end() && range->first < requested_end; ++range) {
-                ++examined;
-                const auto copy_begin = std::max(offset, range->first);
-                const auto copy_end = std::min(requested_end, range->second.end);
-                if (copy_begin >= copy_end)
-                    continue;
-                overlay.push_back({copy_begin, copy_end,
-                                   range->second.zero
-                                       ? 0
-                                       : range->second.spool_offset + (copy_begin - range->first),
-                                   range->second.zero});
-            }
-            state_->data_overlay_read_queries.fetch_add(1, std::memory_order_relaxed);
-            state_->data_overlay_ranges_examined.fetch_add(examined, std::memory_order_relaxed);
-            state_->data_overlay_descriptors_copied.fetch_add(overlay.size(),
-                                                              std::memory_order_relaxed);
-        }
-        std::fill_n(output.data(), count, uint8_t{0});
-
-        if (offset < base_size) {
-            const auto base_count =
-                static_cast<size_t>(std::min<uint64_t>(count, base_size - offset));
-            std::shared_ptr<ReadHandle> reader;
-            if (read_session) {
-                Lock session_lock(read_session->mutex);
-                if (read_session->inode != inode_id)
-                    throw FsError(EBADF, "FUSE read session inode mismatch");
-                if (!read_session->reader || read_session->base_version != base_version) {
+                    if (read_session->inode != inode_id)
+                        throw FsError(EBADF, "FUSE read session inode mismatch");
+                    if (!read_session->reader || read_session->base_version != base_version) {
+                        if (!base_snapshot)
+                            throw std::logic_error("FUSE read base snapshot unavailable");
+                        read_session->reader = state_->fs.open_read(*base_snapshot, logical_path,
+                                                                    false, FrameType::loader);
+                        read_session->base_version = base_version;
+                    }
+                    reader = read_session->reader;
+                } else {
                     if (!base_snapshot)
                         throw std::logic_error("FUSE read base snapshot unavailable");
-                    read_session->reader = state_->fs.open_read(*base_snapshot, logical_path, false,
-                                                                FrameType::loader);
-                    read_session->base_version = base_version;
+                    reader = state_->fs.open_read(*base_snapshot, logical_path, false,
+                                                  FrameType::loader);
                 }
-                reader = read_session->reader;
-            } else {
-                if (!base_snapshot)
-                    throw std::logic_error("FUSE read base snapshot unavailable");
-                reader =
-                    state_->fs.open_read(*base_snapshot, logical_path, false, FrameType::loader);
+                size_t done = 0;
+                while (done < base_count) {
+                    check_deadline(deadline, *cancelled);
+                    auto n = reader->read(offset + done, {output.data() + done, base_count - done},
+                                          deadline, cancelled);
+                    if (!n)
+                        break;
+                    done += n;
+                }
+                if (done < base_count)
+                    throw FsError(Clock::now() >= deadline ? ETIMEDOUT : EIO,
+                                  "FUSE read source unavailable");
             }
-            size_t done = 0;
-            while (done < base_count) {
-                check_deadline(deadline, cancelled);
-                auto n = reader->read(offset + done, {output.data() + done, base_count - done},
-                                      deadline, &cancelled);
-                if (!n)
-                    break;
-                done += n;
-            }
-            if (done < base_count)
-                throw FsError(Clock::now() >= deadline ? ETIMEDOUT : EIO,
-                              "FUSE read source unavailable");
-        }
 
-        ScopedFd spool;
-        for (const auto& range : overlay) {
-            check_deadline(deadline, cancelled);
-            if (range.zero) {
-                std::fill(output.begin() + static_cast<ptrdiff_t>(range.begin - offset),
-                          output.begin() + static_cast<ptrdiff_t>(range.end - offset), 0);
-                continue;
-            }
-            if (spool.get() < 0) {
-                const int fd = ::open(spool_path.c_str(), O_RDONLY);
-                if (fd < 0)
-                    throw FsError(errno, "cannot open FUSE write spool for read");
-                spool.reset(fd);
-            }
-            const auto n = static_cast<size_t>(range.end - range.begin);
-            if (pread_exact(spool.get(),
-                            {output.data() + static_cast<size_t>(range.begin - offset), n},
-                            range.spool_offset) != n)
-                throw FsError(EIO, "short FUSE spool read");
-        }
-
-        // Kernel demand also becomes a high-priority cache hint, for read-ahead
-        // and retries.
-        if (base_snapshot && !base_snapshot->extents.empty()) {
-            const auto& base = *base_snapshot;
-            size_t first = base.extents.size();
-            size_t last = 0;
-            for (size_t i = 0; i < base.extents.size(); ++i) {
-                const auto& extent = base.extents[i];
-                if (extent.offset + extent.length <= offset)
+            ScopedFd spool;
+            for (const auto& range : overlay) {
+                check_deadline(deadline, *cancelled);
+                if (range.zero) {
+                    std::fill(output.begin() + static_cast<ptrdiff_t>(range.begin - offset),
+                              output.begin() + static_cast<ptrdiff_t>(range.end - offset), 0);
                     continue;
-                if (extent.offset >= offset + count)
-                    break;
-                first = std::min(first, i);
-                last = i;
-            }
-            if (first < base.extents.size()) {
-                std::function<void()> wake;
-                {
-                    Lock hint_lock(state_->hint_mutex);
-                    state_->hint_states[inode_id] = State::HintState{
-                        base, first, last, Clock::now() + state_->config.hint_lifetime};
-                    wake = state_->hint_wake_callback;
                 }
-                if (wake)
-                    wake();
+                if (spool.get() < 0) {
+                    const int fd = ::open(spool_path.c_str(), O_RDONLY);
+                    if (fd < 0)
+                        throw FsError(errno, "cannot open FUSE write spool for read");
+                    spool.reset(fd);
+                }
+                const auto n = static_cast<size_t>(range.end - range.begin);
+                if (pread_exact(spool.get(),
+                                {output.data() + static_cast<size_t>(range.begin - offset), n},
+                                range.spool_offset) != n)
+                    throw FsError(EIO, "short FUSE spool read");
             }
-        }
-        return count;
-    });
-}
 
+            // Kernel demand also becomes a high-priority cache hint, for read-ahead
+            // and retries.
+            if (base_snapshot && !base_snapshot->extents.empty()) {
+                const auto& base = *base_snapshot;
+                size_t first = base.extents.size();
+                size_t last = 0;
+                for (size_t i = 0; i < base.extents.size(); ++i) {
+                    const auto& extent = base.extents[i];
+                    if (extent.offset + extent.length <= offset)
+                        continue;
+                    if (extent.offset >= offset + count)
+                        break;
+                    first = std::min(first, i);
+                    last = i;
+                }
+                if (first < base.extents.size()) {
+                    std::function<void()> wake;
+                    {
+                        Lock hint_lock(state_->hint_mutex);
+                        state_->hint_states[inode_id] = State::HintState{
+                            base, first, last, Clock::now() + state_->config.hint_lifetime};
+                        wake = state_->hint_wake_callback;
+                    }
+                    if (wake)
+                        wake();
+                }
+            }
+            return count;
+        });
+    std::copy_n(reply->data(), read_bytes, reply_to.data());
+    return read_bytes;
+}
 size_t FuseFrontend::read(uint64_t inode_id, uint64_t offset, std::span<uint8_t> output) {
     return read_impl(inode_id, {}, offset, output);
 }
@@ -6325,6 +6702,7 @@ void FuseFrontend::release(uint64_t inode_id, bool writable) {
                      }
                      if (writable && inode->writable_handles)
                          --inode->writable_handles;
+                     state_->release_base_extents_if_idle_locked(*inode);
                  }
                  if (writable && closed) {
                      state_->open_writers.fetch_sub(1, std::memory_order_relaxed);
@@ -6521,7 +6899,7 @@ FuseFrontendDiagnostics FuseFrontend::diagnostics() const noexcept {
         state_->peak_open_publications.load(std::memory_order_relaxed),
         state_->config.publication_max_open_writers,
         state_->data_publication_selections_under_writer_cap.load(std::memory_order_relaxed),
-        state_->fs.write_progress().load(std::memory_order_relaxed),
+        state_->fs.write_progress()->load(std::memory_order_relaxed),
         state_->data_publication_bytes_read.load(std::memory_order_relaxed),
         state_->data_publication_bytes_committed.load(std::memory_order_relaxed),
         state_->data_publication_bytes_confirmed.load(std::memory_order_relaxed),
@@ -6585,21 +6963,29 @@ FuseFrontendDiagnostics FuseFrontend::diagnostics() const noexcept {
         state_->journal_recovery_quarantined_bytes.load(std::memory_order_relaxed),
         state_->recovery_dropped_operations.load(std::memory_order_relaxed),
         state_->publications_abandoned.load(std::memory_order_relaxed),
+        state_->extent_lists_loaded.load(std::memory_order_relaxed),
+        state_->extent_lists_released.load(std::memory_order_relaxed),
     };
 }
 
 bool FuseFrontend::wait_for_idle(std::chrono::milliseconds timeout) {
+    // Recovered publications waiting for the first adoption are not yet
+    // queued, so status() does not count them.
+    // The wait is read before the sample: its publications are queued before it clears, so
+    // once it reads clear the sample sees them pending, active or done.
+    const auto idle = [this] {
+        const bool recovered_waiting = state_->recovered_data_waits.load(std::memory_order_acquire);
+        const auto current = status();
+        return !recovered_waiting && !current.broker_pending && !current.pending_namespace &&
+               !current.pending_data && !current.active_data;
+    };
     const auto end = Clock::now() + timeout;
     while (Clock::now() < end) {
-        auto current = status();
-        if (!current.broker_pending && !current.pending_namespace && !current.pending_data &&
-            !current.active_data)
+        if (idle())
             return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    auto current = status();
-    return !current.broker_pending && !current.pending_namespace && !current.pending_data &&
-           !current.active_data;
+    return idle();
 }
 
 std::optional<BlockedNamespaceOperation> FuseFrontend::blocked_namespace_operation() const {
@@ -6749,6 +7135,16 @@ std::vector<HydrationHint> FuseFrontend::hints() {
 void FuseFrontend::set_wake_callback(std::function<void()> callback) {
     Lock lock(state_->hint_mutex);
     state_->hint_wake_callback = std::move(callback);
+}
+
+void FuseFrontend::set_refresh_view_taken(std::function<void()> stage) {
+    Lock lock(state_->refresh_stage_mutex);
+    state_->refresh_view_taken = std::move(stage);
+}
+
+void FuseFrontend::set_publication_committed(std::function<void(uint64_t)> stage) {
+    Lock lock(state_->refresh_stage_mutex);
+    state_->publication_committed = std::move(stage);
 }
 
 void FuseFrontend::interrupt_waits() {

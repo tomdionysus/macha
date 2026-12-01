@@ -2,11 +2,13 @@
 
 # Macha
 
-*v0.94.2*
+*v0.97.0*
 
+[![Release](https://img.shields.io/github/v/tag/tomdionysus/macha?sort=semver&label=release)](https://github.com/tomdionysus/macha/tags)
 [![CI](https://github.com/tomdionysus/macha/actions/workflows/ci.yml/badge.svg)](https://github.com/tomdionysus/macha/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/tomdionysus/macha/graph/badge.svg)](https://codecov.io/gh/tomdionysus/macha)
 [![CodeQL](https://github.com/tomdionysus/macha/actions/workflows/codeql.yml/badge.svg)](https://github.com/tomdionysus/macha/actions/workflows/codeql.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 *Macha - Old Irish /ˈmˠaxə/ - approximately “MAKH-uh”*
 
@@ -130,6 +132,11 @@ versions, systemd setup, upgrades and removal:
 [Linux](docs/install-linux.md) · [macOS](docs/install-macos.md) ·
 [Quick start](docs/quickstart.md).
 
+Macha runs on two shared libraries, [Dannan](https://github.com/tomdionysus/dannan)
+0.12.4 (the cluster transport) and [Dagda](https://github.com/tomdionysus/dagda)
+0.5.0 (the object store). Build and install them first, under `/usr/local`,
+then Macha:
+
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build --parallel
@@ -138,13 +145,14 @@ sudo cmake --install build
 
 On Linux this installs the executables, the private `libmacha_core` library
 and plugins under `lib/macha`, a `macha.service` unit, the documentation and an
-initial `/etc/macha/macha.yaml` - copied from
+initial `/etc/macha/config.yaml` - copied from
 [`macha.yaml.example`](macha.yaml.example) only when no configuration exists,
 so upgrades never overwrite operator changes. Edit it, create the cluster
-key, an empty `state_path` and an empty directory for each DATA backend, then
+key, an empty `state_path`, the node's key custody (`dannan-custody`, sealed
+as a systemd credential) and an empty directory for each DATA backend, then
 start the service ([Linux](docs/install-linux.md) has the details). Uninstall
 (`sudo cmake --build build --target uninstall`) deliberately preserves
-`macha.yaml`, keys, state, cache, spool, mounts and media data.
+`config.yaml`, keys, state, cache, spool, mounts and media data.
 
 ## Documentation
 

@@ -168,19 +168,19 @@ class TracedNode {
     // namespace tree), and for each named object whether it is held and
     // claimed.
     std::vector<std::string> state() {
-        auto& local = service_->local_state();
+        auto& store = service_->store_node();
         size_t control_claims = 0;
-        for (const auto& id : local.retention().retained_ids(RetentionClass::control))
-            if (!namespace_node(local.control().get(id)))
+        for (const auto& id : store.claims().retained_ids(RetentionClass::control))
+            if (!namespace_node(store.control().get(id)))
                 ++control_claims;
         std::vector<std::string> lines{
-            "state: data_objects=" + std::to_string(local.data().list().size()) + " data_claims=" +
-            std::to_string(local.retention().retained_ids(RetentionClass::data).size()) +
+            "state: data_objects=" + std::to_string(store.data().list().size()) + " data_claims=" +
+            std::to_string(store.claims().retained_ids(RetentionClass::data).size()) +
             " control_claims=" + std::to_string(control_claims)};
         for (const auto& [name, id] : watched_)
             lines.push_back(
-                "object " + name + ": held=" + (local.data().has(id) ? "1" : "0") +
-                " claimed=" + (local.retention().retained(RetentionClass::data, id) ? "1" : "0"));
+                "object " + name + ": held=" + (store.data().has(id) ? "1" : "0") +
+                " claimed=" + (store.claims().retained(RetentionClass::data, id) ? "1" : "0"));
         return lines;
     }
 
@@ -204,6 +204,7 @@ class TracedNode {
         // On the manual clock; the fixture steps past it explicitly.
         config.maintenance.foreground_quiet = 50ms;
         config.maintenance.garbage_grace = 1h;
+        config.maintenance.collect_garbage = true;
         config.maintenance.no_progress_backoff = 5min;
         // Traces compare decisions, not retry timing: a convergence retry
         // runs on its first trigger, as the steps expect.
@@ -362,15 +363,14 @@ void check_against_fixture(std::string_view name, const std::vector<std::string>
 // an advance, never by real time. A clock before the epoch reads wall_ms 0.
 MACHA_FAST_TEST("maintenance_trace", test_manual_clock_moves_and_wakes_only_when_told) {
     struct BeforeEpoch final : MaintenanceClock {
-        Clock::time_point now() const override {
+        Clock::time_point now() const noexcept override {
             return {};
         }
-        int64_t wall_ns() const override {
+        int64_t wall_ns() const noexcept override {
             return -5;
         }
-        void wait_until(std::condition_variable_any&, std::unique_lock<std::mutex>&,
-                        std::stop_token, Clock::time_point, const std::function<bool()>&) override {
-        }
+        void wait_until(NodeEvents&, std::stop_token, Clock::time_point,
+                        const std::function<bool()>&) override {}
     } before_epoch;
     CHECK(before_epoch.wall_ms() == 0);
 
@@ -386,20 +386,13 @@ MACHA_FAST_TEST("maintenance_trace", test_manual_clock_moves_and_wakes_only_when
     CHECK(clock.wall_ns() == wall + 1'500'000'000);
     CHECK(clock.wall_ms() == static_cast<uint64_t>(wall + 1'500'000'000) / 1'000'000);
 
-    std::condition_variable_any cv;
-    std::mutex mutex;
+    NodeEvents events;
     std::stop_source stop;
 
     // Ready already: no wait at all.
-    {
-        std::unique_lock lock(mutex);
-        clock.wait_until(cv, lock, stop.get_token(), Clock::time_point::max(), [] { return true; });
-    }
+    clock.wait_until(events, stop.get_token(), Clock::time_point::max(), [] { return true; });
     // A deadline already reached in this clock's time.
-    {
-        std::unique_lock lock(mutex);
-        clock.wait_until(cv, lock, stop.get_token(), clock.now(), [] { return false; });
-    }
+    clock.wait_until(events, stop.get_token(), clock.now(), [] { return false; });
     // Reached only when another thread advances the clock, never by real time.
     {
         std::atomic_bool advanced{};
@@ -408,20 +401,18 @@ MACHA_FAST_TEST("maintenance_trace", test_manual_clock_moves_and_wakes_only_when
             advanced = true;
             clock.advance(1h);
         });
-        std::unique_lock lock(mutex);
-        clock.wait_until(cv, lock, stop.get_token(), clock.now() + 1h, [] { return false; });
+        clock.wait_until(events, stop.get_token(), clock.now() + 1h, [] { return false; });
         CHECK(advanced.load());
     }
-    // An unbounded wait ends when the predicate becomes true.
+    // An unbounded wait ends when the predicate becomes true and an event says so.
     {
         std::atomic_bool ready{};
         std::jthread setter([&] {
             std::this_thread::sleep_for(20ms);
             ready = true;
-            cv.notify_all();
+            events.notify(node_event::storage);
         });
-        std::unique_lock lock(mutex);
-        clock.wait_until(cv, lock, stop.get_token(), Clock::time_point::max(),
+        clock.wait_until(events, stop.get_token(), Clock::time_point::max(),
                          [&] { return ready.load(); });
         CHECK(ready.load());
     }
@@ -431,9 +422,7 @@ MACHA_FAST_TEST("maintenance_trace", test_manual_clock_moves_and_wakes_only_when
             std::this_thread::sleep_for(20ms);
             stop.request_stop();
         });
-        std::unique_lock lock(mutex);
-        clock.wait_until(cv, lock, stop.get_token(), Clock::time_point::max(),
-                         [] { return false; });
+        clock.wait_until(events, stop.get_token(), Clock::time_point::max(), [] { return false; });
         CHECK(stop.stop_requested());
     }
 }
@@ -446,13 +435,11 @@ MACHA_FAST_TEST("maintenance_trace", test_system_clock_reads_and_waits_in_real_t
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
     CHECK(std::llabs(clock.wall_ns() - wall) < 1'000'000'000);
-    std::condition_variable_any cv;
-    std::mutex mutex;
+    NodeEvents events;
     std::stop_source stop;
     {
-        std::unique_lock lock(mutex);
         const auto started = Clock::now();
-        clock.wait_until(cv, lock, stop.get_token(), started + 20ms, [] { return false; });
+        clock.wait_until(events, stop.get_token(), started + 20ms, [] { return false; });
         CHECK(Clock::now() - started >= 20ms);
     }
     {
@@ -460,8 +447,7 @@ MACHA_FAST_TEST("maintenance_trace", test_system_clock_reads_and_waits_in_real_t
         // time_point::max() can overflow and return at once on some libraries.
         std::atomic_bool returned{};
         std::jthread waiter([&] {
-            std::unique_lock lock(mutex);
-            clock.wait_until(cv, lock, stop.get_token(), Clock::time_point::max(),
+            clock.wait_until(events, stop.get_token(), Clock::time_point::max(),
                              [] { return false; });
             returned = true;
         });
@@ -555,13 +541,13 @@ MACHA_TEST("maintenance_trace", test_trace_backend_offline_and_back) {
     auto away = node.backend();
     away += ".away";
     std::filesystem::rename(node.backend(), away);
-    REQUIRE(wait_until([&] { return service.local_state().data().online_backends() == 0; }, 5s));
+    REQUIRE(wait_until([&] { return service.store_node().data().online_backends() == 0; }, 5s));
     node.advance(100ms);
     node.step("backend offline");
     node.advance(10min);
     node.step("offline past the back-off");
     std::filesystem::rename(away, node.backend());
-    REQUIRE(wait_until([&] { return service.local_state().data().online_backends() == 1; }, 5s));
+    REQUIRE(wait_until([&] { return service.store_node().data().online_backends() == 1; }, 5s));
     node.advance(100ms);
     node.step("backend back");
     check_against_fixture("backend-offline", node.trace());
@@ -581,8 +567,8 @@ MACHA_TEST("maintenance_trace", test_trace_claimed_objects_lost) {
     }
     node.advance(100ms);
     node.step("three files written");
-    for (const auto& id : service.local_state().retention().retained_ids(RetentionClass::data))
-        REQUIRE(service.local_state().data().remove(id));
+    for (const auto& id : service.store_node().claims().retained_ids(RetentionClass::data))
+        REQUIRE(service.store_node().data().remove(id));
     node.advance(10min);
     // Nothing is walked: repair waits for an event, and a lost file is not one.
     node.step("their objects lost");
@@ -665,8 +651,9 @@ MACHA_TEST("maintenance_trace",
     auto config_b = cluster.node_config("yield-b", port_b, {{"127.0.0.1", port_a}});
     TracedNode::apply_trace_settings(config_b);
     config_b.replication = 2;
-    // B never pulls: only A's push can deliver the copy.
-    config_b.maintenance.idle_bandwidth_fraction = 0.0;
+    // B never pulls: at a byte a second its credit never covers an extent, so
+    // only A's push can deliver the copy.
+    config_b.maintenance.max_bandwidth = 1;
     TracedNode node(cluster.node_config("yield-a", port_a), cluster.keys());
     node.config().replication = 2;
     std::atomic<bool> viewer_arrives{false};
@@ -697,16 +684,16 @@ MACHA_TEST("maintenance_trace",
         },
         10s));
     node.advance(100ms);
-    REQUIRE(!peer->local_state().data().has(id));
+    REQUIRE(!peer->store_node().data().has(id));
     // A pass that begins with no viewer present and meets one in its step.
     node.advance_exactly(node.config().maintenance.foreground_quiet * 4);
-    REQUIRE(!peer->local_state().data().has(id));
+    REQUIRE(!peer->store_node().data().has(id));
 
     // The viewer has gone. Nothing else is due, so only repair's own wake can
     // deliver the copy.
     viewer_arrives = false;
     node.advance_exactly(node.config().maintenance.interval * 3);
-    REQUIRE(wait_until([&] { return peer->local_state().data().has(id); }, 5s));
+    REQUIRE(wait_until([&] { return peer->store_node().data().has(id); }, 5s));
     peer->stop();
 }
 
@@ -729,7 +716,7 @@ MACHA_TEST("maintenance_trace", test_trace_incomplete_catalogue_and_release_hori
     node.step("catalogue item and a file added");
     const auto root = service.metadata_manager().snapshot().catalogue_root;
     REQUIRE(root.has_value());
-    REQUIRE(service.local_state().control().remove(*root));
+    REQUIRE(service.store_node().control().remove(*root));
     fs.unlink("/claimed.bin");
     node.advance(100ms);
     node.step("catalogue root lost, file deleted");

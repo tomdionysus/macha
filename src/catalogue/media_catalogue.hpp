@@ -116,6 +116,17 @@ std::vector<MediaProbeCandidate> probe_media_candidates(std::string_view path, c
 std::vector<MediaProbeCandidate> probe_host_media_candidates(const std::filesystem::path&,
                                                              uint64_t size);
 std::optional<MediaProbe> probe_media_path(std::string_view path, const FsEntry&);
+// A release's primary artist and its title as MusicBrainz names them, from what
+// tags and folders carry ("Artist featuring Guest", "Some Album CDM").
+std::string primary_artist_credit(const std::string& credit);
+std::string music_album_without_decorations(const std::string& album);
+// The folders an import files a track under when its tags name no artist or no
+// album. Read back, they name nothing: such a track is matched by its recording.
+inline constexpr std::string_view unknown_artist_folder = "Unknown Artist";
+inline constexpr std::string_view unknown_album_folder = "Unknown Album";
+// A folder of extras, by the names libraries and releases give them: what is in
+// one is neither an episode nor a film of its own.
+bool media_extras_folder(std::string_view name);
 FrameType catalogue_media_profile_frame_type() noexcept;
 
 struct RemoteArtwork {
@@ -694,7 +705,7 @@ class CatalogueScanner {
     bool stage_remote_artwork(ProviderMatch& match,
                               const std::function<bool(std::string_view)>& locked,
                               std::stop_token stop, size_t max_artwork_bytes,
-                              DistributedStore::DurabilityBatch& artwork_batch, FrameType frame);
+                              ArtworkTickets& artwork_batch, FrameType frame);
     // The editor's metadata provider for a scan provider ("movies", "tv",
     // "music") and a metadata provider name.
     static MetadataProvider*
@@ -708,7 +719,7 @@ class CatalogueScanner {
     std::optional<PreparedHintMatch> prepare_hint(const CatalogueHint&, const std::stop_token&,
                                                   const MetadataSnapshot& namespace_snapshot,
                                                   uint64_t snapshot_taken_unix_ms,
-                                                  DistributedStore::DurabilityBatch& artwork_batch);
+                                                  ArtworkTickets& artwork_batch);
 
     CatalogueScanner(NodeRuntime&, MetadataServer&, FileSystem&, CatalogueManager&,
                      CatalogueHintQueue&, CatalogueScannerConfig, std::unique_ptr<HttpClient> = {},

@@ -72,6 +72,8 @@ class SessionManager {
 
     std::vector<AuthSession> recent(std::chrono::milliseconds max_age,
                                     size_t max_records = 4096) const;
+    // Every record held, revoked ones included until they expire.
+    std::vector<AuthSession> all() const;
     void prune_expired(uint64_t now_unix_ms);
     void persist();
 

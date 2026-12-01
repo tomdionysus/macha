@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cluster/public_connectivity.hpp"
+#include "cluster/store_node.hpp"
 #include "coverage.hpp"
+#include "fuse/fuse_conf.hpp"
 #include "fuse/fuse_mountpoint.hpp"
 #include "macha_version.hpp"
 #include "retained_memory.hpp"
@@ -25,6 +27,73 @@ using namespace std::chrono_literals;
 using namespace macha::test_support;
 
 namespace {
+
+// A request body's \u escapes decode to UTF-8 at every width, a surrogate pair to one
+// code point; every malformed escape is refused with JsonError, never read as text.
+MACHA_TEST("foundations", test_json_unicode_escapes_decode_and_malformed_ones_are_refused) {
+    const auto text = [](const std::string& body) { return Json::parse(body).asString(); };
+    CHECK(text(R"("A")") == "A");
+    CHECK(text(R"("é")") == "\xc3\xa9");
+    CHECK(text(R"("é")") == "\xc3\xa9");
+    CHECK(text(R"("€")") == "\xe2\x82\xac");
+    CHECK(text(R"("🎬")") == "\xf0\x9f\x8e\xac");
+    CHECK(text(R"("a\"\\\/\b\f\n\r\tz")") == "a\"\\/\b\f\n\r\tz");
+
+    const auto refused = [](const std::string& body) {
+        try {
+            (void)Json::parse(body);
+        } catch (const JsonError&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(refused(R"("\u00G1")"));
+    CHECK(refused(R"("\u00")"));
+    CHECK(refused(R"("\uD83C")"));
+    CHECK(refused(R"("\uD83Cx")"));
+    CHECK(refused(R"("\uD83CA")"));
+    CHECK(refused(R"("\uDFAC")"));
+    CHECK(refused(R"("\q")"));
+    CHECK(refused("\"a\x01\""));
+    CHECK(refused(R"("unterminated)"));
+}
+
+// A number's text is a fixed point: dumped, parsed and dumped again it is unchanged. Negative
+// zero is written as 0, since "-0" would read back as the integer 0.
+MACHA_TEST("foundations", test_json_numbers_dump_to_text_that_parses_to_the_same_text) {
+    const auto round_trip = [](const std::string& body) {
+        const auto first = Json::parse(body).dump();
+        return Json::parse(first).dump() == first ? first : std::string("unstable: ") + first;
+    };
+    CHECK(Json(-0.0).dump() == "0");
+    CHECK(round_trip("-0.00") == "0");
+    CHECK(round_trip("-0") == "0");
+    CHECK(round_trip("2.0") == "2");
+    CHECK(round_trip("-1.5") == "-1.5");
+    CHECK(round_trip("1e300") == "1.0000000000000001e+300");
+    CHECK(round_trip("18446744073709551615") == "18446744073709551615");
+    CHECK(round_trip("-9223372036854775808") == "-9223372036854775808");
+}
+
+// Repair's in-flight bytes are bounded by the memory budget, not by what it
+// takes the link to be: an eighth of the retained-memory budget, never less
+// than an extent, and the store's repair is given that bound.
+MACHA_TEST("foundations", test_repairs_window_follows_the_memory_budget) {
+    TestCluster cluster(ConfigProfile::isolated);
+    auto config = cluster.node_config("repair-window");
+    config.extent_size = 4ULL * 1024 * 1024;
+    config.runtime.retained_memory_bytes = 768ULL * 1024 * 1024;
+    CHECK(repair_window_bytes(config) == 96ULL * 1024 * 1024);
+    CHECK(store_node_options(config, cluster.keys(), true, 10ms).repair.max_window_bytes ==
+          96ULL * 1024 * 1024);
+    // No cap on the link's rate is needed for the bound to hold.
+    CHECK(store_node_options(config, cluster.keys(), true, 10ms).repair.max_bandwidth == 0);
+
+    config.runtime.retained_memory_bytes = 16ULL * 1024 * 1024;
+    CHECK(repair_window_bytes(config) == config.extent_size);
+    CHECK(store_node_options(config, cluster.keys(), true, 10ms).repair.max_window_bytes ==
+          config.extent_size);
+}
 
 MACHA_FAST_TEST("foundations", test_spool_retirement_rate_is_aggregate) {
     SpoolRetirementRateEstimator rate;
@@ -90,83 +159,6 @@ MACHA_FAST_TEST("foundations", test_weighted_loader_service_is_work_conserving_a
     CHECK(!cold_service.should_yield(start + 10024ms, true));
     CHECK(cold_service.should_yield(start + 10025ms, true));
     CHECK(cold_service.finished(start + 10025ms, true) == 475ms);
-}
-
-MACHA_TEST("foundations", test_data_resource_arbiter_background_effort_ceiling) {
-    // Byte capacity would admit four loader leases; the effort ceiling
-    // admits two at a time and never counts viewers.
-    DataResourceArbiter resources(64, 8, 2);
-    DataWorkContext loader(FrameType::loader, 1);
-    auto first = resources.try_acquire(loader, 1);
-    auto second = resources.try_acquire(loader, 1);
-    REQUIRE(first);
-    REQUIRE(second);
-    CHECK(!resources.try_acquire(loader, 1));
-    CHECK(!resources.try_acquire(DataWorkContext(FrameType::speculative, 1), 1));
-    auto viewer = resources.try_acquire(DataWorkContext(FrameType::foreground, 1), 1);
-    CHECK(viewer);
-    auto stats = resources.stats();
-    CHECK(stats.background_limit == 2);
-    CHECK(stats.background_active == 2);
-    CHECK(stats.peak_background_active == 2);
-    first.reset();
-    auto third = resources.try_acquire(loader, 1);
-    CHECK(third);
-    CHECK(resources.stats().background_active == 2);
-}
-
-MACHA_TEST("foundations", test_data_resource_arbiter_reserves_viewer_headroom) {
-    DataResourceArbiter resources(4, 1);
-    CHECK(!resources.acquire(DataWorkContext(FrameType::loader), 4));
-    CHECK(!resources.acquire(DataWorkContext(FrameType::foreground), 5));
-    auto loader_context = DataWorkContext(FrameType::loader, 1);
-    auto first = resources.acquire(loader_context, 1);
-    auto second = resources.acquire(loader_context, 1);
-    auto third = resources.acquire(loader_context, 1);
-    REQUIRE(first.has_value());
-    REQUIRE(second.has_value());
-    REQUIRE(third.has_value());
-
-    auto blocked_loader =
-        std::async(std::launch::async, [&] { return resources.acquire(loader_context, 1); });
-    CHECK(blocked_loader.wait_for(scaled(20ms)) == std::future_status::timeout);
-    auto blocked_speculative = std::async(std::launch::async, [&] {
-        return resources.acquire(DataWorkContext(FrameType::speculative, 1), 1);
-    });
-    CHECK(blocked_speculative.wait_for(scaled(20ms)) == std::future_status::timeout);
-
-    // Lower-class saturation cannot consume the reserved byte; a late viewer
-    // starts at once without cancelling loader work in flight.
-    auto viewer = resources.acquire(DataWorkContext(FrameType::foreground, 1), 1);
-    REQUIRE(viewer.has_value());
-    CHECK(blocked_loader.wait_for(scaled(20ms)) == std::future_status::timeout);
-    viewer.reset();
-
-    // A deadline ends the wait via the condition variable, not a poll.
-    auto expired = resources.acquire(
-        DataWorkContext(FrameType::loader, 1, DataWorkContext::Clock::now() + 20ms), 1);
-    CHECK(!expired.has_value());
-
-    first.reset();
-    REQUIRE(blocked_loader.wait_for(scaled(1s)) == std::future_status::ready);
-    auto admitted_loader = blocked_loader.get();
-    REQUIRE(admitted_loader.has_value());
-    CHECK(blocked_speculative.wait_for(scaled(20ms)) == std::future_status::timeout);
-    second.reset();
-    REQUIRE(blocked_speculative.wait_for(scaled(1s)) == std::future_status::ready);
-    auto admitted_speculative = blocked_speculative.get();
-    REQUIRE(admitted_speculative.has_value());
-
-    const auto stats = resources.stats();
-    CHECK(stats.capacity_bytes == 4);
-    CHECK(stats.viewer_reserve_bytes == 1);
-    CHECK(stats.peak_used_bytes == 4);
-    CHECK(stats.viewer_admissions == 1);
-    CHECK(stats.loader_admissions == 4);
-    CHECK(stats.loader_waits == 2);
-    CHECK(stats.speculative_admissions == 1);
-    CHECK(stats.speculative_waits == 1);
-    CHECK(stats.cancelled_waits == 1);
 }
 
 MACHA_FAST_TEST("foundations", test_codec_and_crypto) {
@@ -246,6 +238,35 @@ MACHA_FAST_TEST("foundations", test_durable_replace_file_matrix) {
         }
         CHECK(temporaries == 0);
     }
+}
+
+MACHA_FAST_TEST("foundations",
+                test_durable_replace_file_syncs_each_directory_it_made_into_its_parent) {
+    TempDir t;
+    const auto outer = t.path() / "outer";
+    const auto inner = outer / "inner";
+    const auto path = inner / "state.json";
+    std::vector<std::filesystem::path> synced;
+    const DirectorySync record = [&](const std::filesystem::path& directory) {
+        synced.push_back(directory);
+        durable_sync_directory(directory);
+    };
+
+    // Two directories made: each synced into its parent as it is made, then the
+    // file's own directory once the file is in it.
+    durable_replace_file(path, "one", record);
+    CHECK((synced == std::vector<std::filesystem::path>{t.path(), outer, inner}));
+
+    // Nothing made: only the file's own directory.
+    synced.clear();
+    durable_replace_file(path, "two", record);
+    CHECK((synced == std::vector<std::filesystem::path>{inner}));
+
+    // A directory made ahead of any file is synced into its parent too.
+    synced.clear();
+    durable_create_directories(t.path() / "later", record);
+    CHECK((synced == std::vector<std::filesystem::path>{t.path()}));
+    CHECK(std::filesystem::is_directory(t.path() / "later"));
 }
 
 MACHA_FAST_TEST("foundations", test_torrent_uri_safety_matrix) {
@@ -618,7 +639,7 @@ MACHA_FAST_TEST("foundations", test_retained_memory_ledger_preserves_priority_he
     // Speculative use cannot consume the loader floor; viewer and control
     // reserves stay usable at full lower load.
     auto loader = ledger.try_acquire(WorkClass::loader, MemoryOwner::publication, 10);
-    auto viewer = ledger.try_acquire(WorkClass::viewer, MemoryOwner::playback_segment, 30);
+    auto viewer = ledger.try_acquire(WorkClass::foreground, MemoryOwner::playback_segment, 30);
     auto control = ledger.try_acquire(WorkClass::control, MemoryOwner::rpc_frame, 10);
     REQUIRE(loader.has_value());
     REQUIRE(viewer.has_value());
@@ -693,7 +714,7 @@ MACHA_FAST_TEST("foundations", test_retained_memory_reassembly_reserve_is_bounde
     std::atomic_bool viewer_started{false};
     std::jthread viewer([&] {
         viewer_started.store(true);
-        (void)ledger.acquire(WorkClass::viewer, MemoryOwner::playback_segment, 40,
+        (void)ledger.acquire(WorkClass::foreground, MemoryOwner::playback_segment, 40,
                              RetainedMemoryLedger::Clock::now() + 1s, &viewer_cancel);
     });
     while (!viewer_started.load())
@@ -732,7 +753,7 @@ MACHA_FAST_TEST("foundations", test_retained_memory_ledger_sheds_borrowed_cache_
     REQUIRE(borrowed.has_value());
     CHECK(ledger.stats().reclaimable_bytes == 90);
 
-    auto viewer = ledger.acquire(WorkClass::viewer, MemoryOwner::playback_segment, 30,
+    auto viewer = ledger.acquire(WorkClass::foreground, MemoryOwner::playback_segment, 30,
                                  RetainedMemoryLedger::Clock::now() + 1s);
     REQUIRE(viewer.has_value());
     CHECK(!borrowed.has_value());
@@ -750,10 +771,10 @@ MACHA_FAST_TEST("foundations", test_retained_memory_ledger_restores_durable_over
     const auto overcommitted = ledger.stats();
     CHECK(overcommitted.used_bytes == 120);
     CHECK(overcommitted.restored_bytes == 120);
-    CHECK(!ledger.try_acquire(WorkClass::viewer, MemoryOwner::playback_segment, 1).has_value());
+    CHECK(!ledger.try_acquire(WorkClass::foreground, MemoryOwner::playback_segment, 1).has_value());
 
     restored.reset();
-    auto viewer = ledger.try_acquire(WorkClass::viewer, MemoryOwner::playback_segment, 30);
+    auto viewer = ledger.try_acquire(WorkClass::foreground, MemoryOwner::playback_segment, 30);
     REQUIRE(viewer.has_value());
     CHECK(ledger.stats().used_bytes == 30);
 }
@@ -988,8 +1009,8 @@ MACHA_TEST("foundations", test_torrent_binds_the_advertised_address_not_libtorre
     // and it may resolve to a NATed address the node does not hold.
     config.listen_interfaces.clear();
     config.listen_port = 6881;
-    for (const auto* name : {"live-b.example.net", "live-a.example.net", "localhost",
-                             "node-1", "example.com."}) {
+    for (const auto* name :
+         {"live-b.example.net", "live-a.example.net", "localhost", "node-1", "example.com."}) {
         CHECK(torrent_listen_interfaces(config, name) == "0.0.0.0:6881,[::]:6881");
     }
 
@@ -1174,6 +1195,7 @@ MACHA_FAST_TEST("foundations", test_transcode_rates_keep_a_median_per_class_and_
     CHECK(TranscodeRateBook::height_class(4320) == 4320);
     {
         TranscodeRateBook book(path);
+        book.open();
         CHECK(book.summary().empty());
         for (const double rate : {0.30, 0.35, 0.33})
             book.record("video", "hevc", 10, 2160, rate, 1);
@@ -1184,6 +1206,7 @@ MACHA_FAST_TEST("foundations", test_transcode_rates_keep_a_median_per_class_and_
     }
     // A restart keeps what the hardware has shown.
     TranscodeRateBook reloaded(path);
+    reloaded.open();
     const auto rates = reloaded.summary();
     REQUIRE(rates.size() == 3);
     const auto find = [&](const std::string& codec) {
@@ -1278,56 +1301,72 @@ MACHA_FAST_TEST("foundations", test_rpc_refusals_say_whether_asking_again_may_he
     CHECK(rpc_try_later(*empty));
 }
 
-MACHA_FAST_TEST("foundations", test_node_events_count_each_kind) {
+MACHA_FAST_TEST("foundations", test_node_event_kinds_land_at_their_numbers) {
+    // Counting is Dannan's (its NodeEvents cases); Macha's part is the numbers
+    // its kinds are read by, which the store node's naming must not move.
     NodeEvents events;
-    CHECK(events.total() == 0);
-    events.notify(NodeEvent::metadata);
-    events.notify(NodeEvent::metadata);
-    events.notify(NodeEvent::storage);
-    CHECK(events.count(NodeEvent::metadata) == 2);
-    CHECK(events.count(NodeEvent::storage) == 1);
-    CHECK(events.count(NodeEvent::topology) == 0);
-    CHECK(events.total() == 3);
-}
+    node_event::name_kinds(events);
+    CHECK(events.kind("storage") == node_event::storage);
+    CHECK(events.kind("metadata") == node_event::metadata);
+    CHECK(events.kind("claims") == node_event::claims);
+    events.notify(node_event::metadata);
+    events.notify(node_event::storage);
+    CHECK(events.count(node_event::metadata) == 1);
+    CHECK(events.count(node_event::storage) == 1);
+    CHECK(events.count(node_event::membership) == 0);
 
-namespace {
-
-MACHA_FAST_TEST("foundations", test_write_behind_acts_once_per_window) {
-    WriteBehind behind(8);
-    CHECK(!behind.window_filled(3));
-    CHECK(!behind.window_filled(4));
-    CHECK(behind.window_filled(1)); // 8: a window, which starts again
-    CHECK(!behind.window_filled(7));
-    CHECK(behind.window_filled(20)); // one large write fills one window
-    CHECK(!behind.window_filled(0));
-}
-
-MACHA_FAST_TEST("foundations", test_write_behind_leaves_what_was_written_intact) {
-    TempDir dir;
-    const auto path = dir.path() / "staged";
-    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
-    REQUIRE(fd >= 0);
-    WriteBehind behind(64 * 1024);
-    Bytes chunk(10000);
-    uint64_t written = 0;
-    for (int round = 0; round < 40; ++round) {
-        std::fill(chunk.begin(), chunk.end(), static_cast<uint8_t>(round));
-        REQUIRE(::pwrite(fd, chunk.data(), chunk.size(), static_cast<off_t>(written)) ==
-                static_cast<ssize_t>(chunk.size()));
-        written += chunk.size();
-        behind.wrote(fd, chunk.size());
+    // A kind named first by anything else would move them: refused.
+    NodeEvents taken;
+    (void)taken.kind("other");
+    bool refused = false;
+    try {
+        node_event::name_kinds(taken);
+    } catch (const std::logic_error&) {
+        refused = true;
     }
-    start_writeback(fd);
-    Bytes back(written);
-    REQUIRE(::pread(fd, back.data(), back.size(), 0) == static_cast<ssize_t>(back.size()));
-    ::close(fd);
-    for (uint64_t i = 0; i < written; ++i)
-        if (back[i] != static_cast<uint8_t>(i / chunk.size())) {
-            CHECK(false);
-            break;
-        }
+    CHECK(refused);
 }
-
-} // namespace
 
 namespace {} // namespace
+
+namespace {} // namespace
+
+MACHA_FAST_TEST("foundations", test_allow_other_is_refused_without_user_allow_other) {
+    // A process that is not root mounts with allow_other only when /etc/fuse.conf says
+    // user_allow_other; the refusal names the file and both fixes.
+    const auto refused = allow_other_refusal(true, false, std::string_view("# a comment\n"));
+    REQUIRE(refused.has_value());
+    CHECK(refused->find("/etc/fuse.conf") != std::string::npos);
+    CHECK(refused->find("fuse.allow_other: false") != std::string::npos);
+    CHECK(allow_other_refusal(true, false, std::nullopt).has_value()); // unreadable
+    CHECK(allow_other_refusal(true, false, std::string_view("#user_allow_other\n")).has_value());
+    CHECK(allow_other_refusal(true, false, std::string_view("user_allow_others\n")).has_value());
+    // Said, with a comment, surrounding blanks or a CRLF ending, it is enough.
+    CHECK(!allow_other_refusal(true, false,
+                               std::string_view("mount_max = 1000\nuser_allow_other\n")));
+    CHECK(!allow_other_refusal(true, false, std::string_view("  user_allow_other\t# needed\r\n")));
+    CHECK(!allow_other_refusal(true, false, std::string_view("user_allow_other")));
+    // Root, or no allow_other, needs nothing of the file.
+    CHECK(!allow_other_refusal(true, true, std::nullopt));
+    CHECK(!allow_other_refusal(false, false, std::nullopt));
+}
+
+MACHA_FAST_TEST("foundations", test_a_packaged_web_client_is_served_when_none_is_configured) {
+    // A package installs the web client in one place; a node whose configuration names no
+    // web.root serves it from there when it is there, and a named root always wins.
+    TempDir t;
+    const auto packaged = t.path() / "dashboard";
+    WebConfig web;
+    apply_packaged_web_root(web, packaged);
+    CHECK(web.root.empty()); // not installed: no web client
+    std::filesystem::create_directories(packaged);
+    apply_packaged_web_root(web, packaged);
+    CHECK(web.root == packaged);
+    WebConfig named;
+    named.root = t.path() / "own";
+    apply_packaged_web_root(named, packaged);
+    CHECK(named.root == t.path() / "own");
+    WebConfig none;
+    apply_packaged_web_root(none, {});
+    CHECK(none.root.empty());
+}

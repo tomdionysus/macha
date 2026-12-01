@@ -87,8 +87,10 @@ class ClusterJobView {
     std::optional<Json> ingest_job_detail(std::string_view id);
     // `file`: the index of one file in the job, for pause_file, resume_file
     // and cancel_file.
+    // `source`: what a clear does with the job's source (the request's answer).
     IngestActionResult ingest_action(std::string_view id, std::string_view action,
-                                     std::optional<size_t> file = {});
+                                     std::optional<size_t> file = {},
+                                     ClearSource source = ClearSource::as_configured);
 
     struct IngestSubmitResult {
         enum class Outcome { submitted, refused, not_member, not_capable, unreachable };

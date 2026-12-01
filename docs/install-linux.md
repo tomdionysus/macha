@@ -8,14 +8,16 @@ systemd service.
 
 Macha requires:
 
-- CMake 3.20 or later and a C++20 compiler
+- CMake 3.24 or later (Dannan's and Dagda's floor; Macha's own is 3.20) and a
+  C++20 compiler
 - OpenSSL, libcurl, zlib and yaml-cpp development files
 - FFmpeg 6 or later development libraries (`libavformat` and `libavcodec`
   60, `libavutil` 58, `libswscale` 7 and `libswresample` 4, or later)
 - pkg-config and POSIX threads
 - Boost 1.83 or later (Asio) development headers
-- [Dannan](https://github.com/tomdionysus/dannan) 0.5.3, the cluster transport,
-  built and installed first (below)
+- [Dannan](https://github.com/tomdionysus/dannan) 0.12.4, the cluster transport,
+  and [Dagda](https://github.com/tomdionysus/dagda) 0.5.0, the store, built and
+  installed first (below)
 
 FUSE 3 is required for the mounted filesystem. libtorrent-rasterbar 2.0 or
 later is optional at build time, but is needed for BitTorrent acquisition.
@@ -98,25 +100,36 @@ pkg-config --exists 'libavformat >= 60' 'libavcodec >= 60' 'libavutil >= 58' \
   'libswscale >= 7' 'libswresample >= 4' && echo "FFmpeg API is suitable"
 ```
 
-## Build Dannan
+## Build Dannan and Dagda
 
-Macha builds against Dannan 0.5.3, from its tag:
+Macha builds against Dannan 0.12.4 and Dagda 0.5.0, each from its tag, Dannan
+first:
 
 ```bash
-git clone --branch 0.5.3 https://github.com/tomdionysus/dannan.git
+git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /usr/local
 sudo ldconfig
+
+git clone --branch 0.5.0 https://github.com/tomdionysus/dagda.git
+cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release
+cmake --build dagda/build --parallel
+sudo cmake --install dagda/build --prefix /usr/local
+sudo ldconfig
 ```
 
-`dannan/build/dannan-import-macha` converts an existing node's state at the
-upgrade to 0.94 (see the CHANGELOG); install it beside Macha on such a node.
+Both are shared libraries, so the installed Macha needs them under
+`/usr/local` at run time as well as at build time. Dannan's install includes
+`dannan-custody`, which makes every node's key custody (below); Dagda's
+includes `dagda-migrate`, which converts a store in an earlier layout. On
+Debian 13 Dannan is also packaged in the tomcully.com apt repository; see
+[its README](https://github.com/tomdionysus/dannan#install-and-link).
 
 ## Build and test
 
 Run configure and compilation as your normal user. Do not use `sudo` for
-either step. Where Dannan is not under a default prefix, add
+either step. Where Dannan or Dagda is not under a default prefix, add
 `-DCMAKE_PREFIX_PATH=<its prefix>`:
 
 ```bash
@@ -153,8 +166,9 @@ With the `/usr` prefix, this installs:
 - `/usr/lib/macha/plugins/libmacha-fuse.so` (when FUSE 3 was found)
 - `/usr/lib/macha/plugins/libmacha-torrent.so` (when libtorrent was found)
 - `/usr/lib/systemd/system/macha.service`
+- `/usr/lib/sysusers.d/macha.conf` (the `macha` service user)
 - `/etc/macha/macha.yaml.example`
-- `/etc/macha/macha.yaml` (copied from the example only if absent)
+- `/etc/macha/config.yaml` (copied from the example only if absent)
 - documentation under `/usr/share/doc/macha`
 
 `libmacha_core` and the plugin directory are part of the deployment, not
@@ -163,9 +177,9 @@ running against the old core, or without the capabilities whose plugins were
 not copied. See [Subsystem plugins](operations.md#subsystem-plugins).
 
 The installer prints the actual configuration and service paths. An existing
-`macha.yaml` is always preserved during reinstall or upgrade.
+`config.yaml` is always preserved during reinstall or upgrade.
 
-Edit `/etc/macha/macha.yaml` for this node. In particular, set its advertised
+Edit `/etc/macha/config.yaml` for this node. In particular, set its advertised
 address, storage paths, capacities and bootstrap peers; on the first node of
 a new cluster, remove the sample `bootstrap` list, since only a node with no
 bootstrap peers founds the cluster. Keep node-local paths and addresses
@@ -179,9 +193,34 @@ to every other node:
 sudo sh -c 'umask 077 && openssl rand -hex 32 > /etc/macha.key'
 ```
 
-Create `state_path` as an empty directory: a non-empty one without Macha's
-layout marker is refused. Create nothing inside it; Macha creates the metadata
-store, cache, spool and mount directories itself.
+Create `state_path` as an empty directory. Create nothing inside it but key
+custody (below); Macha creates the metadata store, cache, spool and mount
+directories itself, and a state directory holding a store without its layout
+marker is refused.
+
+Every node needs its own key custody, made once with the node stopped, before
+its first start. Make it, seal its root as a systemd credential, and check it:
+
+```bash
+sudo mkdir -p /etc/credstore.encrypted
+sudo dannan-custody init --state /var/lib/macha --credential macha-custody \
+  | sudo systemd-creds encrypt --name=macha-custody - /etc/credstore.encrypted/macha-custody
+sudo systemd-run --wait --pipe -p LoadCredentialEncrypted=macha-custody \
+  dannan-custody show --state /var/lib/macha --credential macha-custody
+```
+
+Name the credential in `config.yaml`:
+
+```yaml
+custody:
+  credential: macha-custody
+```
+
+The shipped unit loads `macha-custody` from `/etc/credstore.encrypted/`; a
+credential of another name needs a `LoadCredentialEncrypted=` drop-in
+([Key custody](configuration.md#key-custody)). A node without custody does not start. Back up the custody file
+(`<state_path>/identity/custody`) and the sealed root off the node; see
+[Key custody](configuration.md#key-custody).
 
 Create each DATA backend `path` as an empty directory, normally a subdirectory
 of the disk's mount point such as `/mnt/disk1/data`. A disk's root is refused,
@@ -189,6 +228,26 @@ because it is not empty (an ext4 root holds `lost+found`), and the backend
 stays offline. Storage directories are deliberately not auto-created: a disk
 that failed to mount must not silently become a directory on the root
 filesystem. See [Configuration](configuration.md) for the complete schema.
+
+**The service runs as the `macha` user**, never root. The install puts its
+definition in `/usr/lib/sysusers.d/macha.conf` (the user, in the `fuse` group);
+make it once, then give it what it uses. The Debian package does the first step
+itself.
+
+```bash
+sudo systemd-sysusers macha.conf
+sudo chown -R macha:macha /var/lib/macha        # state_path, after custody is made
+sudo chown macha:macha /mnt/disk1/data          # each DATA backend path
+sudo chown macha:macha /srv/media               # fuse.mount_path
+sudo chgrp macha /etc/macha.key && sudo chmod 640 /etc/macha.key
+```
+
+Give it the ingest `source_roots` and staging path the same way. The unit makes
+`/var/lib/macha` (its `StateDirectory`) and grants Macha one privilege,
+`CAP_LINUX_IMMUTABLE`, for the mount point below. With `fuse.allow_other: true`
+(other users may read the mount), add `user_allow_other` to `/etc/fuse.conf`:
+Macha does not edit that file, and without the line it refuses to mount, naming
+it, while the rest of the node keeps serving.
 
 On start Macha makes `fuse.mount_path` immutable (`chattr +i`) while no mount
 is present, and the flag stays set after it stops. Anything that writes into
@@ -244,6 +303,13 @@ sudo cmake --install build
 sudo systemctl restart macha.service
 ```
 
+When a release moves to a new Dannan or Dagda version, install those first,
+as above. A release that changes the on-disk layout or the cluster protocol
+says so in the [CHANGELOG](../CHANGELOG.md), with what to run before the
+node's next start; a store in an earlier layout is refused until
+`dagda-migrate` has converted it (Dagda's
+[migration guide](https://github.com/tomdionysus/dagda/blob/main/docs/migration.md)).
+
 ## Uninstall
 
 ```bash
@@ -254,7 +320,7 @@ sudo systemctl daemon-reload
 
 Uninstall removes the installed programs, libraries, plugins, systemd unit,
 `macha.yaml.example` and documentation, but deliberately preserves
-`macha.yaml`, keys, state,
+`config.yaml`, keys, state,
 cache, spool, mounts and media data.
 
 ## Distribution package references

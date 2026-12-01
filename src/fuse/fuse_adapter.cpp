@@ -8,6 +8,7 @@
 #include "diagnostics.hpp"
 #include "errno_text.hpp"
 #include "filesystem/macos_unicode.hpp"
+#include "fuse/fuse_conf.hpp"
 #include "fuse/fuse_frontend.hpp"
 #include "fuse/fuse_mountpoint.hpp"
 #include "log.hpp"
@@ -34,6 +35,7 @@
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stop_token>
 #include <string_view>
@@ -560,6 +562,16 @@ class LibfuseMountDriver final : public FuseMountDriver {
         auto& filesystem = *context.filesystem;
         const auto& config = *context.config;
         const auto mount = context.mount_path.string();
+
+        // Refused before anything is mounted, with the fix named, rather than by libfuse after.
+        std::optional<std::string> fuse_conf;
+        if (std::ifstream conf("/etc/fuse.conf"); conf) {
+            std::ostringstream text;
+            text << conf.rdbuf();
+            fuse_conf = text.str();
+        }
+        if (auto refusal = allow_other_refusal(config.allow_other, ::geteuid() == 0, fuse_conf))
+            return {false, *refusal};
 
         const std::string options = config.allow_other
                                         ? "default_permissions,allow_other,fsname=macha"

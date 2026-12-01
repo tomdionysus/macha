@@ -51,7 +51,7 @@ bool bool_reply(const RpcReply& reply) {
 } // namespace
 
 MetadataManager::MetadataManager(NodeRuntime& node, LocalState& local,
-                                 MetadataServer& metadata_server, DistributedStore& namespace_store,
+                                 MetadataServer& metadata_server, dagda::Context& namespace_store,
                                  PublicationRetention publication_retention, const TimeSource& time)
     : node_(node), local_(local), metadata_server_(metadata_server),
       namespace_store_(namespace_store), time_(time),
@@ -76,11 +76,6 @@ void MetadataManager::stop_replication() {
 MetadataManager::ReplicationBacklog MetadataManager::replication_backlog() const {
     Lock lock(owed_mutex_);
     return {owed_claims_.size(), owed_claim_bytes_, owed_dropped_.load(std::memory_order_relaxed)};
-}
-
-size_t MetadataManager::replication_pending() const {
-    Lock lock(owed_mutex_);
-    return owed_claims_.size() + (owed_head_ ? 1 : 0) + (replicating_ ? 1 : 0);
 }
 
 bool MetadataManager::wait_replicated(std::chrono::milliseconds timeout) {
@@ -281,15 +276,26 @@ std::vector<NodeInfo> MetadataManager::replica_nodes(const std::vector<NodeId>& 
 }
 
 MetadataRecord MetadataManager::cache_record(const MetadataRecord& record,
-                                             std::shared_ptr<const MetadataSnapshot> decoded) {
+                                             std::shared_ptr<const MetadataSnapshot> decoded,
+                                             bool sole_usable_head) {
     // Durable management tombstones are operational constraints once decoded.
     for (const auto& [_, reset] : decoded->identity_resets)
         node_.apply_identity_reset(reset);
+    const auto own = local_.replica().author_accepted();
 
     Lock lock(cache_mutex_);
+    const bool cache_decoded = cache_ && decoded_cache_ && decoded_hash_ == cache_->hash;
     // Reads can complete out of order; never move the cache back to an older
-    // record.
-    if (cache_ && newer_than(*cache_, record))
+    // record. The sole usable head displaces a cached record not in its past.
+    const bool displaced =
+        sole_usable_head && cache_decoded &&
+        !clock_covers(decoded_cache_->mutation_sequences, decoded->mutation_sequences);
+    if (cache_ && !displaced && newer_than(*cache_, record))
+        return *cache_;
+    // Nor to one lacking this node's latest commit when the cache holds it,
+    // whatever its generation: the fold that the new head set wakes brings both.
+    if (cache_decoded && own && clock_covers(decoded_cache_->mutation_sequences, *own) &&
+        !clock_covers(decoded->mutation_sequences, *own))
         return *cache_;
     cache_ = record;
     cache_until_ = time_.now() + node_.config().metadata_cache;
@@ -316,12 +322,13 @@ MetadataRecord MetadataManager::cache_record(const MetadataRecord& record) {
         Lock lock(cache_mutex_);
         if (cache_ && newer_than(*cache_, record))
             return *cache_;
-        cache_ = record;
-        cache_until_ = time_.now() + node_.config().metadata_cache;
-        cache_remote_epoch_ = node_.remote_metadata_epoch();
         if (decoded_cache_ && decoded_generation_ == record.generation &&
-            decoded_hash_ == record.hash)
+            decoded_hash_ == record.hash) {
+            cache_ = record;
+            cache_until_ = time_.now() + node_.config().metadata_cache;
+            cache_remote_epoch_ = node_.remote_metadata_epoch();
             return record;
+        }
     }
 
     // Decode only when the canonical record changes: rebuilding every
@@ -1139,7 +1146,7 @@ MetadataRecord MetadataManager::read_group(const std::vector<NodeId>& replicas,
             // A cluster-wide configuration change may leave the accepted branch on
             // the old write floor; maybe_reconfigure() commits the transition at
             // max(old_floor, new_floor) before any write.
-            return cache_record(selected, materialized->snapshot);
+            return cache_record(selected, materialized->snapshot, true);
         }
 
         if (!reconciliation_lock) {
@@ -1183,8 +1190,7 @@ MetadataRecord MetadataManager::read_group(const std::vector<NodeId>& replicas,
             const auto& right_snapshot = *right_materialized->snapshot;
             if (!left_snapshot.namespace_root || !right_snapshot.namespace_root)
                 throw MergeUnavailable("a metadata head to merge holds no namespace tree");
-            const auto reading =
-                ControlNamespaceNodeStore::for_reading(local_.control(), namespace_store_);
+            const auto reading = ControlNamespaceNodeStore::for_reading(namespace_store_);
             auto tree_merge = merge_tree_backed_heads(left_snapshot, right_snapshot, left.hash,
                                                       right.hash, reading);
             auto merged = std::move(tree_merge.merged);
@@ -1206,8 +1212,7 @@ MetadataRecord MetadataManager::read_group(const std::vector<NodeId>& replicas,
             // The merged namespace's tree; its nodes are written and replicated
             // before the record naming the root is published.
             {
-                auto commit_nodes =
-                    ControlNamespaceNodeStore::for_commit(local_.control(), namespace_store_);
+                auto commit_nodes = ControlNamespaceNodeStore::for_commit(namespace_store_);
                 merged.snapshot.namespace_root =
                     update_namespace_tree(tree_merge.onto, commit_nodes, tree_merge.changes);
             }
@@ -1437,7 +1442,7 @@ MetadataRecord MetadataManager::discover_or_form() {
     // A namespace is a tree from its first commit: the record carries only the
     // root, so no record, replay or checkpoint grows with the library. The
     // tree is a function of the entries alone, so founders still agree.
-    auto nodes = ControlNamespaceNodeStore::for_commit(local_.control(), namespace_store_);
+    auto nodes = ControlNamespaceNodeStore::for_commit(namespace_store_);
     snapshot = detach_namespace(std::move(snapshot), nodes);
 
     MetadataRecord formed;
@@ -1710,8 +1715,7 @@ MetadataManager::mutate_delta(const std::function<void(MetadataSnapshot&, Metada
             }
             if (!supplied_delta.upsert_entries.empty() || !supplied_delta.append_entries.empty()) {
                 // The parent's namespace: the tree is not yet rewritten.
-                const auto reader =
-                    ControlNamespaceNodeStore::for_reading(local_.control(), namespace_store_);
+                const auto reader = ControlNamespaceNodeStore::for_reading(namespace_store_);
                 for (auto& [path, entry] : supplied_delta.upsert_entries) {
                     const auto prior = namespace_entry(snapshot, &reader, path);
                     stamp_entry_provenance(entry, path, prior ? &*prior : nullptr, mutation);
@@ -1746,7 +1750,7 @@ MetadataManager::mutate_delta(const std::function<void(MetadataSnapshot&, Metada
             if (!snapshot.entries.empty())
                 throw std::runtime_error(
                     "metadata mutation wrote the namespace map on a tree-backed snapshot");
-            auto nodes = ControlNamespaceNodeStore::for_commit(local_.control(), namespace_store_);
+            auto nodes = ControlNamespaceNodeStore::for_commit(namespace_store_);
             snapshot.namespace_root =
                 apply_delta_to_namespace_tree(*snapshot.namespace_root, nodes, supplied_delta);
             // The mutation's tombstones, each group one batch object written
@@ -1777,8 +1781,7 @@ MetadataManager::mutate_delta(const std::function<void(MetadataSnapshot&, Metada
         // Drop the conflicts this mutation decided by rewriting their subject,
         // read from the namespace as the mutation leaves it.
         if (!snapshot.conflicts.empty()) {
-            const auto reader =
-                ControlNamespaceNodeStore::for_reading(local_.control(), namespace_store_);
+            const auto reader = ControlNamespaceNodeStore::for_reading(namespace_store_);
             const NamespaceLookup lookup = [&](const std::string& path) {
                 return namespace_entry(snapshot, &reader, path);
             };
@@ -1894,7 +1897,7 @@ bool MetadataManager::resolve_conflict(const std::string& id, std::string_view c
             // Through the working set: on a tree-backed snapshot a map write would
             // never be applied.
             auto nodes = std::optional<ControlNamespaceNodeStore>(
-                ControlNamespaceNodeStore::for_reading(local_.control(), namespace_store_));
+                ControlNamespaceNodeStore::for_reading(namespace_store_));
             NamespaceWorkingSet working(snapshot, delta, nodes ? &*nodes : nullptr);
             if (chosen) {
                 // A decision is a change even when it keeps the value in
@@ -2003,7 +2006,7 @@ Page<std::pair<std::string, FsEntry>, std::string>
 MetadataManager::entries(const MetadataSnapshotView& view, Cursor<std::string> from,
                          Budget& budget) {
     (void)WaitGuard::enter(budget.context(), entries_waits, "MetadataManager::entries");
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), namespace_store_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(namespace_store_);
     return namespace_entries(*view.snapshot, &nodes, std::move(from), budget);
 }
 

@@ -448,7 +448,8 @@ std::string TorrentCoordinator::desired_blocked_reason(const TorrentRequest& req
     return {};
 }
 
-TorrentCoordinator::Outcome TorrentCoordinator::act(std::string_view id, std::string_view action) {
+TorrentCoordinator::Outcome TorrentCoordinator::act(std::string_view id, std::string_view action,
+                                                    ClearSource source) {
     Outcome out;
     auto current = request(id);
     if (!current) {
@@ -514,6 +515,7 @@ TorrentCoordinator::Outcome TorrentCoordinator::act(std::string_view id, std::st
                     throw Unchanged{};
                 auto updated = found->second;
                 updated.removed_unix_ms = unix_ms();
+                updated.clear_source = source;
                 put(snapshot, delta, updated);
                 cleared = updated;
             });
@@ -721,20 +723,25 @@ TorrentCoordinator::Outcome TorrentCoordinator::apply_intent_locally(const std::
         out.message = "this node does not hold the job";
         return out;
     }
-    if (desired == TorrentDesired::paused)
-        (void)local->pause(id);
-    else if (desired == TorrentDesired::active)
-        (void)local->resume(id);
-    else
-        (void)local->cancel(id);
+    // An intent older than the one journalled changes nothing: the job follows the newest.
+    bool newest = false;
     {
         Lock lock(mutex_);
         auto& intent = intents_[id];
         if (changed_unix_ms >= intent.changed_unix_ms || desired == TorrentDesired::cancelled) {
             intent.desired = desired;
             intent.changed_unix_ms = changed_unix_ms;
+            newest = true;
         }
         save_intents_locked();
+    }
+    if (newest) {
+        if (desired == TorrentDesired::paused)
+            (void)local->pause(id);
+        else if (desired == TorrentDesired::active)
+            (void)local->resume(id);
+        else
+            (void)local->cancel(id);
     }
     Log::info("torrent intent applied while metadata is unwritable id=" + id +
               " desired=" + std::string(torrent_desired_name(desired)));
@@ -862,7 +869,6 @@ void TorrentCoordinator::save_intents_locked() const {
         root[id] = std::move(item);
     }
     try {
-        std::filesystem::create_directories(intents_path_.parent_path());
         durable_replace_file(intents_path_, Json(std::move(root)).dump());
     } catch (const std::exception& e) {
         Log::warn("torrent intent journal not written: " + std::string(e.what()));
@@ -920,10 +926,12 @@ void TorrentCoordinator::pass_now() {
 }
 
 void TorrentCoordinator::pass() {
+    // Published first, so the view this pass acts on holds them: taken before, it would
+    // still hold the older desired state the intents replaced.
+    publish_intents();
     const auto view = current_view();
     if (!view)
         return;
-    publish_intents();
     const auto& requests = view->snapshot->torrent_requests;
     const auto self = node_.node_id();
     const auto now = unix_ms();
@@ -1022,7 +1030,7 @@ void TorrentCoordinator::pass() {
             if (job && local) {
                 if (!torrent_phase_terminal(torrent_phase_of(job->state)))
                     (void)local->cancel(id);
-                (void)local->clear(id);
+                (void)local->clear(id, r.clear_source);
             }
             continue;
         }
@@ -1034,7 +1042,7 @@ void TorrentCoordinator::pass() {
                           " owner=" + to_string(r.claim->node_id));
                 if (!torrent_phase_terminal(torrent_phase_of(job->state)))
                     (void)local->cancel(id);
-                (void)local->clear(id);
+                (void)local->clear(id, ClearSource::as_configured);
             }
             if (local && r.desired == TorrentDesired::active &&
                 (r.phase == TorrentPhase::awaiting_node ||
@@ -1110,7 +1118,7 @@ void TorrentCoordinator::pass() {
         }
         if (r.phase == TorrentPhase::completed && r.remove_after_ms &&
             now >= r.completed_unix_ms + *r.remove_after_ms) {
-            if (local->clear(id)) {
+            if (local->clear(id, ClearSource::as_configured)) {
                 updated.removed_unix_ms = now;
                 Log::info("torrent removed after completion id=" + id);
             }

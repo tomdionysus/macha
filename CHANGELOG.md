@@ -1,5 +1,247 @@
 # Current release
 
+## 0.97.0: a Debian package; paused players resume; on Dannan 0.12.4 and Dagda 0.5.0
+
+- API: a clear that would delete an owned source (a torrent payload) while some of its files failed to import is
+  refused with `409 failed_files_present`, naming each failed file; the client clears again with
+  `{"source": "keep"}` or `{"source": "delete"}`. Any other `source` is 400.
+- API: `GET /api/v1/catalogue/media/{media_id}/segments` answers the stretches a viewer may skip (intro, recap,
+  credits, preview), from the container's chapters; a book is `422 segments_not_applicable`. The stored profile
+  records chapters (schema 4).
+- API: `429 account_session_limit` and `429 account_transcode_limit` answer `scope: node` on a create, with
+  `alternative_may_succeed: true`: each node counts only the sessions and entitlements it holds for the account, so
+  another node may accept. A `PATCH` refused `account_transcode_limit` stays `scope: request`. Both were documented
+  and answered as identical on every node, which they never were.
+- Macha ships as a Debian package, `macha`, built by `tools/build-deb.sh` ([Packaging](docs/packaging.md)). The
+  node runs as the `macha` system user, in the `fuse` group, with `/var/lib/macha` as its state directory and
+  `CAP_LINUX_IMMUTABLE` as its one privilege; the unit is installed disabled. Its own library stays private in
+  `/usr/lib/macha`. A node installed from a tarball moves to the package one node at a time, as that page says.
+- The configuration is `/etc/macha/config.yaml` (it was `macha.yaml`); the package moves an existing
+  `macha.yaml` there once. A node not running as root with `fuse.allow_other` on refuses the mount, with one line
+  naming the fix, until `/etc/fuse.conf` says `user_allow_other`; the rest of the node keeps serving.
+- The web client is served from `/usr/share/macha/dashboard` when `web.root` is not set and that directory exists.
+- Built on Dannan 0.12.4 (from 0.11.1) and Dagda 0.5.0 (from 0.4.0). Install both first: `libdannan0.12` (0.12.4
+  or later) and `libdagda0.5.0`. Dannan's transfer pool keeps a returning extent buffer over smaller idle ones,
+  closing repair's remaining memory creep. RSA is refused across the stack: a cluster CA or node certificate must
+  be ES256 or Ed25519, and TLS refuses RSA anywhere in a chain. A stream channel no longer delivers out of order
+  when a gap's replay and a new message settle together.
+- A player back from a pause longer than `pipeline_idle_ms` resumes. Its next fragments answered 404 and nothing
+  restarted the pipeline; the first such request now restarts it at that fragment, and the resumed fragments join
+  the player's buffer exactly. A transcode past its entitlement may be refused with 429 and its code. Status counts
+  `pipelines_resumed`.
+- Copied video is planned from its keyframes on every path. A session transcoding only its audio planned copied
+  video on the encoder's fixed grid on every seek, so a source with GOPs longer than 4 s ran ahead of its playlist
+  without bound. Every fragment now opens on a sync sample, remux included.
+- A node that joins, or returns after missing sessions, is sent every session the others hold. A node refused
+  tokens minted before it joined.
+- FUSE: an idle file's inode holds no extent list, only a fingerprint of it; the list is loaded on open or read and
+  dropped when the file goes idle (181 MB of a 793 MB heap peak on one node). Status counts
+  `extent_lists_loaded` and `extent_lists_released` under `diagnostics.filesystem`.
+- FUSE: a file written and renamed (rsync's temp-then-rename) just before a crash keeps its contents. When the
+  crash came after the batch committed but before its per-operation markers, recovery recognised the batch but
+  gave the file neither its committed path nor its entry; the first namespace adoption then took the file's own
+  commit for replacement content and retired its writes as unlinked, publishing it empty.
+- FUSE: the frontend no longer reports itself idle in the moment between a recovered publication leaving its
+  wait for the first namespace adoption and being queued.
+- Playback: a create replaying an idempotent creation still in progress takes the configuration before the
+  creation's lock, so it can no longer deadlock against a session being deleted. Each waiting request answers
+  with its own copy of a failed creation's error.
+- JSON: a negative zero is written as `0`; written `-0` it read back as the integer 0.
+- Import: a file in an extras folder goes under the title its folder names, never a film of its own.
+- Matching: a film dated a year from TMDB's release is found; a title cut at its year loses the bracket the year
+  opened; a track with no album tag is looked up by its recording; a release whose tags carry a format, disc or
+  guest credit is found.
+
+## 0.96.2: the allocator's own account of its memory
+
+- The observation log records glibc's account of the memory it holds, summed over every arena, once a minute:
+  `allocator_heap_bytes`, `allocator_mapped_bytes`, `allocator_in_use_bytes` and `allocator_free_bytes`.
+  Resident memory on the live nodes is two to two and a half times the configured budget, and the excess sits in
+  allocator arenas no other gauge counts; these tell memory in use from memory freed but kept.
+
+## 0.96.1: episodes no longer filed as films
+
+- `Show Season 1 Episode 02` and `S01 - E02 - Title` are read as episodes; both were imported
+  under `/Movies` as films of their own.
+- A running number before the series (`10 - Some Show S2e02`) is no longer part of its name, so
+  each episode no longer starts a show of its own.
+- A folder named for a bundle (`Some Show - The Complete Collection (1990-2007)`) gives the series
+  without the description, and a span of years dates the series by its first.
+- A file in a folder of extras is never an episode of a series named after that folder.
+
+## 0.96.0: on Dannan 0.11.1 and Dagda 0.4.0; repair returns its memory
+
+- Built on Dannan 0.11.1 (from 0.9.2) and Dagda 0.4.0 (from 0.3.3). Install both first:
+  `libdannan0.11` (0.11.1 or later) and `libdagda0.4.0`.
+- Repair no longer leaves memory with the allocator. 0.95.2 bounded what repair has in flight,
+  but each transfer's buffers were freed into glibc's per-thread arenas and kept: a node of 8 GB
+  climbed to about 1.5 GB resident. Dannan and Dagda now take transfer buffers from the node's
+  pool and give them back, so blocks of an extent's size are reused, and repair holds within a
+  few extents of where it began. No allocator setting is needed.
+- The node's transfer-buffer pool is bounded at a third of `runtime.retained_memory_bytes` (256
+  MiB at the default), the same budget it is charged to; repair's window stays under it.
+- From Dannan: each node measures its peers' clocks, and one more than two seconds off against
+  most of the cluster stops issuing hybrid-clock stamps until it is back; a stamp more than five
+  seconds ahead of a node's own clock is not merged (one minute before).
+
+## 0.95.9: 0.95.8's fixes without the catalogue envelope change
+
+- API: the catalogue's errors, and the `404 not_found` for an `/api/v1` path no route claims,
+  answer as they did before 0.95.7: `{"error": code, "message", "reason"?}`, further fields at the
+  top level. 0.95.7's move to the common envelope returns in a release of its own once Core and
+  every client have been told; this one carries 0.95.8's fixes to the live nodes first.
+
+## 0.95.8: remuxed segments match their playlist; paused torrents stay paused
+
+- Playback: a remux whose audio (or any stream) starts after the first planned segment
+  boundary published segments one playlist entry out of step, and that stream played early. A
+  boundary before every stream had started flushed the muxer, writing the moov without the late
+  stream's start, and the moov flush that followed cut a fragment the plan had no entry for. Such
+  a boundary is now carried without a flush, and the moov flush first drains the muxer's
+  interleaving queue.
+- Torrents: an intent older than the one a node has journalled no longer pauses or resumes the
+  job; and a pass publishes journalled intents before it reads the cluster's requests, so a
+  paused torrent no longer runs for one pass after every publish (the first after a restart
+  among them).
+- Torrent search: a provider whose API key file cannot be read no longer stops the node; it
+  stays configured and every search reports why it gave nothing. A search hands out no
+  reference that is already retired: it retires only earlier searches' references, and leaves
+  out the rest of its own results once they fill the store. An indexer item that names only its
+  info hash is reached through a magnet built from it.
+- Tests for the remux and WebVTT paths, playback's mid-stream failure and start rollback,
+  ingest's hint resubmission, and the torrent coordinator's intents.
+
+## 0.95.7: the catalogue answers errors in the API's common envelope
+
+- API: every error from the `/api/v1/catalogue` routes is `{"status": code, "error": {"code",
+  "message", "reason"?}}`, as the other routes answer, in place of `{"error": code, "message",
+  "reason"?}`; further fields a code names (`kind`, `parent_id`, `reference_id` and the like) sit
+  inside `error`. The `404 not_found` for an `/api/v1` path no route claims answers the same way.
+  Codes and HTTP statuses do not change. Announced to Core and the clients first.
+
+## 0.95.6: torrent search reads indexers right; a zero limit matches nothing
+
+- Torrent search: an indexer's title or field decodes once. An escaped entity (`&amp;lt;`)
+  read as the character it named, and text inside CDATA was decoded as if it held entities;
+  it is now taken as written.
+- Torrent search: an indexer that refuses a search with an `<error>` document and HTTP 200 (how
+  indexers report a bad API key) is that provider's error in `provider_errors`, with the
+  indexer's description. It read as a search that found nothing.
+- `GET /api/v1/manage/unmatched/{id}/matches?limit=0` answers no matches, as documented; it
+  answered one.
+- Tests for the torrent search chain, the acquisition file actions (local and relayed), the
+  catalogue's media error answers, probing unmatched files, and the connectivity check.
+
+## 0.95.5: two unlocks of freed memory fixed
+
+Two places locked an object's own mutex, erased the last owner of the object while holding it, and
+then unlocked the freed mutex: a write to freed memory, which corrupted the heap. Under load the
+suite crashed with SIGSEGV or glibc's `malloc(): unaligned tcache chunk detected`, at times far
+from the cause; ThreadSanitizer found both.
+
+- FUSE: reclaiming a quiescent inode (after a removal, from the namespace loop or a lookup).
+  A burst of directory removals could crash the node.
+- Playback: clearing a session's idempotent creations when the session is deleted.
+
+Each now holds the object by value until its lock is released.
+
+## 0.95.4: Status shows each node's control store; a failed catalogue install backs off
+
+- API: each `nodes[]` entry in `GET /api/v1/status` gains `control_storage` (`available`,
+  `capacity_bytes`, `used_bytes`, `free_bytes`): that node's control store against its limit,
+  from fresh telemetry (fields 1048 and 1049; a node on an earlier release reports nothing). A
+  node within 5% of its limit adds the condition `1 node's control storage is nearly full` and
+  makes the cluster `degraded`: a full control store refuses every metadata write on its node,
+  and Status said nothing of it.
+- A catalogue install that fails (a shard no node present can supply, or a control store too
+  full to take one) is no longer tried again for every object the node stores: an import or
+  repair raises a storage change for each, and each retry fetched the shards again. A storage
+  change now waits out a backoff of 1 s doubling to 5 minutes; a new head or a membership change
+  is still tried at once.
+
+## 0.95.3: an import submits each file's catalogue hint once; Status names each node's libraries
+
+A large import submitted every file's catalogue hint twice: once as the file landed, and again
+for every file when the last copy finished. Each submission rewrote the whole hint store, so
+the second pass held a core for minutes on a job of thousands of files, after the job read
+100% and while cancelling it did not stop it.
+
+- A file's hint goes in as the file lands, before the file is recorded complete, so a failed
+  submission leaves the file to finish again rather than complete with no hint. The job's end
+  submits nothing more.
+- A job found cataloguing with no hints in the queue submits them again in one write.
+- The genesis administrator's password file, `initial-root-password`, is synced with its
+  directory before the node goes on: a crash just after the founding no longer loses the only
+  copy of the password.
+- API: each `nodes[]` entry in `GET /api/v1/status` gains `dannan_version` and `dagda_version`,
+  the libraries that node runs, in full (`0.9.2`), from its telemetry; `null` when it has sent
+  none or runs an earlier release. Each node reports them in two new telemetry fields (1046 and
+  1047); a node on an earlier release ignores them.
+
+## 0.95.2: repair's memory is bounded by the node's budget
+
+Repair could take a node past its memory: a node of 8 GB was killed for memory twice while
+pushing copies to its peer. The store's estimate of the link jumped a thousandfold on a bad
+sample (about 20 GiB/s on a 10 MiB/s link), repair's window is five seconds of that estimate,
+and a push step read every object it planned before sending any.
+
+- Built on Dagda 0.3.3, which fixes the sample, sends each object as it is read, and bounds the
+  window by a number the host sets.
+- Macha sets that bound from its memory budget: an eighth of `runtime.retained_memory_bytes`,
+  never less than an extent (96 MiB at the default 768 MiB). Resident, that is the window queued
+  to send plus about one extent being read.
+- `maintenance.max_bandwidth` is not needed for this and stays a limit on the link's rate only.
+- The shipped `macha.service` loads the `macha-custody` credential itself, so a node using that name
+  needs no drop-in. A missing credential does not stop the unit; Macha refuses to start and says why.
+
+## 0.95.1: a file being written keeps its name through a lagging view
+
+FUSE: a large file copied into the mount of a two-node cluster could commit short,
+with no error. A peer's longer metadata branch accepted while this node committed
+the file's data left the node's view on the peer's head, which lacked that commit;
+the mount took the view's older entry as a replacement of the file, detached the
+inode being written, and dropped the rest of its writes. Present since before 0.94.2.
+
+The view no longer gives up this node's own latest commit for a concurrent head; the
+fold the new head set wakes brings both. A peer head this node cannot merge is set
+aside and no longer holds the view: this node's own head does, though the peer's is
+generations ahead. The mount keeps an inode whose last publication a view lacks, and
+adopts views only forward while a fold is pending; with none coming it walks the
+view whole and logs `fuse_view_behind_adopted`. Writes dropped because their name is
+gone are logged with `fuse_writes_retired_unlinked`.
+
+Built on Dagda 0.3.2 (0.3.1 with `Space::covers`; nothing else changes beneath Macha).
+
+## 0.95.0: the store is Dagda's
+
+The store cutover. Macha's object store, its repair, availability survey, retention
+claims, garbage collection and their local stages are Dagda's store node, running on
+Dannan 0.9.2 beneath Macha; Macha's own store code is gone. Macha keeps its namespace,
+metadata, catalogue and the maintenance pass, which drives the store node's steps in
+Macha's order and parks until a real deadline: retries, the GC quiet window, a busy
+class going quiet, repair's turn and credit on the pass's clock, the store node's local
+stages and survey, and the earliest tombstone or garbage batch to mature. Repair ends
+its quiet spell when the survey names other work.
+
+A node's disks move to Dagda's layout before its first start: the node is stopped and
+`dagda-migrate` converts the store in place, with a before-and-after manifest compare;
+`dagda-migrate --reverse` returns it to 0.94.2's layout. Built on Dagda 0.3.1, whose
+migration rewrites only each record's header, visits the disk in device order, and
+resumes from its own progress file after a crash. Key custody is required: each
+node's key and seal root live in `<state>/identity/custody` under a systemd credential
+(`custody.credential`, made with `dannan-custody init`); a node without it does not
+open its store. `maintenance.collect_garbage` (default false) gates the pass's sweeps:
+repair and the survey run regardless, and nothing is reclaimed until it is set.
+`maintenance.idle_bandwidth_fraction` now holds repair to that fraction of the link
+only while a higher class is present, here or at a peer; with none, repair uses the
+whole link, bounded by `max_bandwidth`.
+
+The API is 0.94.2's: Status keys, codes and messages are unchanged, Dagda's own message
+types counted under the 0.94.2 types whose work they took over.
+
+A durable write now syncs each directory it makes into its parent, so a crash after it
+returns cannot lose a new directory and the file in it.
+
 ## 0.94.2: the availability survey asks again after any failure
 
 Availability: a survey read a peer whose telemetry had not yet arrived as one too
@@ -33,8 +275,8 @@ thread-safe `errno_text`.
 
 The transport cutover. Every node runs Dannan 0.5.3's node beneath Macha: its
 transport, roster, telemetry, public connectivity and inbound answer, with Macha's
-message types on its routes (Macha's types numbered from 512). Nodes on 0.93 and on
-0.94 cannot talk to each other, so every node changes together. Before the first
+message types on its routes (Macha's types numbered from 512). Nodes before 0.94.0 and
+nodes on 0.94.0 or later cannot talk to each other, so every node changes together. Before the first
 start, `dannan-import-macha <state>` converts the roster, the inbound answer and the
 last-known telemetry, keeping each original as `<name>.macha`; restoring those and
 reinstalling 0.93.6 is the rollback. A node hosts extents while it carries the
@@ -892,7 +1134,7 @@ No API or on-disk changes. Wire: new cluster message `trie_diff` (49) and
 reply (125), sent only to peers at 0.90.72 or later.
 
 Replication by diff, stages 1 and 2
-([proposal](TODO/2026-10-09-replication-by-diff.md)). The trie gains a diff
+([proposal](TODO/archive/2026-10-09-replication-by-diff.md)). The trie gains a diff
 surface: `ObjectTrie::Prefix` and `Summary`, and a snapshot answers, for a
 batch of prefixes, the count and hash of each of the 256 subtrees one byte
 below (computed from the records inside a leaf, which is what any trie
@@ -923,7 +1165,7 @@ diff once each knows the other's version.
 No API, wire or protocol changes. On disk: the held ledgers list packed
 objects; `availability/holdings.bin` is no longer kept (removed at start).
 
-Replication by diff, stage 0 ([proposal](TODO/2026-10-09-replication-by-diff.md)).
+Replication by diff, stage 0 ([proposal](TODO/archive/2026-10-09-replication-by-diff.md)).
 What a store holds is now read as a frozen view of its held ledgers with an
 identity: per disk the ledger trie's root hash, for the pool a hash over
 (disk token, root) of every online seeded disk, and a count of ids that

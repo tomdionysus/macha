@@ -3,7 +3,6 @@
 
 #include "types.hpp"
 
-#include <array>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -44,18 +43,16 @@ struct TrafficClass {
     auto operator<=>(const TrafficClass&) const = default;
 };
 
-// Cumulative per-class totals, indexed by FrameType wire value.
-struct TrafficTotals {
-    std::array<uint64_t, 6> in_bytes{};
-    std::array<uint64_t, 6> out_bytes{};
-};
-
 struct NodeTelemetry {
     NodeId node_id{};
     NodeId boot_id{};
     uint64_t sequence{};
     uint64_t observed_unix_ms{};
     std::string version;
+    // The Dannan and Dagda libraries the node runs, as each reports itself; empty when
+    // the node did not say.
+    std::string dannan_version;
+    std::string dagda_version;
     std::string host;
     std::string failure_domain;
     uint16_t port{};
@@ -63,6 +60,10 @@ struct NodeTelemetry {
     uint64_t storage_used{};
     uint64_t cache_capacity{};
     uint64_t cache_used{};
+    // The control store (metadata objects): its limit and the bytes it holds. Zero
+    // capacity: not reported.
+    uint64_t control_storage_capacity{};
+    uint64_t control_storage_used{};
     // Block-cache activity, monotonic since start; consumers diff them.
     // cache_used reflects writes only; these show whether the cache serves,
     // which is all an edge node (hosts_extents false) serves from.

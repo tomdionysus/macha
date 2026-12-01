@@ -48,8 +48,9 @@ class FilesystemNode {
     RetainedMemoryLedger& memory() {
         return node_.resources().memory;
     }
-    LocalState& local() {
-        return node_.node().local_state();
+    // The store node's own parts.
+    dagda::Node& store() {
+        return node_.node().store_node();
     }
     const Config& config() {
         return node_.config();
@@ -440,33 +441,35 @@ MACHA_TEST("filesystem_fuse", test_publication_writers_stage_and_commit_generati
         auto& ledger = node.memory();
         // Viewer class, because it is bounded only by the non-control
         // capacity: a loader-class lease could not take the whole budget a
-        // wedged publication pipeline fills.
-        auto hog = ledger.try_acquire(WorkClass::viewer, MemoryOwner::playback_segment,
-                                      ledger.stats().capacity_bytes -
-                                          ledger.stats().control_reserve_bytes);
+        // wedged publication pipeline fills. What the node already holds (its
+        // transfer buffers among it) is left out.
+        const auto stats = ledger.stats();
+        auto hog = ledger.try_acquire(WorkClass::foreground, MemoryOwner::playback_segment,
+                                      stats.capacity_bytes - stats.control_reserve_bytes -
+                                          stats.used_bytes);
         REQUIRE(hog.has_value());
 
-        std::atomic_uint64_t stalled_progress{0};
+        auto stalled_progress = std::make_shared<std::atomic_uint64_t>(0);
         auto stalled = fs.open_write(
             "/stalled.bin", false, false, WriteDurability::publication_generation, 0,
-            DataWorkContext(FrameType::loader, extent, {}, nullptr, &stalled_progress, 100ms));
+            DataWorkContext(FrameType::loader, extent, {}, nullptr, stalled_progress, 100ms));
         const auto stalled_started = std::chrono::steady_clock::now();
         CHECK(error_code_of([&] { (void)stalled->write(0, contents); }) == EAGAIN);
         CHECK(std::chrono::steady_clock::now() - stalled_started < 10s);
 
         // Progress for 500 ms, then none: the write must outlast the progress,
         // which a plain 100 ms timeout would not.
-        std::atomic_uint64_t moving_progress{0};
+        auto moving_progress = std::make_shared<std::atomic_uint64_t>(0);
         const auto moving_started = std::chrono::steady_clock::now();
         std::jthread progress_thread([&] {
             while (std::chrono::steady_clock::now() - moving_started < 500ms) {
-                moving_progress.fetch_add(1, std::memory_order_relaxed);
+                moving_progress->fetch_add(1, std::memory_order_relaxed);
                 std::this_thread::sleep_for(20ms);
             }
         });
         auto moving = fs.open_write(
             "/moving.bin", false, false, WriteDurability::publication_generation, 0,
-            DataWorkContext(FrameType::loader, extent, {}, nullptr, &moving_progress, 100ms));
+            DataWorkContext(FrameType::loader, extent, {}, nullptr, moving_progress, 100ms));
         CHECK(error_code_of([&] { (void)moving->write(0, contents); }) == EAGAIN);
         CHECK(std::chrono::steady_clock::now() - moving_started > 500ms);
     }
@@ -486,7 +489,7 @@ MACHA_TEST("filesystem_fuse", test_publication_writers_stage_and_commit_generati
         fs.create_file("/loader.bin", 0644, getuid(), getgid());
         const auto contents = pattern(2 * extent + 123);
         write_file(fs, "/loader.bin", contents);
-        (void)fs.store().take_interactive_bytes();
+        (void)fs.context().activity().take_bytes(FrameType::read_ahead);
 
         auto loader =
             fs.open_write("/loader.bin", false, false, WriteDurability::publication_generation, 0,
@@ -503,8 +506,8 @@ MACHA_TEST("filesystem_fuse", test_publication_writers_stage_and_commit_generati
         CHECK(diagnostics.rebuild_put_extents == 1);
         CHECK(diagnostics.work_frame_type == FrameType::loader);
         CHECK(diagnostics.work_quantum_bytes == extent);
-        CHECK(fs.store().take_interactive_bytes() == 0);
-        CHECK(fs.store().take_foreground_bytes() == 0);
+        CHECK(fs.context().activity().take_bytes(FrameType::read_ahead) == 0);
+        CHECK(fs.context().activity().take_bytes(FrameType::foreground) == 0);
 
         fs.create_file("/interactive.bin", 0644, getuid(), getgid());
         auto interactive =
@@ -512,7 +515,7 @@ MACHA_TEST("filesystem_fuse", test_publication_writers_stage_and_commit_generati
                           DataWorkContext(FrameType::read_ahead, extent));
         const auto bytes = pattern(4096);
         REQUIRE(interactive->write(0, bytes) == bytes.size());
-        CHECK(fs.store().take_interactive_bytes() == bytes.size());
+        CHECK(fs.context().activity().take_bytes(FrameType::read_ahead) == bytes.size());
     }
 
     // Loader materialisation is resumable and byte bounded: one canonical
@@ -803,6 +806,486 @@ MACHA_TEST("filesystem_fuse", test_publication_writer_failure_stays_invisible) {
     CHECK(fs.getattr("/pipeline-failure.bin").size == 0);
 }
 
+// A peer's longer branch accepted while this node commits a file's data
+// leaves the decoded view on the peer's head, which lacks that commit. The
+// file still being written keeps its path through that lagging view, and
+// every byte written to it is published.
+MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
+    FilesystemNode node("lagging-view-writer", [](Config& config) {
+        config.metadata_cache = std::chrono::milliseconds(0);
+    });
+    auto& fs = node.fs();
+    auto& metadata = node.node().metadata();
+    auto& bare = node.node().node();
+    const auto extent = node.config().extent_size;
+
+    // At the armed commit, a peer's branch three commits long grows from the
+    // same parent and becomes the decoded view before the commit is accepted.
+    std::atomic_bool armed{false};
+    std::atomic_bool injected{false};
+    std::optional<MetadataRecord> peer_head;
+    node.node().set_publication_guard([&](const MetadataPublicationContext& context) {
+        if (!armed.exchange(false))
+            return;
+        const auto peer = random_node_id();
+        auto head = context.parent;
+        for (int step = 0; step < 3; ++step) {
+            FsEntry entry;
+            entry.type = EntryType::directory;
+            entry.mode = 0755;
+            entry.uid = getuid();
+            entry.gid = getgid();
+            auto snapshot = decode_snapshot(head.payload);
+            if (!snapshot.legacy_clock)
+                snapshot.legacy_clock = snapshot.mutation_sequences;
+            const MetadataDot dot{peer, ++snapshot.mutation_sequences[peer]};
+            const auto path = "/peer-" + std::to_string(step);
+            stamp_entry_provenance(entry, path, nullptr, dot);
+            MetadataDelta delta;
+            delta.upsert_entries[path] = entry;
+            snapshot = with_namespace_delta(std::move(snapshot), bare.store_context(), delta);
+            snapshot.merge_parents.clear();
+            MetadataRecord next;
+            next.generation = head.generation + 1;
+            next.previous = head.hash;
+            next.payload = encode_snapshot_v14(snapshot);
+            next.hash = metadata_hash(next.generation, next.previous, next.payload);
+            if (!bare.metadata_replica().store_commit(next))
+                return;
+            MetadataAcceptance acceptance;
+            acceptance.generation = next.generation;
+            acceptance.hash = next.hash;
+            acceptance.required = 1;
+            acceptance.replicas = {bare.node_id()};
+            if (!bare.metadata_server().accept_commit(acceptance))
+                return;
+            head = std::move(next);
+        }
+        (void)metadata.local();
+        peer_head = head;
+        injected = true;
+    });
+
+    auto frontend = node.frontend(node.fuse("lagging-view"));
+    (void)frontend->getattr("/");
+    auto handle = frontend->create("/short.bin", 0644, getuid(), getgid(), true, true, false);
+    const auto input = pattern(4 * extent, 0x5c);
+    const std::span<const uint8_t> bytes(input);
+    REQUIRE(frontend->write(handle.inode, 0, bytes.first(2 * extent)) == 2 * extent);
+    REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
+
+    // G1: the first two extents, committed while the peer's branch arrives.
+    armed = true;
+    frontend->fsync(handle.inode);
+    REQUIRE(injected.load());
+    const auto view = metadata.available_snapshot_view();
+    REQUIRE(view.has_value());
+    REQUIRE(view->hash == peer_head->hash);
+
+    // The rest of the file, then a namespace request that adopts the view.
+    REQUIRE(frontend->write(handle.inode, 2 * extent, bytes.subspan(2 * extent)) == 2 * extent);
+    (void)frontend->readdir("/");
+    CHECK(frontend->inode_for_path("/short.bin") == handle.inode);
+
+    frontend->release(handle.inode, true);
+    // The two heads merge on the next read; the frontend confirms on a request.
+    (void)metadata.read_record();
+    CHECK(wait_until(
+        [&] {
+            (void)frontend->getattr("/");
+            return frontend->wait_for_idle(100ms);
+        },
+        20s));
+    CHECK(fs.getattr("/peer-2").type == EntryType::directory);
+    CHECK(frontend->inode_for_path("/peer-2").has_value());
+    CHECK(fs.getattr("/short.bin").size == input.size());
+    CHECK(read_back(fs, "/short.bin", input.size()) == input);
+    frontend->stop();
+}
+
+// One node and no peer: a namespace refresh takes its view, the open file's
+// data then commits, and the refresh adopts the older view. The file being
+// written keeps its name, and every byte written to it is published.
+MACHA_TEST("filesystem_fuse", test_a_stale_refresh_keeps_a_writing_inode) {
+    FilesystemNode node("stale-refresh-writer");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+    Log::set_logger(logger);
+
+    auto frontend = node.frontend(node.fuse("stale-refresh"));
+    // The last adoption predates the file, so the held view names it.
+    (void)frontend->getattr("/");
+    auto handle = frontend->create("/stale.bin", 0644, getuid(), getgid(), true, true, false);
+    REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
+    const auto input = pattern(4 * extent, 0x3a);
+    const std::span<const uint8_t> bytes(input);
+    REQUIRE(frontend->write(handle.inode, 0, bytes.first(extent)) == extent);
+
+    // The next refresh is held once it has taken its view.
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool taken = false;
+    bool released = false;
+    std::atomic_bool armed{true};
+    frontend->set_refresh_view_taken([&] {
+        if (!armed.exchange(false))
+            return;
+        std::unique_lock lock(mutex);
+        taken = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return released; });
+    });
+    // A change outside the mount, for the refresh to take a newer view of.
+    fs.mkdir("/newer", 0755, getuid(), getgid());
+    std::thread refresh([&] { (void)frontend->getattr("/newer"); });
+    bool held = false;
+    {
+        std::unique_lock lock(mutex);
+        held = cv.wait_for(lock, 10s, [&] { return taken; });
+    }
+    // G1 commits while the refresh holds the older view; more is written after it.
+    if (held) {
+        frontend->fsync(handle.inode);
+        CHECK(frontend->write(handle.inode, extent, bytes.subspan(extent)) == 3 * extent);
+    }
+    {
+        std::lock_guard lock(mutex);
+        released = true;
+    }
+    cv.notify_all();
+    refresh.join();
+    frontend->set_refresh_view_taken({});
+    REQUIRE(held);
+    CHECK(frontend->inode_for_path("/stale.bin") == handle.inode);
+
+    frontend->release(handle.inode, true);
+    CHECK(wait_until(
+        [&] {
+            (void)frontend->getattr("/");
+            return frontend->wait_for_idle(100ms);
+        },
+        20s));
+    frontend->stop();
+    Log::set_logger(std::make_shared<ConsoleLogger>());
+    CHECK(fs.getattr("/stale.bin").size == input.size());
+    CHECK(read_back(fs, "/stale.bin", input.size()) == input);
+    for (const auto& [level, message] : logger->records())
+        CHECK(message.find("fuse_writes_retired_unlinked") == std::string::npos);
+}
+
+// One node and no peer: the open file's data commits (G2), and a namespace
+// refresh adopts the view holding G2 before the inode has taken G2 as its
+// base. The file being written keeps its name, and every byte written to it is
+// published.
+MACHA_TEST("filesystem_fuse", test_a_refresh_ahead_of_a_publication_keeps_its_inode) {
+    FilesystemNode node("leading-refresh-writer");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+    Log::set_logger(logger);
+
+    auto frontend = node.frontend(node.fuse("leading-refresh"));
+    // The last adoption predates the file, so the refresh's view names it.
+    (void)frontend->getattr("/");
+    auto handle = frontend->create("/leading.bin", 0644, getuid(), getgid(), true, true, false);
+    REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
+    const auto input = pattern(4 * extent, 0x5e);
+    const std::span<const uint8_t> bytes(input);
+    // G1, then more written: the inode is dirty when G2 commits.
+    REQUIRE(frontend->write(handle.inode, 0, bytes.first(extent)) == extent);
+    frontend->fsync(handle.inode);
+    REQUIRE(frontend->write(handle.inode, extent, bytes.subspan(extent, extent)) == extent);
+
+    // G2's publication is held once its commit has returned.
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool committed = false;
+    bool released = false;
+    std::atomic_bool armed{true};
+    frontend->set_publication_committed([&](uint64_t inode) {
+        if (inode != handle.inode || !armed.exchange(false))
+            return;
+        std::unique_lock lock(mutex);
+        committed = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return released; });
+    });
+    std::thread publish([&] { frontend->fsync(handle.inode); });
+    bool held = false;
+    {
+        std::unique_lock lock(mutex);
+        held = cv.wait_for(lock, 10s, [&] { return committed; });
+    }
+    // The refresh adopts the view holding G2 while the inode's base is G1, and
+    // more is written meanwhile.
+    if (held) {
+        (void)frontend->getattr("/");
+        CHECK(frontend->write(handle.inode, 2 * extent, bytes.subspan(2 * extent)) == 2 * extent);
+    }
+    {
+        std::lock_guard lock(mutex);
+        released = true;
+    }
+    cv.notify_all();
+    publish.join();
+    frontend->set_publication_committed({});
+    REQUIRE(held);
+    CHECK(frontend->inode_for_path("/leading.bin") == handle.inode);
+
+    frontend->release(handle.inode, true);
+    CHECK(wait_until(
+        [&] {
+            (void)frontend->getattr("/");
+            return frontend->wait_for_idle(100ms);
+        },
+        20s));
+    frontend->stop();
+    Log::set_logger(std::make_shared<ConsoleLogger>());
+    CHECK(fs.getattr("/leading.bin").size == input.size());
+    CHECK(read_back(fs, "/leading.bin", input.size()) == input);
+    for (const auto& [level, message] : logger->records())
+        CHECK(message.find("fuse_writes_retired_unlinked") == std::string::npos);
+}
+
+// A real change to a path while a publication on its inode is in flight is
+// not lost to the deferral: once the publication finishes, a replacement is
+// adopted as one, and an unlink takes the name and retires the writer's tail.
+MACHA_TEST("filesystem_fuse", test_a_change_during_a_publication_is_adopted_after_it) {
+    FilesystemNode node("deferred-adoption");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+
+    for (const bool unlink : {false, true}) {
+        auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+        Log::set_logger(logger);
+        const std::string path = unlink ? "/unlinked.bin" : "/replaced.bin";
+        auto frontend = node.frontend(node.fuse(unlink ? "deferred-unlink" : "deferred-replace"));
+        (void)frontend->getattr("/");
+        auto handle = frontend->create(path, 0644, getuid(), getgid(), true, true, false);
+        REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
+        // A view holding the new file is adopted first, so the change below is a
+        // difference from it.
+        REQUIRE(wait_until(
+            [&] {
+                (void)frontend->getattr("/");
+                const auto now = frontend->diagnostics();
+                return now.namespace_refreshed_revision == now.namespace_available_revision;
+            },
+            10s));
+        const auto input = pattern(2 * extent, unlink ? 0x21 : 0x42);
+        const std::span<const uint8_t> bytes(input);
+        REQUIRE(frontend->write(handle.inode, 0, bytes.first(extent)) == extent);
+
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool committed = false;
+        bool released = false;
+        std::atomic_bool armed{true};
+        frontend->set_publication_committed([&](uint64_t inode) {
+            if (inode != handle.inode || !armed.exchange(false))
+                return;
+            std::unique_lock lock(mutex);
+            committed = true;
+            cv.notify_all();
+            cv.wait(lock, [&] { return released; });
+        });
+        std::thread publish([&] { frontend->fsync(handle.inode); });
+        bool held = false;
+        {
+            std::unique_lock lock(mutex);
+            held = cv.wait_for(lock, 10s, [&] { return committed; });
+        }
+        const auto replacement = pattern(extent / 2, 0x77);
+        if (held) {
+            // The change, outside the mount, and a refresh that sees it while
+            // the publication is still in flight.
+            if (unlink) {
+                fs.unlink(path);
+            } else {
+                write_file(fs, "/other.bin", replacement);
+                fs.rename("/other.bin", path);
+            }
+            (void)frontend->getattr("/");
+            CHECK(frontend->inode_for_path(path) == handle.inode);
+        }
+        {
+            std::lock_guard lock(mutex);
+            released = true;
+        }
+        cv.notify_all();
+        publish.join();
+        frontend->set_publication_committed({});
+        REQUIRE(held);
+
+        // Once it has finished, the change is adopted.
+        CHECK(wait_until(
+            [&] {
+                (void)frontend->getattr("/");
+                return frontend->inode_for_path(path) != std::optional<uint64_t>(handle.inode);
+            },
+            10s));
+        (void)frontend->write(handle.inode, extent, bytes.subspan(extent));
+        frontend->release(handle.inode, true);
+        CHECK(wait_until(
+            [&] {
+                (void)frontend->getattr("/");
+                return frontend->wait_for_idle(100ms);
+            },
+            20s));
+        frontend->stop();
+        Log::set_logger(std::make_shared<ConsoleLogger>());
+        const auto records = logger->records();
+        const bool retired = std::any_of(records.begin(), records.end(), [](const auto& record) {
+            return record.second.find("fuse_writes_retired_unlinked") != std::string::npos;
+        });
+        if (unlink) {
+            CHECK(error_code_of([&] { (void)fs.getattr(path); }) == ENOENT);
+            CHECK(retired);
+        } else {
+            CHECK(fs.getattr(path).size == replacement.size());
+            CHECK(read_back(fs, path, replacement.size()) == replacement);
+        }
+    }
+}
+
+// A deferred adoption whose re-adoption found the namespace queue busy is not
+// left waiting for an unrelated request: the queue's drain runs it.
+MACHA_TEST("filesystem_fuse", test_a_deferred_adoption_runs_when_the_namespace_queue_drains) {
+    FilesystemNode node("deferred-after-queue");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    auto frontend = held_frontend(node, node.fuse("deferred-queue"), false);
+    const std::string path = "/queued-replace.bin";
+    (void)frontend->getattr("/");
+    auto handle = frontend->create(path, 0644, getuid(), getgid(), true, true, false);
+    REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
+    REQUIRE(wait_until(
+        [&] {
+            (void)frontend->getattr("/");
+            const auto now = frontend->diagnostics();
+            return now.namespace_refreshed_revision == now.namespace_available_revision;
+        },
+        10s));
+    const auto input = pattern(extent, 0x13);
+    REQUIRE(frontend->write(handle.inode, 0, input) == extent);
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool committed = false;
+    bool released = false;
+    std::atomic_bool armed{true};
+    frontend->set_publication_committed([&](uint64_t inode) {
+        if (inode != handle.inode || !armed.exchange(false))
+            return;
+        std::unique_lock lock(mutex);
+        committed = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return released; });
+    });
+    std::thread publish([&] { frontend->fsync(handle.inode); });
+    bool held = false;
+    {
+        std::unique_lock lock(mutex);
+        held = cv.wait_for(lock, 10s, [&] { return committed; });
+    }
+    // An adopted replacement inserts a new inode; counted from after the mkdir,
+    // whose own inode is new too.
+    uint64_t baseline = 0;
+    if (held) {
+        // A real replacement, seen while the publication is in flight: deferred.
+        write_file(fs, "/queued-other.bin", pattern(extent / 2, 0x55));
+        fs.rename("/queued-other.bin", path);
+        (void)frontend->getattr("/");
+        CHECK(frontend->inode_for_path(path) == handle.inode);
+        // A namespace operation queued behind a held namespace queue, so the
+        // publication's own re-adoption finds the queue busy.
+        frontend.loader->hold_namespace();
+        frontend->mkdir("/queued-dir", 0755, getuid(), getgid());
+        baseline = frontend->status().inode_count;
+    }
+    {
+        std::lock_guard lock(mutex);
+        released = true;
+    }
+    cv.notify_all();
+    publish.join();
+    frontend->set_publication_committed({});
+    REQUIRE(held);
+    // The publication has finished, its re-adoption found the queue busy, and
+    // no request follows: the queue's drain alone adopts the replacement.
+    std::this_thread::sleep_for(200ms);
+    CHECK(frontend->status().inode_count == baseline);
+    frontend.loader->release_namespace();
+    CHECK(wait_until([&] { return frontend->status().inode_count == baseline + 1; }, 10s));
+    frontend->release(handle.inode, true);
+    frontend->stop();
+}
+
+// A peer's head this node cannot merge is set aside, and the view leaves it
+// for this node's own head, though the peer's is generations ahead.
+MACHA_TEST("filesystem_fuse", test_a_set_aside_head_leaves_the_view) {
+    FilesystemNode node("set-aside-view", [](Config& config) {
+        config.metadata_cache = std::chrono::milliseconds(0);
+    });
+    auto& fs = node.fs();
+    auto& metadata = node.node().metadata();
+    auto& bare = node.node().node();
+
+    // At the armed commit, a peer's branch three commits long whose tree no
+    // node here holds grows from the same parent and becomes the view.
+    std::atomic_bool armed{false};
+    std::atomic_bool injected{false};
+    std::optional<MetadataRecord> peer_head;
+    node.node().set_publication_guard([&](const MetadataPublicationContext& context) {
+        if (!armed.exchange(false))
+            return;
+        const auto peer = random_node_id();
+        auto head = context.parent;
+        for (uint8_t step = 0; step < 3; ++step) {
+            auto snapshot = decode_snapshot(head.payload);
+            snapshot.namespace_root = object_id(pattern(64, static_cast<uint8_t>(90 + step)));
+            snapshot.merge_parents.clear();
+            ++snapshot.mutation_sequences[peer];
+            MetadataRecord next;
+            next.generation = head.generation + 1;
+            next.previous = head.hash;
+            next.payload = encode_snapshot_v14(snapshot);
+            next.hash = metadata_hash(next.generation, next.previous, next.payload);
+            if (!bare.metadata_replica().store_commit(next))
+                return;
+            MetadataAcceptance acceptance;
+            acceptance.generation = next.generation;
+            acceptance.hash = next.hash;
+            acceptance.required = 1;
+            acceptance.replicas = {bare.node_id()};
+            if (!bare.metadata_server().accept_commit(acceptance))
+                return;
+            head = std::move(next);
+        }
+        (void)metadata.local();
+        peer_head = head;
+        injected = true;
+    });
+
+    armed = true;
+    fs.mkdir("/mine", 0755, getuid(), getgid());
+    REQUIRE(injected.load());
+    REQUIRE(metadata.available_snapshot_view()->hash == peer_head->hash);
+
+    // The fold cannot read the peer's tree: its head is set aside and this
+    // node's own is the one it reads.
+    (void)metadata.read_record();
+    CHECK(metadata.head_standing().set_aside == 1);
+    const auto usable = bare.metadata_replica().usable_heads();
+    REQUIRE(usable.size() == 1);
+    CHECK(usable.front().generation < peer_head->generation);
+    const auto view = metadata.available_snapshot_view();
+    REQUIRE(view.has_value());
+    CHECK(view->hash == usable.front().hash);
+    CHECK(fs.getattr("/mine").type == EntryType::directory);
+}
+
 // Before the metadata write floor forms, the local snapshot view reflects the
 // local replica alone and never enters MetadataManager, which would throw
 // MetadataNotReady.
@@ -951,7 +1434,7 @@ MACHA_TEST("filesystem_fuse", test_fuse_frontend_local_semantics) {
 
         // Publication replay must not mark its own chunks as viewer work, or
         // the quiet policy would throttle it by one quiet interval per chunk.
-        CHECK(fs.idle_for(WorkClass::viewer) >= 1h);
+        CHECK(fs.idle_for(WorkClass::foreground) >= 1h);
         CHECK(frontend->status().pending_data == 0);
         const auto entry = fs.getattr("/movie.bin");
         CHECK(entry.size == expected.size());
@@ -960,16 +1443,16 @@ MACHA_TEST("filesystem_fuse", test_fuse_frontend_local_semantics) {
         // does not move.
         auto fuse_reader = frontend->open("/movie.bin", true, false, false, false);
         Bytes fuse_probe(4096);
-        const auto viewer_before = fs.idle_for(WorkClass::viewer);
+        const auto viewer_before = fs.idle_for(WorkClass::foreground);
         REQUIRE(frontend->read(fuse_reader, 0, fuse_probe) == fuse_probe.size());
-        CHECK(fs.idle_for(WorkClass::viewer) >= viewer_before);
+        CHECK(fs.idle_for(WorkClass::foreground) >= viewer_before);
         frontend->release(fuse_reader.inode, false);
 
         CHECK(read_back(fs, "/movie.bin", expected.size()) == expected);
         REQUIRE(!entry.extents.empty());
         for (const auto& stored : entry.extents)
             if (!stored.hole)
-                CHECK(node.local().cache().has(stored.id));
+                CHECK(node.store().cache().has(stored.id));
         frontend->stop();
     }
 
@@ -1064,8 +1547,8 @@ MACHA_TEST("filesystem_fuse", test_fuse_frontend_local_semantics) {
 
             // erase_all() refuses to remove a retained live object, so remove
             // the local and cached copies to model its loss.
-            REQUIRE(node.local().data().remove(entry.extents.front().id));
-            (void)node.local().cache().remove(entry.extents.front().id);
+            REQUIRE(node.store().data().remove(entry.extents.front().id));
+            (void)node.store().cache().remove(entry.extents.front().id);
             Bytes second(4096);
             REQUIRE(frontend->read(handle, 8192, second) == second.size());
             CHECK(std::equal(second.begin(), second.end(), bytes.begin() + 8192));
@@ -1339,6 +1822,74 @@ MACHA_TEST("filesystem_fuse", test_fuse_frontend_local_semantics) {
 // coalescing, closed-file and nearest-retirement priority, fair byte-bounded
 // quanta, worker concurrency, yielding to loader admission, retry cursors,
 // the progress counter and interrupted fsync waits.
+// An idle file's inode holds no extent list: the mount loads none, an open or a
+// read loads the one it needs from the namespace view, and the last close, or
+// the confirmation of what it wrote, drops it again. Reads stay right
+// throughout, and a file changed under an idle inode is read as changed.
+MACHA_TEST("filesystem_fuse", test_an_idle_file_holds_its_extent_list_only_while_in_use) {
+    FilesystemNode node("idle-extents");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    const auto first = pattern(3 * extent + 100, 11);
+    const auto second = pattern(2 * extent + 7, 12);
+    write_file(fs, "/first.bin", first);
+    write_file(fs, "/second.bin", second);
+
+    auto frontend = node.frontend(node.fuse("idle-extents"));
+    CHECK(frontend->getattr("/first.bin").size == first.size());
+    const auto mounted = frontend->diagnostics();
+    CHECK(mounted.extent_lists_loaded == 0);
+    CHECK(mounted.extent_lists_released == 0);
+
+    // An open loads the list; the last close drops it.
+    auto reading = frontend->open("/first.bin", true, false, false, false);
+    CHECK(frontend->diagnostics().extent_lists_loaded == 1);
+    CHECK(fuse_read(*frontend, reading.inode, first.size()) == first);
+    auto again = frontend->open("/first.bin", true, false, false, false);
+    CHECK(frontend->diagnostics().extent_lists_loaded == 1);
+    frontend->release(reading.inode, false);
+    CHECK(frontend->diagnostics().extent_lists_released == 0);
+    frontend->release(again.inode, false);
+    CHECK(frontend->diagnostics().extent_lists_released == 1);
+
+    // A read without an open handle loads it too, and reads right.
+    const auto second_inode = *frontend->inode_for_path("/second.bin");
+    CHECK(fuse_read(*frontend, second_inode, second.size()) == second);
+    CHECK(frontend->diagnostics().extent_lists_loaded == 2);
+
+    // Changed under an idle inode: the reopened file reads the new content.
+    const auto replaced = pattern(4 * extent + 3, 13);
+    write_file(fs, "/first.bin", replaced);
+    CHECK(frontend->getattr("/first.bin").size == replaced.size());
+    auto reopened = frontend->open("/first.bin", true, false, false, false);
+    CHECK(fuse_read(*frontend, reopened.inode, replaced.size()) == replaced);
+    frontend->release(reopened.inode, false);
+
+    // A write through the frontend: held while open and publishing, dropped
+    // once the publication is confirmed, and the file holds what was written.
+    auto writing = frontend->open("/first.bin", true, true, false, false);
+    const auto patch = pattern(extent / 2, 14);
+    REQUIRE(frontend->write(writing.inode, extent, patch) == patch.size());
+    frontend->flush(writing.inode);
+    frontend->release(writing.inode, true);
+    REQUIRE(frontend->wait_for_idle(10s));
+    auto expected = replaced;
+    std::copy(patch.begin(), patch.end(), expected.begin() + static_cast<ptrdiff_t>(extent));
+    CHECK(read_back(fs, "/first.bin", expected.size()) == expected);
+    const auto idle = frontend->diagnostics();
+    CHECK(idle.extent_lists_released >= 3);
+    CHECK(fuse_read(*frontend, writing.inode, expected.size()) == expected);
+
+    // A chmod on an idle file journals its descriptor without keeping the list.
+    const auto before_chmod = frontend->diagnostics();
+    frontend->chmod("/second.bin", 0600);
+    REQUIRE(frontend->wait_for_idle(10s));
+    CHECK(frontend->diagnostics().extent_lists_loaded == before_chmod.extent_lists_loaded);
+    CHECK(fs.getattr("/second.bin").mode == 0600);
+    CHECK(read_back(fs, "/second.bin", second.size()) == second);
+    frontend->stop();
+}
+
 MACHA_TEST("filesystem_fuse", test_fuse_publication_scheduling) {
     FilesystemNode node("fuse-publication-scheduling");
     auto& fs = node.fs();
@@ -1742,7 +2293,7 @@ MACHA_TEST("filesystem_fuse", test_fuse_publication_scheduling) {
         CHECK(admission.can_start(t0));
         CHECK(!admission.should_yield(t0));
         CHECK(admission.retry_after(t0) == std::optional<std::chrono::milliseconds>(0ms));
-        fs.store().loader_activity(1);
+        fs.context().activity().note(FrameType::loader, 1);
         CHECK(admission.can_start(t0));
         CHECK(!admission.should_yield(t0));
 
@@ -2112,8 +2663,9 @@ MACHA_TEST("filesystem_fuse", test_fuse_publication_failures_back_off_and_park) 
     }
 
     // A recovered write whose path was removed while the node was down (a
-    // cluster generation accepted meanwhile) fails once, terminally, and is
-    // not readmitted as an unbounded recovery retry.
+    // cluster generation accepted meanwhile) is a remote unlink: the first
+    // adoption drops the path and the writes retire as unlinked, with no
+    // backend failure and no retry.
     {
         auto fuse = node.fuse("terminal-recovery");
         fuse.commit_workers = 1;
@@ -2129,15 +2681,22 @@ MACHA_TEST("filesystem_fuse", test_fuse_publication_failures_back_off_and_park) 
             frontend->stop();
         }
         fs.unlink("/removed-before-replay.bin");
+        auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+        Log::set_logger(logger);
         auto recovered = node.frontend(fuse);
-        REQUIRE(wait_until([&] { return recovered->status().backend_failures >= 1; }, 10s));
-        REQUIRE(recovered->wait_for_idle(5s));
+        REQUIRE(recovered->wait_for_idle(10s));
         const auto settled = recovered->status();
-        CHECK(settled.backend_failures == 1);
+        CHECK(settled.backend_failures == 0);
         CHECK(settled.pending_data == 0);
         CHECK(settled.active_data == 0);
         CHECK(recovered->getattr("/healthy.bin").type == EntryType::file);
+        CHECK(!recovered->inode_for_path("/removed-before-replay.bin").has_value());
         recovered->stop();
+        Log::set_logger(std::make_shared<ConsoleLogger>());
+        const auto records = logger->records();
+        CHECK(std::any_of(records.begin(), records.end(), [](const auto& record) {
+            return record.second.find("fuse_writes_retired_unlinked") != std::string::npos;
+        }));
     }
 }
 
@@ -2324,6 +2883,185 @@ void admit_unpublished(FilesystemNode& node, const FuseConfig& fuse,
     auto frontend = held_frontend(node, fuse);
     operations(*frontend.frontend);
     frontend->stop();
+}
+
+// A file written and renamed before a crash that published nothing reads at
+// its written size from recovery alone, before its recovered publication runs,
+// then publishes whole.
+MACHA_TEST("filesystem_fuse", test_a_recovered_file_reads_its_size_before_it_publishes) {
+    FilesystemNode node("recovered-size");
+    auto& fs = node.fs();
+    fs.mkdir("/recovered", 0755, getuid(), getgid());
+    auto fuse = node.fuse("recovered-size");
+    const auto payload = pattern(32 * 1024, 91);
+    admit_unpublished(node, fuse, [&](FuseFrontend& frontend) {
+        auto handle =
+            frontend.create("/recovered/.film.tmp", 0600, getuid(), getgid(), true, true, false);
+        REQUIRE(frontend.write(handle.inode, 0, payload) == payload.size());
+        frontend.release(handle.inode, true);
+        frontend.rename("/recovered/.film.tmp", "/recovered/film.mkv", false);
+    });
+    CHECK(absent(fs, "/recovered/film.mkv"));
+
+    // Publication held: the size comes from the recovered journal and spool.
+    auto recovered = held_frontend(node, fuse);
+    CHECK(recovered->getattr("/recovered/film.mkv").size == payload.size());
+    CHECK(fuse_read(*recovered.frontend, *recovered->inode_for_path("/recovered/film.mkv"),
+                    payload.size()) == payload);
+    recovered.loader->release();
+    REQUIRE(recovered->wait_for_idle(20s));
+    CHECK(fs.getattr("/recovered/film.mkv").size == payload.size());
+    CHECK(read_back(fs, "/recovered/film.mkv", payload.size()) == payload);
+    CHECK(absent(fs, "/recovered/.film.tmp"));
+    recovered->stop();
+}
+
+// A create and its writes recovered with neither published: the create is
+// absent from the view, yet the first adoption waits for it to publish and
+// does not take the absence for a remote unlink. Both publish.
+MACHA_TEST("filesystem_fuse", test_a_recovered_unpublished_create_is_not_dropped) {
+    FilesystemNode node("recovered-create");
+    auto& fs = node.fs();
+    fs.mkdir("/created", 0755, getuid(), getgid());
+    auto fuse = node.fuse("recovered-create");
+    const auto payload = pattern(48 * 1024, 37);
+    admit_unpublished(node, fuse, [&](FuseFrontend& frontend) {
+        auto handle =
+            frontend.create("/created/new.bin", 0600, getuid(), getgid(), true, true, false);
+        REQUIRE(frontend.write(handle.inode, 0, payload) == payload.size());
+        frontend.release(handle.inode, true);
+    });
+    CHECK(absent(fs, "/created/new.bin"));
+
+    auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+    Log::set_logger(logger);
+    auto recovered = node.frontend(fuse);
+    REQUIRE(recovered->wait_for_idle(20s));
+    CHECK(recovered->status().backend_failures == 0);
+    recovered->stop();
+    Log::set_logger(std::make_shared<ConsoleLogger>());
+    CHECK(fs.getattr("/created/new.bin").size == payload.size());
+    CHECK(read_back(fs, "/created/new.bin", payload.size()) == payload);
+    for (const auto& [level, message] : logger->records())
+        CHECK(message.find("fuse_writes_retired_unlinked") == std::string::npos);
+}
+
+// A refresh no request asked for fails once: at a publication's completion,
+// and at the namespace batch that precedes a restart's first adoption. Each
+// failure is logged with its code, the work it was for stays pending, and it
+// completes when the refresh next succeeds.
+MACHA_TEST("filesystem_fuse", test_a_failed_refresh_off_a_request_retries) {
+    FilesystemNode node("background-refresh");
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+    Log::set_logger(logger);
+    const auto test_thread = std::this_thread::get_id();
+    const auto throw_once_off_test_thread = [test_thread](std::atomic_bool& armed) {
+        return [&armed, test_thread] {
+            if (std::this_thread::get_id() != test_thread && armed.exchange(false))
+                throw FsError(EIO, "injected refresh failure");
+        };
+    };
+    const auto failures = [&] {
+        size_t count = 0;
+        for (const auto& [level, message] : logger->records())
+            count += message.find("fuse_background_refresh_failed") != std::string::npos;
+        return count;
+    };
+
+    // The completion's re-adoption of a path deferred behind its publication.
+    {
+        auto frontend = node.frontend(node.fuse("completion"));
+        (void)frontend->getattr("/");
+        auto handle =
+            frontend->create("/completion.bin", 0644, getuid(), getgid(), true, true, false);
+        REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
+        const auto input = pattern(3 * extent, 0x21);
+        const std::span<const uint8_t> bytes(input);
+        REQUIRE(frontend->write(handle.inode, 0, bytes.first(extent)) == extent);
+        frontend->fsync(handle.inode);
+        REQUIRE(frontend->write(handle.inode, extent, bytes.subspan(extent, extent)) == extent);
+
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool committed = false;
+        bool released = false;
+        std::atomic_bool held_armed{true};
+        frontend->set_publication_committed([&](uint64_t inode) {
+            if (inode != handle.inode || !held_armed.exchange(false))
+                return;
+            std::unique_lock lock(mutex);
+            committed = true;
+            cv.notify_all();
+            cv.wait(lock, [&] { return released; });
+        });
+        std::thread publish([&] { frontend->fsync(handle.inode); });
+        bool held = false;
+        {
+            std::unique_lock lock(mutex);
+            held = cv.wait_for(lock, 10s, [&] { return committed; });
+        }
+        // Adopted while the publication runs: the path is deferred to it.
+        std::atomic_bool refresh_armed{true};
+        if (held) {
+            (void)frontend->getattr("/");
+            CHECK(frontend->write(handle.inode, 2 * extent, bytes.subspan(2 * extent)) == extent);
+            frontend->set_refresh_view_taken(throw_once_off_test_thread(refresh_armed));
+        }
+        {
+            std::lock_guard lock(mutex);
+            released = true;
+        }
+        cv.notify_all();
+        publish.join();
+        frontend->set_publication_committed({});
+        REQUIRE(held);
+        CHECK(wait_until([&] { return failures() == 1; }, 10s));
+        frontend->set_refresh_view_taken({});
+        CHECK(frontend->inode_for_path("/completion.bin") == handle.inode);
+        frontend->release(handle.inode, true);
+        CHECK(wait_until(
+            [&] {
+                (void)frontend->getattr("/");
+                return frontend->wait_for_idle(100ms);
+            },
+            20s));
+        frontend->stop();
+        CHECK(fs.getattr("/completion.bin").size == input.size());
+        CHECK(read_back(fs, "/completion.bin", input.size()) == input);
+    }
+
+    // A restart with a recovered create and its writes: the refresh after
+    // the create's batch fails, and the recovered data waits until the
+    // first-adoption retry succeeds.
+    {
+        fs.mkdir("/recovered", 0755, getuid(), getgid());
+        auto fuse = node.fuse("recovered");
+        const auto payload = pattern(40 * 1024, 59);
+        admit_unpublished(node, fuse, [&](FuseFrontend& frontend) {
+            auto handle =
+                frontend.create("/recovered/new.bin", 0600, getuid(), getgid(), true, true, false);
+            REQUIRE(frontend.write(handle.inode, 0, payload) == payload.size());
+            frontend.release(handle.inode, true);
+        });
+        auto admission = std::make_unique<HeldLoaderAdmission>();
+        auto* loader = admission.get();
+        loader->hold_namespace();
+        auto recovered = node.frontend(fuse, std::move(admission));
+        std::atomic_bool refresh_armed{true};
+        recovered->set_refresh_view_taken(throw_once_off_test_thread(refresh_armed));
+        loader->release_namespace();
+        REQUIRE(wait_until([&] { return failures() == 2; }, 10s));
+        REQUIRE(recovered->wait_for_idle(20s));
+        recovered->set_refresh_view_taken({});
+        CHECK(recovered->status().backend_failures == 0);
+        recovered->stop();
+        CHECK(fs.getattr("/recovered/new.bin").size == payload.size());
+        CHECK(read_back(fs, "/recovered/new.bin", payload.size()) == payload);
+    }
+    Log::set_logger(std::make_shared<ConsoleLogger>());
+    CHECK(failures() == 2);
 }
 
 // Recovery of the FUSE namespace journal over one node, case by case: each
@@ -2657,9 +3395,9 @@ MACHA_TEST("filesystem_fuse", test_fuse_namespace_journal_recovery) {
         restore_directory(crash_image, *fuse.spool_path);
 
         auto recovered = node.frontend(fuse);
-        // Operations recovered by identity retire at the next namespace-facing
-        // request, as every confirmation does.
-        CHECK(recovered->status().pending_namespace == 2);
+        // Operations recovered by identity retire at the first adoption, which
+        // startup runs before any recovered publication: no request is needed.
+        CHECK(wait_until([&] { return recovered->status().pending_namespace == 0; }, 10s));
         CHECK(recovered->getattr(root + "/film.mkv").size == payload.size());
         REQUIRE(recovered->wait_for_idle(20s));
         CHECK(recovered->status().namespace_publication_attempts == 0);
@@ -3210,9 +3948,9 @@ MACHA_TEST("filesystem_fuse", test_fuse_data_journal_recovery) {
         recovered->stop();
     }
 
-    // A recovered publication whose file has left the namespace is abandoned
-    // (journalled) on the first boot, freeing its spool and the journal; the
-    // second boot sees nothing.
+    // A recovered publication whose file left the namespace while the node was
+    // down is a remote unlink: its writes retire as unlinked on the first boot,
+    // freeing its spool and the journal; the second boot sees nothing.
     {
         auto fuse = node.fuse("removed-file");
         fuse.commit_workers = 1;
@@ -3230,14 +3968,23 @@ MACHA_TEST("filesystem_fuse", test_fuse_data_journal_recovery) {
         REQUIRE(std::filesystem::file_size(*fuse.operation_journal_path) > 8);
         fs.unlink("/gone.bin");
         {
+            auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+            Log::set_logger(logger);
             auto recovered = node.frontend(fuse);
             REQUIRE(recovered->wait_for_idle(10s));
             const auto diagnostics = recovered->diagnostics();
-            CHECK(diagnostics.publications_abandoned == 1);
+            CHECK(diagnostics.publications_abandoned == 0);
             CHECK(diagnostics.parked_publications == 0);
+            CHECK(recovered->status().backend_failures == 0);
             CHECK(recovered->status().pending_data == 0);
+            CHECK(recovered->status().active_data == 0);
             CHECK(!recovered->inode_for_path("/gone.bin").has_value());
             recovered->stop();
+            Log::set_logger(std::make_shared<ConsoleLogger>());
+            const auto records = logger->records();
+            CHECK(std::any_of(records.begin(), records.end(), [](const auto& record) {
+                return record.second.find("fuse_writes_retired_unlinked") != std::string::npos;
+            }));
         }
         CHECK(!std::filesystem::exists(spool) || std::filesystem::file_size(spool) == 0);
         CHECK(std::filesystem::file_size(*fuse.operation_journal_path) == 8);
@@ -3481,6 +4228,8 @@ MACHA_TEST("filesystem_fuse", test_management_api_reports_and_acts_on_fuse_state
                                   "inode_count",
                                   "peak_inode_count",
                                   "reclaimed_inode_count",
+                                  "extent_lists_loaded",
+                                  "extent_lists_released",
                                   "data_publication_requests",
                                   "data_publication_notifications_suppressed",
                                   "spool_pressure_publication_sweeps",
@@ -3821,6 +4570,54 @@ MACHA_HEAVY_TEST("filesystem_fuse", test_removing_empty_directories_in_a_burst_k
     frontend->stop();
 }
 
+// What the kernel asks by path: truncate shrinks and grows a file (the grown part reads
+// zero), chown sets only what it is told to, and statfs reports a capacity at least
+// what is used.
+MACHA_TEST("filesystem_fuse", test_fuse_path_truncate_chown_and_statfs) {
+    TestService fixture("fuse-path-attributes");
+    auto& config = fixture.config();
+    config.replication = 1;
+    config.metadata_write_copies = 1;
+    config.write_copies = 1;
+    auto& service = fixture.start();
+    auto frontend =
+        make_fuse_frontend(service.filesystem(), service.resources().memory, config.fuse);
+
+    const std::string path = "/attributes.bin";
+    auto handle = frontend->create(path, 0644, getuid(), getgid(), false, true, false);
+    const auto bytes = pattern(10000, 7);
+    REQUIRE(frontend->write(handle.inode, 0, bytes) == bytes.size());
+    frontend->release(handle.inode, true);
+
+    frontend->truncate(path, 4096);
+    CHECK(frontend->getattr(path).size == 4096);
+    frontend->truncate(path, 8192);
+    CHECK(frontend->getattr(path).size == 8192);
+    {
+        auto reader = frontend->open(path, true, false, false, false);
+        Bytes back(8192);
+        REQUIRE(frontend->read(reader, 0, back) == back.size());
+        CHECK(std::equal(back.begin(), back.begin() + 4096, bytes.begin()));
+        CHECK(std::all_of(back.begin() + 4096, back.end(), [](uint8_t b) { return b == 0; }));
+        frontend->release(reader.inode, false);
+    }
+
+    const auto before = frontend->getattr(path);
+    frontend->chown(path, before.uid + 1, before.gid + 1, true, false);
+    CHECK(frontend->getattr(path).uid == before.uid + 1);
+    CHECK(frontend->getattr(path).gid == before.gid);
+    frontend->chown(path, before.uid + 7, before.gid + 2, false, true);
+    CHECK(frontend->getattr(path).uid == before.uid + 1);
+    CHECK(frontend->getattr(path).gid == before.gid + 2);
+
+    const auto [capacity, used] = frontend->logical_capacity();
+    CHECK(capacity > 0);
+    CHECK(used <= capacity);
+
+    REQUIRE(frontend->wait_for_idle(30s));
+    frontend->stop();
+}
+
 // With no peer and no new input, the maintenance pass parks rather than
 // rediscovering an unavailable write floor on an interval; a peer joining
 // wakes it at once and the floor forms; identical membership exchanges
@@ -3873,6 +4670,11 @@ MACHA_TEST("filesystem_fuse", test_disconnected_maintenance_sleeps_until_peer_ev
             if (!parked)
                 clock->advance(std::chrono::milliseconds(next));
         }
+        if (!parked)
+            for (auto* service : services)
+                std::cerr << "not parked: " << service->maintenance_sleep_diagnostic()
+                          << ", wait_ms " << parked_wait_ms(*service) << ", stage "
+                          << service->maintenance_stage() << "\n";
         REQUIRE(parked);
         std::vector<std::pair<uint64_t, std::string>> before;
         for (auto* service : services)
@@ -3922,6 +4724,7 @@ MACHA_TEST("filesystem_fuse", test_coalesced_delete_burst_wakes_at_exact_garbage
     config.replication = 1;
     config.metadata_write_copies = 1;
     config.maintenance.garbage_grace = 750ms;
+    config.maintenance.collect_garbage = true;
     config.maintenance.foreground_quiet = 10ms;
     config.maintenance.no_progress_backoff = 500ms;
 
@@ -3949,7 +4752,7 @@ MACHA_TEST("filesystem_fuse", test_coalesced_delete_burst_wakes_at_exact_garbage
         const auto entry = fs.getattr(path);
         REQUIRE(entry.extents.size() == 1);
         retired_ids.push_back(entry.extents.front().id);
-        REQUIRE(service.local_state().data().has(retired_ids.back()));
+        REQUIRE(service.store_node().data().has(retired_ids.back()));
     }
     settle_maintenance(service);
     REQUIRE(converged());
@@ -3972,18 +4775,17 @@ MACHA_TEST("filesystem_fuse", test_coalesced_delete_burst_wakes_at_exact_garbage
                          [&](const GarbageRef& garbage) { return garbage.id == id; });
         REQUIRE(found != garbage.end());
         latest_retirement = std::max(latest_retirement, found->retired_at_ns);
-        CHECK(service.local_state().data().has(id));
+        CHECK(service.store_node().data().has(id));
     }
     repair_gate.open();
     settle_maintenance(service);
     const auto held = [&] {
-        return std::all_of(retired_ids.begin(), retired_ids.end(), [&](const ObjectId& id) {
-            return service.local_state().data().has(id);
-        });
+        return std::all_of(retired_ids.begin(), retired_ids.end(),
+                           [&](const ObjectId& id) { return service.store_node().data().has(id); });
     };
     const auto collected = [&] {
         return std::none_of(retired_ids.begin(), retired_ids.end(), [&](const ObjectId& id) {
-            return service.local_state().data().has(id);
+            return service.store_node().data().has(id);
         });
     };
 

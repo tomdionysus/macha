@@ -16,12 +16,11 @@
 #include "catalogue/cluster_unmatched.hpp"
 #include "catalogue/media_catalogue.hpp"
 #include "catalogue/media_information.hpp"
-#include "cluster/distributed_store.hpp"
 #include "cluster/node_resources.hpp"
+#include "dagda/context.h"
 #include "filesystem/filesystem.hpp"
 #include "filesystem/hydration.hpp"
-#include "ledger/node_horizon_builder.hpp"
-#include "ledger/retention_ledger.hpp"
+#include "ledger/macha_reachability.hpp"
 #include "metadata/metadata_manager.hpp"
 #include "playback/playback.hpp"
 #include "service/availability_service.hpp"
@@ -84,8 +83,11 @@ struct NodeServicesInstruments {
 
 class NodeServices {
   public:
-    NodeServices(NodeRuntime&, NodeResources&, LocalState&, MetadataServer&, MessageRoutes&,
-                 SubsystemRegistry&, MaintenancePort&, NodeServicesInstruments);
+    // `store`: the opened store node; its owner surface (the census's counts,
+    // the reachability provider, the maintenance steps) is the root's, and
+    // every other call goes through its Context.
+    NodeServices(NodeRuntime&, NodeResources&, LocalState&, dagda::Node& store, MetadataServer&,
+                 MessageRoutes&, SubsystemRegistry&, MaintenancePort&, NodeServicesInstruments);
     ~NodeServices();
     NodeServices(const NodeServices&) = delete;
     NodeServices& operator=(const NodeServices&) = delete;
@@ -105,9 +107,6 @@ class NodeServices {
     // while a mount is published, the frontend's.
     std::map<std::string, uint64_t> observation_gauges();
 
-    DistributedStore& store() {
-        return store_;
-    }
     MetadataManager& metadata() {
         return metadata_;
     }
@@ -172,6 +171,9 @@ class NodeServices {
     NodeRuntime& node_;
     NodeResources& resources_;
     LocalState& local_;
+    dagda::Node& store_node_;
+    // The store, through the contract Macha's code calls.
+    dagda::Context& context_;
     MetadataServer& metadata_server_;
     MessageRoutes& routes_;
     SubsystemRegistry& registry_;
@@ -181,11 +183,7 @@ class NodeServices {
     bool stopped_{};
 
     PlaybackTracker playback_;
-    DistributedStore store_;
     MetadataManager metadata_;
-    RetentionLedger ledger_;
-    UnreferencedSince data_unreferenced_;
-    UnreferencedSince control_unreferenced_;
     AvailabilityService availability_;
     CatalogueManager catalogue_;
     CatalogueInstaller catalogue_installer_;
@@ -209,7 +207,10 @@ class NodeServices {
     ManageApi manage_api_;
     PlaybackManager streaming_;
     SubsystemSupervisor subsystems_;
-    NodeHorizonBuilder horizon_builder_;
+    // What Macha's state refers to, for the store node's collector:
+    // registered for Macha's domain while this runs, when it reclaims.
+    MachaReachability reachability_;
+    bool reachability_registered_{};
     FilesApi files_api_;
     Maintenance maintenance_;
 };

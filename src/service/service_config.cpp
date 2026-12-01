@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "service/service.hpp"
 
+#include "cluster/store_node.hpp"
 #include "log.hpp"
 #include "media/ffmpeg_log.hpp"
 
@@ -17,6 +18,9 @@ void Service::reload_config() {
     if (updated.state_path != node_.config().state_path ||
         updated.key_file != node_.config().key_file)
         throw std::runtime_error("state_path/key_file cannot be changed by live reload");
+    if (updated.custody.credential != node_.config().custody.credential ||
+        updated.custody.credentials_directory != node_.config().custody.credentials_directory)
+        throw std::runtime_error("custody changes require a restart");
     if (updated.fuse.spool_path != node_.config().fuse.spool_path ||
         updated.fuse.operation_journal_path != node_.config().fuse.operation_journal_path)
         throw std::runtime_error("FUSE spool/journal paths cannot be changed by live reload");
@@ -41,8 +45,9 @@ void Service::reload_config() {
     configure_ffmpeg_logging(updated.ffmpeg_log_level);
     if (!progress_.complete())
         throw std::runtime_error("node local state is still recovering");
-    local_->state().reconfigure(updated);
-    local_->storage().refresh();
+    // Refuses with nothing changed (a v18 backend, a root another process
+    // holds): the reload fails before anything else takes it.
+    store_node_->reconfigure(store_node_reload(updated));
     node_.reconfigure_local(updated);
     if (services_ready_.load(std::memory_order_acquire))
         services_->reconfigure(updated);

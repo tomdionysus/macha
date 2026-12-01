@@ -83,6 +83,35 @@ MACHA_FAST_TEST("runtime_dependencies", test_glibc_allocator_arena_limit_is_hard
 #endif
 }
 
+MACHA_FAST_TEST("runtime_dependencies", test_allocator_usage_follows_allocations) {
+    const auto before = process_allocator_usage();
+#if defined(MACHA_TEST_GLIBC)
+    REQUIRE(before.has_value());
+    // Small blocks come from the heaps; one far above the mmap threshold is its
+    // own mapping. Both count as in use until freed.
+    std::vector<std::unique_ptr<uint8_t[]>> blocks;
+    for (int i = 0; i < 128; ++i) {
+        blocks.emplace_back(new uint8_t[64 * 1024]);
+        blocks.back()[0] = static_cast<uint8_t>(i);
+    }
+    std::unique_ptr<uint8_t[]> large(new uint8_t[64 * 1024 * 1024]);
+    large[0] = 1;
+    const auto held = process_allocator_usage();
+    REQUIRE(held.has_value());
+    CHECK(held->in_use_bytes >= before->in_use_bytes + 72 * 1024 * 1024);
+    CHECK(held->mapped_bytes >= before->mapped_bytes + 64 * 1024 * 1024);
+    CHECK(held->heap_bytes >= held->in_use_bytes - held->mapped_bytes);
+    blocks.clear();
+    large.reset();
+    const auto after = process_allocator_usage();
+    REQUIRE(after.has_value());
+    CHECK(after->in_use_bytes + 64 * 1024 * 1024 <= held->in_use_bytes);
+    CHECK(after->mapped_bytes + 64 * 1024 * 1024 <= held->mapped_bytes);
+#else
+    CHECK(!before.has_value());
+#endif
+}
+
 MACHA_FAST_TEST("runtime_dependencies", test_ffmpeg_log_bridge) {
     auto capture = std::make_shared<CapturingLogger>(LogLevel::info);
     Log::set_logger(capture);
@@ -145,6 +174,48 @@ MACHA_FAST_TEST("runtime_dependencies", test_advertised_api_endpoint_is_validate
         auto config = load_yaml_config(write(accepted));
         CHECK(config.catalogue.api.advertised_endpoint == accepted);
     }
+}
+
+// custody names a credential, and only a name; without the mapping the node has no
+// custody.
+MACHA_FAST_TEST("runtime_dependencies", test_yaml_custody_names_a_credential) {
+    TempDir t;
+    auto yaml = t.path() / "custody.yaml";
+    auto write = [&](const std::string& custody) {
+        std::ofstream out(yaml);
+        out << "state_path: " << (t.path() / "state").string() << "\n"
+            << "key_file: " << (t.path() / "key").string() << "\n"
+            << "storage:\n  hosts_extents: false\n  metadata:\n    limit: 1G\n"
+            << "bootstrap:\n  - seed1.example:7437\n"
+            << custody;
+        out.close();
+        return yaml;
+    };
+    auto rejected = [&](const std::string& custody) {
+        try {
+            (void)load_yaml_config(write(custody));
+            return false;
+        } catch (const std::exception&) {
+            return true;
+        }
+    };
+
+    const auto none = load_yaml_config(write(""));
+    CHECK(none.custody.credential.empty());
+    CHECK(none.custody.credentials_directory.empty());
+
+    const auto named = load_yaml_config(write("custody:\n  credential: macha-custody\n"));
+    CHECK(named.custody.credential == "macha-custody");
+    CHECK(named.custody.credentials_directory.empty());
+
+    const auto directed = load_yaml_config(
+        write("custody:\n  credential: macha-custody\n  credentials_directory: /run/creds\n"));
+    CHECK(directed.custody.credentials_directory == "/run/creds");
+
+    CHECK(rejected("custody:\n  credentials_directory: /run/creds\n"));
+    CHECK(rejected("custody:\n  credential: \"\"\n"));
+    CHECK(rejected("custody:\n  credential: /etc/credstore/macha-custody\n"));
+    CHECK(rejected("custody:\n  credential: macha-custody\n  root: abc\n"));
 }
 
 MACHA_FAST_TEST("runtime_dependencies", test_yaml_edge_node_needs_no_data_backends) {
@@ -1109,8 +1180,8 @@ MACHA_HEAVY_TEST("runtime_dependencies", test_embedded_music_metadata_and_artwor
                       [&](const auto& art) { return art.id == embedded_id; }));
     CHECK(std::any_of(music_album->artwork.begin(), music_album->artwork.end(),
                       [&](const auto& art) { return art.id == provider_id; }));
-    CHECK(service.local_state().data().has(embedded_id));
-    CHECK(service.local_state().data().has(provider_id));
+    CHECK(service.store_node().data().has(embedded_id));
+    CHECK(service.store_node().data().has(provider_id));
 }
 
 MACHA_FAST_TEST("runtime_dependencies", test_probe_failure_reports_why_it_failed) {
@@ -1120,7 +1191,8 @@ MACHA_FAST_TEST("runtime_dependencies", test_probe_failure_reports_why_it_failed
         uint64_t size() const override {
             return 8ULL * 1024 * 1024;
         }
-        size_t read(uint64_t, std::span<uint8_t>, Clock::time_point, std::atomic_bool*) override {
+        size_t read(uint64_t, std::span<uint8_t>, Clock::time_point,
+                    std::shared_ptr<std::atomic_bool>) override {
             throw std::runtime_error("extent unavailable: no route to any replica");
         }
     };
@@ -1130,7 +1202,7 @@ MACHA_FAST_TEST("runtime_dependencies", test_probe_failure_reports_why_it_failed
             return bytes.size();
         }
         size_t read(uint64_t offset, std::span<uint8_t> out, Clock::time_point,
-                    std::atomic_bool*) override {
+                    std::shared_ptr<std::atomic_bool>) override {
             if (offset >= bytes.size())
                 return 0;
             const auto n = std::min<size_t>(out.size(), bytes.size() - offset);

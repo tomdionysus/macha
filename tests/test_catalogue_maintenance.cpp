@@ -3,12 +3,14 @@
 // The catalogue's maintenance inventory (head, repair, read) against a fake
 // metadata view, so no metadata manager is needed behind it.
 #include "catalogue/catalogue.hpp"
-#include "cluster/distributed_store.hpp"
+#include "catalogue/catalogue_installer.hpp"
+#include "cluster/node_events.hpp"
 #include "metadata/namespace_tree.hpp"
 #include "test_support.hpp"
 
 #include <set>
 #include <stdexcept>
+#include <thread>
 
 using namespace macha;
 using namespace std::chrono_literals;
@@ -113,7 +115,6 @@ struct Node {
     macha::test_support::TestCluster cluster;
     Config config;
     std::optional<test_support::BareNode> node;
-    std::optional<DistributedStore> store;
     Node() {
         config = macha::test_support::config_for(cluster.path() / "node", cluster.keyfile(),
                                                  macha::test_support::free_port());
@@ -122,8 +123,6 @@ struct Node {
         node.emplace(config, cluster.keys());
         node->start();
         REQUIRE(node->wait_local_state_ready(10s));
-        store.emplace(*node, node->local_state(), node->resources.activity, node->resources.data,
-                      node->resources.memory, node->resources.events);
     }
 };
 
@@ -131,9 +130,8 @@ MACHA_TEST("catalogue_maintenance",
            test_without_metadata_nothing_installs_and_the_read_is_incomplete) {
     Node fixture;
     FakeMetadataView metadata;
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     bool failed = false;
     try {
         catalogue.follow_head();
@@ -157,9 +155,8 @@ MACHA_TEST("catalogue_maintenance", test_the_read_is_complete_only_when_the_view
     const auto known = fixture.node->known_metadata_generation();
     metadata.view =
         MetadataSnapshotView{known, 0, Hash256{}, std::make_shared<const MetadataSnapshot>()};
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     const auto head = catalogue.maintenance_head();
     CHECK(head.current);
     // Nothing installed yet.
@@ -188,9 +185,8 @@ MACHA_TEST("catalogue_maintenance",
         MetadataSnapshotView{known - 1, 0, Hash256{}, std::make_shared<const MetadataSnapshot>()};
     metadata.after_record =
         MetadataSnapshotView{known, 0, Hash256{}, std::make_shared<const MetadataSnapshot>()};
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     const auto head = catalogue.maintenance_head();
     CHECK(head.current);
     CHECK(head.generation == known);
@@ -213,9 +209,8 @@ MACHA_TEST("catalogue_maintenance", test_a_commit_installs_what_it_wrote_once) {
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     catalogue.follow_head();
     const auto cold = catalogue.installs();
     CHECK(cold == 1);
@@ -233,9 +228,8 @@ MACHA_TEST("catalogue_maintenance", test_an_unchanged_root_is_never_installed_ag
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     (void)catalogue.upsert(movie("movie:one", "One"));
     const auto installs = catalogue.installs();
     // New heads that leave the catalogue alone: the view stands.
@@ -252,12 +246,10 @@ MACHA_TEST("catalogue_maintenance", test_another_writers_commit_is_installed_on_
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager reader(*fixture.node, fixture.node->local_state(),
-                            fixture.node->metadata_server(), *fixture.store, metadata,
-                            fixture.node->ledger());
-    CatalogueManager writer(*fixture.node, fixture.node->local_state(),
-                            fixture.node->metadata_server(), *fixture.store, metadata,
-                            fixture.node->ledger());
+    CatalogueManager reader(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
+    CatalogueManager writer(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
     auto item = reader.upsert(movie("movie:one", "One"));
     item.title = "Edited elsewhere";
     item = writer.upsert(item, item.revision);
@@ -278,9 +270,8 @@ MACHA_TEST("catalogue_maintenance", test_a_root_that_cannot_be_read_keeps_the_vi
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     (void)catalogue.upsert(movie("movie:one", "One"));
     const auto installs = catalogue.installs();
     const auto held_root = catalogue.status().root;
@@ -303,9 +294,8 @@ MACHA_TEST("catalogue_maintenance", test_an_install_racing_a_commit_takes_what_i
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     catalogue.follow_head();
     const auto loads = catalogue.loads();
     // The installer runs between the head moving and the commit installing.
@@ -316,9 +306,8 @@ MACHA_TEST("catalogue_maintenance", test_an_install_racing_a_commit_takes_what_i
     CHECK(catalogue.get("movie:2").has_value());
     // A root nobody staged is read from the control store.
     metadata.after_commit = {};
-    CatalogueManager other(*fixture.node, fixture.node->local_state(),
-                           fixture.node->metadata_server(), *fixture.store, metadata,
-                           fixture.node->ledger());
+    CatalogueManager other(*fixture.node, fixture.node->metadata_server(),
+                           fixture.node->store_context(), metadata);
     other.follow_head();
     CHECK(other.loads() == 1);
     CHECK(other.get("movie:2").has_value());
@@ -398,9 +387,8 @@ MACHA_TEST("catalogue_maintenance", test_what_a_commit_installs_is_what_a_load_o
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager writer(*fixture.node, fixture.node->local_state(),
-                            fixture.node->metadata_server(), *fixture.store, metadata,
-                            fixture.node->ledger());
+    CatalogueManager writer(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
     // What the writes should leave, kept apart from the catalogue's own code.
     std::map<std::string, std::string> titles;
     std::set<std::string> profiled;
@@ -467,9 +455,8 @@ MACHA_TEST("catalogue_maintenance", test_what_a_commit_installs_is_what_a_load_o
             break;
         }
         }
-        CatalogueManager reader(*fixture.node, fixture.node->local_state(),
-                                fixture.node->metadata_server(), *fixture.store, metadata,
-                                fixture.node->ledger());
+        CatalogueManager reader(*fixture.node, fixture.node->metadata_server(),
+                                fixture.node->store_context(), metadata);
         reader.follow_head();
         REQUIRE(reader.loads() == 1);
         CHECK(matches(writer));
@@ -482,12 +469,10 @@ MACHA_TEST("catalogue_maintenance", test_a_load_reuses_every_shard_the_new_root_
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager writer(*fixture.node, fixture.node->local_state(),
-                            fixture.node->metadata_server(), *fixture.store, metadata,
-                            fixture.node->ledger());
-    CatalogueManager reader(*fixture.node, fixture.node->local_state(),
-                            fixture.node->metadata_server(), *fixture.store, metadata,
-                            fixture.node->ledger());
+    CatalogueManager writer(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
+    CatalogueManager reader(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
     std::vector<CatalogueItem> batch;
     for (int i = 0; i < 300; ++i)
         batch.push_back(movie("movie:" + std::to_string(i), "Title"));
@@ -517,9 +502,8 @@ MACHA_TEST("catalogue_maintenance", test_a_write_shares_every_shard_it_did_not_t
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     std::vector<CatalogueItem> batch;
     for (int i = 0; i < 300; ++i)
         batch.push_back(movie("movie:" + std::to_string(i), "Title"));
@@ -543,9 +527,8 @@ MACHA_TEST("catalogue_maintenance", test_data_is_released_only_when_nothing_refe
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
     const auto released = [&](const ObjectId& id) {
         return std::find(metadata.retired.begin(), metadata.retired.end(), id) !=
                metadata.retired.end();
@@ -580,27 +563,54 @@ MACHA_TEST("catalogue_maintenance", test_artwork_is_staged_in_the_class_of_whoev
     Node fixture;
     FakeMetadataView metadata;
     metadata.view = empty_head(fixture.node->known_metadata_generation());
-    CatalogueManager catalogue(*fixture.node, fixture.node->local_state(),
-                               fixture.node->metadata_server(), *fixture.store, metadata,
-                               fixture.node->ledger());
-    auto& data = fixture.node->resources.data;
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
+    // The store node's DATA admission, open once the node's store is.
+    auto* credit = fixture.node->store_node().credit();
+    REQUIRE(credit != nullptr);
     (void)catalogue.upsert(movie("movie:one", "One"));
 
     // A person in the editor: viewer admission.
-    auto before = data.stats();
+    auto before = credit->stats();
     (void)catalogue.put_artwork("movie:one", "poster", "image/jpeg",
                                 test_support::pattern(4096, 11), std::nullopt,
                                 FrameType::foreground);
-    auto after = data.stats();
-    CHECK(after.viewer_admissions > before.viewer_admissions);
+    auto after = credit->stats();
+    CHECK(after.foreground_admissions > before.foreground_admissions);
     CHECK(after.speculative_admissions == before.speculative_admissions);
 
     // The scanner: speculative admission.
     before = after;
     (void)catalogue.stage_artwork("cover", "image/jpeg", test_support::pattern(4096, 12));
-    after = data.stats();
+    after = credit->stats();
     CHECK(after.speculative_admissions > before.speculative_admissions);
-    CHECK(after.viewer_admissions == before.viewer_admissions);
+    CHECK(after.foreground_admissions == before.foreground_admissions);
 }
 
 } // namespace
+
+MACHA_TEST("catalogue_maintenance", test_a_failed_install_is_not_retried_for_every_object_stored) {
+    // An install that cannot complete (here no metadata; live, a control store too full to
+    // take the shards it fetches) is tried again on a storage change, and an import or
+    // repair raises one for every object stored: a burst of them costs one retry, not one
+    // each. A new head is tried at once.
+    Node fixture;
+    FakeMetadataView metadata;
+    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
+                               fixture.node->store_context(), metadata);
+    NodeEvents events;
+    node_event::name_kinds(events);
+    CatalogueInstaller installer(catalogue, events);
+    installer.start();
+    REQUIRE(macha::test_support::wait_until([&] { return installer.attempts() == 1; }, 5s));
+    for (int i = 0; i < 50; ++i) {
+        events.notify(node_event::storage);
+        std::this_thread::sleep_for(10ms);
+    }
+    std::this_thread::sleep_for(1500ms);
+    CHECK(installer.attempts() <= 3);
+    const auto before = installer.attempts();
+    events.notify(node_event::metadata);
+    CHECK(macha::test_support::wait_until([&] { return installer.attempts() == before + 1; }, 5s));
+    installer.stop();
+}

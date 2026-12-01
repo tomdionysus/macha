@@ -66,7 +66,9 @@ class TorrentCoordinator {
     // Live (not removed) requests, by id.
     std::vector<TorrentRequest> requests() const;
     std::optional<TorrentRequest> request(std::string_view id) const;
-    Outcome act(std::string_view id, std::string_view action);
+    // `source`: for clear, what the owner does with the payload.
+    Outcome act(std::string_view id, std::string_view action,
+                ClearSource source = ClearSource::as_configured);
     Outcome patch(std::string_view id, std::optional<std::optional<uint64_t>> remove_after,
                   std::optional<std::optional<NodeId>> pin);
 

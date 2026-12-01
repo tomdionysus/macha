@@ -77,9 +77,8 @@ class PlaybackNode {
     PlaybackNode() {
         node_.start();
         auto& bare = node_.node();
-        catalogue_ =
-            std::make_unique<CatalogueManager>(bare, bare.local_state(), bare.metadata_server(),
-                                               node_.store(), node_.metadata(), bare.ledger());
+        catalogue_ = std::make_unique<CatalogueManager>(bare, bare.metadata_server(),
+                                                        bare.store_context(), node_.metadata());
         hints_ = std::make_unique<CatalogueHintQueue>(node_.path() / "catalogue-hints");
         filesystem().mkdir("/media", 0755, getuid(), getgid());
     }
@@ -415,7 +414,8 @@ class TwoAudioFakeMediaEngine final : public FakeMediaEngine {
 };
 
 // A remux engine with a keyframe every 10 s, so an off-keyframe seek lands
-// before the request (FakeMediaEngine's empty index makes every offset zero).
+// before the request (FakeMediaEngine's keyframe a second keeps whole-second
+// seeks exact).
 class KeyframedRemuxMediaEngine final : public FakeMediaEngine {
   public:
     HlsVodPlan prepare_hls_vod(const MediaSource& source, const PlaybackPlan& plan,
@@ -425,6 +425,7 @@ class KeyframedRemuxMediaEngine final : public FakeMediaEngine {
         auto vod =
             FakeMediaEngine::prepare_hls_vod(source, plan, duration_seconds, segment_duration,
                                              allow_video_transcode_fallback, timeout);
+        vod.video_random_access_points.clear();
         for (double seconds = 0.0; seconds < duration_seconds; seconds += 10.0)
             vod.video_random_access_points.push_back(seconds);
         const auto requested_ms = media_vod::clamp_seek_ms(plan.seek.count(), duration_seconds);
@@ -773,6 +774,44 @@ MACHA_TEST("media_playback",
     }
 }
 
+MACHA_FAST_TEST("media_playback", test_a_resumed_store_begins_at_its_first_fragment) {
+    // A resumed generation's store numbers its fragments from where the
+    // pipeline resumed. The ones before it are never produced here: they answer
+    // as ended at once, and do not count as ready. The playlist is the whole
+    // plan, the same as with no store at all.
+    TempDir t;
+    SteppedTime time;
+    const std::vector<double> plan{2.0, 4.0, 4.0, 4.0, 4.0, 1.5};
+    MediaSegmentStore store(2, 64ULL * 1024 * 1024, t.path() / "spill", 4000ms, plan,
+                            MediaContainer::fmp4, time, 3);
+    CHECK(store.first_segment() == 3);
+    CHECK(store.playlist() == hls_vod_playlist(plan, MediaContainer::fmp4));
+    CHECK(hls_vod_playlist({}, MediaContainer::fmp4).empty());
+    CHECK(hls_vod_playlist(plan, MediaContainer::mpegts).find("segment-000005.ts") !=
+          std::string::npos);
+    CHECK(!store.object("segment-000001.m4s").has_value());
+    const auto before = store.object_or_subscribe("segment-000001.m4s", [] {});
+    CHECK(!before.object.has_value());
+    CHECK(before.ended);
+    CHECK(!store.wait_object("segment-000002.m4s", 5s).has_value());
+    // Nothing of its own yet: not ready, and fragment 3 is waited for.
+    CHECK(!store.wait_ready(1ms));
+    const auto waiting = store.object_or_subscribe("segment-000003.m4s", [] {});
+    CHECK(!waiting.ended);
+    CHECK(store.snapshot().segment_count == 3);
+    REQUIRE(store.publish_init(Bytes{'i', 'n', 'i', 't'}));
+    // Production starts from the resume: no demand is needed to make it.
+    REQUIRE(store.publish_segment(Bytes{'t', 'h', 'r', 'e', 'e'}, 4.0));
+    CHECK(store.wait_ready(1ms));
+    CHECK(store.object("segment-000003.m4s") == Bytes({'t', 'h', 'r', 'e', 'e'}));
+    CHECK(store.snapshot().produced_media_ms == 4'000);
+    // A resume past the plan's end is clamped to its last fragment.
+    MediaSegmentStore past(2, 0, {}, 4000ms, plan, MediaContainer::mpegts, time, 99);
+    CHECK(past.first_segment() == plan.size() - 1);
+    MediaSegmentStore unplanned(2, 0, {}, 4000ms, {}, MediaContainer::fmp4, time, 4);
+    CHECK(unplanned.first_segment() == 0);
+}
+
 MACHA_FAST_TEST("media_playback", test_production_rate_excludes_time_parked_on_demand) {
     // producing_ms counts encode time only, so the rate is what the node could
     // sustain: time parked at the look-ahead limit is excluded.
@@ -1006,11 +1045,31 @@ MACHA_FAST_TEST("media_playback", test_vod_plans_follow_the_keyframe_index) {
     REQUIRE(past_last_keyframe.has_value());
     CHECK(past_last_keyframe->playback.seek == 6500s);
 
+    // Copied video under a transcode mode (only the audio is encoded) is cut on
+    // the source's keyframes, so it is planned from them exactly as a remux is:
+    // the mode does not decide the plan, the video transform does.
+    HlsVodPlan audio_only_transcode = remux;
+    audio_only_transcode.playback.mode = PlaybackMode::transcode;
+    audio_only_transcode.playback.audio = MediaTransform::transcode;
+    auto copied_seek = reseek_hls_vod(audio_only_transcode, 61s);
+    REQUIRE(copied_seek.has_value());
+    CHECK(copied_seek->playback.seek == 60s);
+    CHECK(copied_seek->playback.seek_offset == 1s);
+    CHECK(copied_seek->segment_durations == remux_seek->segment_durations);
+
     // A decline names the precondition that failed.
     HlsVodPlan unavailable;
     std::string reason;
     CHECK(!reseek_hls_vod(unavailable, 10s, &reason).has_value());
     CHECK(reason == "plan-not-reusable");
+
+    // Copied video without a keyframe index is never given the encoder's fixed
+    // cadence: the caller prepares a plan afresh.
+    HlsVodPlan copied_without_index = audio_only_transcode;
+    copied_without_index.video_random_access_points.clear();
+    reason.clear();
+    CHECK(!reseek_hls_vod(copied_without_index, 61s, &reason).has_value());
+    CHECK(reason == "no-keyframe-index");
 }
 
 MACHA_FAST_TEST("media_playback", test_media_vocabulary_names_containers_codecs_and_subtitles) {
@@ -2174,7 +2233,7 @@ MACHA_TEST("media_playback", test_playback_admission_bounds_slots_sessions_and_a
             CHECK(session_id_of(replayed) == session_id_of(mine));
         }
         {
-            // The account session cap is the same on every node: scope request.
+            // The account session cap is this node's count: a create may walk, scope node.
             auto playback = manager(2);
             REQUIRE(create_session(*playback, media_id, remux, {}, alice).status == 201);
             REQUIRE(create_session(*playback, media_id, remux, {}, alice).status == 201);
@@ -2183,8 +2242,9 @@ MACHA_TEST("media_playback", test_playback_admission_bounds_slots_sessions_and_a
             const auto refusal = body_of(refused);
             const auto* error = refusal.find("error");
             CHECK(error->find("code")->asString() == "account_session_limit");
-            CHECK(error->find("scope")->asString() == "request");
+            CHECK(error->find("scope")->asString() == "node");
             CHECK(error->find("node_healthy")->asBool() == true);
+            CHECK(error->find("alternative_may_succeed")->asBool() == true);
             CHECK(error->find("sessions")->asUInt64() == 2);
             CHECK(error->find("max_sessions")->asUInt64() == 2);
             CHECK(create_session(*playback, media_id, remux, {}, bob).status == 201);
@@ -2205,12 +2265,22 @@ MACHA_TEST("media_playback", test_playback_admission_bounds_slots_sessions_and_a
             const auto refusal = body_of(refused);
             const auto* error = refusal.find("error");
             CHECK(error->find("code")->asString() == "account_transcode_limit");
-            CHECK(error->find("scope")->asString() == "request");
+            CHECK(error->find("scope")->asString() == "node");
             CHECK(error->find("node_healthy")->asBool() == true);
             CHECK(error->find("alternative_may_succeed")->asBool() == true);
             CHECK(error->find("transcodes")->asUInt64() == 2);
             CHECK(error->find("max_transcodes")->asUInt64() == 2);
-            CHECK(create_session(*playback, media_id, remux, {}, alice).status == 201);
+            const auto remuxing = create_session(*playback, media_id, remux, {}, alice);
+            REQUIRE(remuxing.status == 201);
+            // An update's session lives here: its remedy is remux or direct here, scope request.
+            auto switched = session_call(*playback, "PATCH", session_id_of(remuxing),
+                                         Json::Object{{"preferences", Json(transcode)}}, alice);
+            REQUIRE(switched.status == 429);
+            const auto switch_refusal = body_of(switched);
+            const auto* switch_error = switch_refusal.find("error");
+            CHECK(switch_error->find("code")->asString() == "account_transcode_limit");
+            CHECK(switch_error->find("scope")->asString() == "request");
+            CHECK(switch_error->find("alternative_may_succeed")->asBool() == true);
             CHECK(create_session(*playback, media_id, transcode, {}, bob).status == 201);
             const auto listed = list(*playback, alice);
             CHECK(listed.find("account")->find("transcodes")->asUInt64() == 2);
@@ -2832,6 +2902,88 @@ MACHA_TEST("media_playback",
     }
 }
 
+MACHA_TEST("media_playback", test_a_reclaimed_pipeline_resumes_at_the_fragment_asked_for) {
+    // A player resuming after a pause longer than pipeline_idle asks for the
+    // fragments it lacks of the same generation. The pipeline restarts at the
+    // one asked for, with the generation's number and timeline shift, rather
+    // than answering 404; init.mp4 resumes it after the furthest fragment its
+    // client asked for, and a fragment before a resumed pipeline's first
+    // resumes it again there. The playlist needs no pipeline.
+    PlaybackNode node;
+    SteppedTime time;
+    const auto media_id = node.write("/media/paused.mp4", pattern(65549, 53));
+    auto streaming = node.streaming();
+    streaming.pipeline_idle = 500ms;
+    streaming.session_idle = 5min;
+    auto engine = std::make_shared<FakeMediaEngine>();
+    auto playback = node.playback(streaming, engine, {}, nullptr, {}, time);
+    const auto count = [&](const char* field) {
+        return playback_status(*playback).find(field)->asUInt64();
+    };
+    const auto reclaim = [&](uint64_t reclaimed) {
+        time.advance(600ms);
+        const auto reads = time.reads();
+        playback->reconfigure(streaming);
+        REQUIRE(wait_until([&] { return time.reads() > reads; }, 5s));
+        REQUIRE(wait_until([&] { return count("idle_pipelines_reclaimed") == reclaimed; }, 5s));
+    };
+    const auto created = create_session(*playback, media_id,
+                                        Json::Object{{"mode", "transcode"}, {"container", "fmp4"}});
+    REQUIRE(created.status == 201);
+    const auto master = body_of(created).find("stream")->find("url")->asString();
+    REQUIRE(master.ends_with("/1/master.m3u8"));
+    const auto base = master.substr(0, master.size() - std::string("master.m3u8").size());
+    const auto fetch = [&](const std::string& name) {
+        return playback->handle(playback_request("GET", base + name));
+    };
+    REQUIRE(fetch("segment-000000.m4s").status == 200);
+    REQUIRE(engine->started_vod_plans().size() == 1);
+
+    reclaim(1);
+    // The plan is the playlist: served with no pipeline, and starting none.
+    const auto playlist = fetch("media.m3u8");
+    REQUIRE(playlist.status == 200);
+    CHECK(response_text(playlist).find("segment-000005.m4s") != std::string::npos);
+    CHECK(response_text(playlist).find("#EXT-X-ENDLIST") != std::string::npos);
+    CHECK(fetch("master.m3u8").status == 200);
+    CHECK(fetch("segment-000099.m4s").status == 404); // never planned
+    CHECK(engine->started_vod_plans().size() == 1);
+    CHECK(count("pipelines_resumed") == 0);
+
+    // The fragment asked for is made: the same generation, from that fragment,
+    // on the reclaimed pipeline's timeline.
+    const auto resumed = fetch("segment-000005.m4s");
+    REQUIRE(resumed.status == 200);
+    CHECK(response_text(resumed) == "segment");
+    REQUIRE(engine->started_vod_plans().size() == 2);
+    CHECK(engine->started_vod_plans().back().resume_segment == 5);
+    CHECK(
+        (engine->started_vod_plans().back().resume_timeline == MediaTimeline{83'333, {0, 4'000}}));
+    // It publishes the generation's own init segment, not one of its own.
+    CHECK(engine->started_vod_plans().back().resume_init == Bytes({'i', 'n', 'i', 't'}));
+    CHECK(count("pipelines_resumed") == 1);
+    CHECK(body_of(session_call(*playback, "GET", session_id_of(created)))
+              .find("stream")
+              ->find("url")
+              ->asString() == master);
+    // Fragments before it were never made by this pipeline: asking for one
+    // resumes it there.
+    CHECK(fetch("segment-000002.m4s").status == 200);
+    CHECK(engine->started_vod_plans().back().resume_segment == 2);
+    CHECK(count("pipelines_resumed") == 2);
+
+    // Reclaimed again, init.mp4 resumes after the furthest fragment asked for.
+    reclaim(2);
+    const auto init = fetch("init.mp4");
+    REQUIRE(init.status == 200);
+    CHECK(response_text(init) == "init");
+    CHECK(engine->started_vod_plans().back().resume_segment == 3);
+    CHECK(
+        (engine->started_vod_plans().back().resume_timeline == MediaTimeline{83'333, {0, 4'000}}));
+    CHECK(fetch("segment-000003.m4s").status == 200);
+    CHECK(count("pipelines_resumed") == 3);
+}
+
 MACHA_TEST("media_playback", test_playback_idle_clocks_release_what_is_not_used) {
     // Each idle clock releases only what it governs: an abandoned pipeline is
     // reclaimed while its session keeps the entitlement; an entitlement lapses
@@ -3251,4 +3403,113 @@ MACHA_TEST("media_playback", test_an_async_start_answers_at_once_and_reports_its
         CHECK(playing->running.load());
         CHECK(call(f, "DELETE", playing_id).status == 204);
     }
+}
+
+namespace {
+
+// FakeMediaEngine whose first `failures` generations fail before their first
+// fragment, as a pipeline that cannot open its source does.
+class FailingStartMediaEngine final : public FakeMediaEngine {
+    unsigned failures_;
+    std::atomic_uint starts_{};
+
+  public:
+    explicit FailingStartMediaEngine(unsigned failures) : failures_(failures) {}
+
+    std::unique_ptr<MediaEngineSession> start_hls(const MediaSource& source,
+                                                  const HlsVodPlan& vod_plan,
+                                                  std::chrono::milliseconds segment_duration,
+                                                  size_t max_ahead_segments, uint64_t memory_limit,
+                                                  const std::filesystem::path& spill) override {
+        if (++starts_ > failures_) {
+            return FakeMediaEngine::start_hls(source, vod_plan, segment_duration,
+                                              max_ahead_segments, memory_limit, spill);
+        }
+        auto store = std::make_shared<MediaSegmentStore>(
+            max_ahead_segments, memory_limit, spill, segment_duration, vod_plan.segment_durations);
+        store->fail("synthetic pipeline failure before its first fragment");
+        return std::make_unique<FakeMediaEngineSession>(std::move(store));
+    }
+
+    unsigned starts() const {
+        return starts_.load();
+    }
+};
+
+} // namespace
+
+MACHA_TEST("media_playback", test_a_generation_that_fails_mid_stream_answers_stream_failed) {
+    // Once a generation fails, a request that would wait on production (an
+    // unproduced fragment, or the playlist the store now withholds) answers
+    // 503 stream_failed with the pipeline's reason at once, holding nothing;
+    // a fragment produced before the failure is still served.
+    PlaybackNode node;
+    const auto media_id = node.write("/media/fails-mid-stream.mkv", pattern(64 * 1024, 51));
+    auto streaming = node.streaming();
+    streaming.startup_timeout = 2s;
+    auto engine = std::make_shared<ObservableHlsMediaEngine>();
+    auto playback = node.playback(streaming, engine);
+    auto created =
+        create_session(*playback, media_id, Json::Object{{"mode", "remux"}, {"container", "fmp4"}});
+    REQUIRE(created.status == 201);
+    const auto url = body_of(created).find("stream")->find("url")->asString();
+    const auto base = url.substr(0, url.rfind('/') + 1);
+    REQUIRE(playback->handle(playback_request("GET", base + segment_name(0))).status == 200);
+
+    auto store = engine->store();
+    REQUIRE(store != nullptr);
+    store->fail("synthetic demux failure");
+
+    for (const auto& name : {segment_name(1), std::string("media.m3u8")}) {
+        const auto response = playback->handle(playback_request("GET", base + name));
+        CHECK(!response.defer.has_value());
+        REQUIRE(response.status == 503);
+        const auto body = body_of(response);
+        const auto* error = body.find("error");
+        REQUIRE(error != nullptr);
+        CHECK(error->find("code")->asString() == "stream_failed");
+        CHECK(error->find("message")->asString().find("synthetic demux failure") !=
+              std::string::npos);
+    }
+    CHECK(playback->handle(playback_request("GET", base + segment_name(0))).status == 200);
+    CHECK(session_call(*playback, "DELETE", session_id_of(created)).status == 204);
+}
+
+MACHA_TEST("media_playback", test_a_session_whose_start_fails_releases_what_admission_took) {
+    // A transcode whose pipeline fails before its first fragment answers 503
+    // naming the start stage, and gives back all admission took: the node's
+    // only session slot, its only video and audio transcode slots and the
+    // account's only transcode. The next create is admitted at once.
+    PlaybackNode node;
+    const auto media_id = node.write("/media/start-fails.mkv", pattern(64 * 1024, 52));
+    auto streaming = node.streaming();
+    streaming.max_sessions = 1;
+    streaming.max_video_transcodes = 1;
+    streaming.max_audio_transcodes = 1;
+    streaming.max_transcodes_per_account = 1;
+    streaming.startup_timeout = 2s;
+    auto engine = std::make_shared<FailingStartMediaEngine>(1);
+    auto playback = node.playback(streaming, engine);
+    const auto transcode = Json::Object{{"mode", "transcode"}, {"container", "fmp4"}};
+
+    const auto failed = create_session(*playback, media_id, transcode);
+    REQUIRE(failed.status == 503);
+    const auto failed_body = body_of(failed);
+    const auto* error = failed_body.find("error");
+    REQUIRE(error != nullptr);
+    CHECK(error->find("code")->asString() == "playback_pipeline_start_failed");
+    CHECK(error->find("stage")->asString() == "pipeline_start");
+    CHECK(error->find("node_healthy")->asBool());
+    CHECK(engine->starts() == 1);
+    const auto after_failure = playback_status(*playback);
+    CHECK(after_failure.find("sessions")->asUInt64() == 0);
+    CHECK(after_failure.find("video_transcodes")->asUInt64() == 0);
+
+    const auto admitted = create_session(*playback, media_id, transcode);
+    REQUIRE(admitted.status == 201);
+    CHECK(engine->starts() == 2);
+    const auto running = playback_status(*playback);
+    CHECK(running.find("sessions")->asUInt64() == 1);
+    CHECK(running.find("video_transcodes")->asUInt64() == 1);
+    CHECK(session_call(*playback, "DELETE", session_id_of(admitted)).status == 204);
 }

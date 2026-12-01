@@ -8,7 +8,7 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
 
-project(macha VERSION 0.94.2 LANGUAGES CXX)
+project(macha VERSION 0.97.0 LANGUAGES CXX)
 
 # README.md states the version under its header as *vX.Y.Z*. Refuse to
 # configure when it disagrees with the project version, so a release cannot
@@ -139,12 +139,25 @@ if(MACHA_SANITIZE)
     message(STATUS "Sanitizers enabled: ${MACHA_SANITIZE}")
 endif()
 
+# libFuzzer targets for the parsers that read what a peer, a client or an imported file sends (fuzz/).
+# Clang only; the whole program is built with the fuzzer's coverage hooks, so the parsers in macha_core
+# are guided too. Build them with MACHA_SANITIZE=address,undefined.
+option(MACHA_BUILD_FUZZ "Build the libFuzzer targets in fuzz/" OFF)
+if(MACHA_BUILD_FUZZ)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "MACHA_BUILD_FUZZ requires Clang")
+    endif()
+    add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(MACHA_INSTALL_SYSTEMD_DEFAULT ON)
 else()
     set(MACHA_INSTALL_SYSTEMD_DEFAULT OFF)
 endif()
 option(MACHA_INSTALL_SYSTEMD "Install the systemd service unit" ${MACHA_INSTALL_SYSTEMD_DEFAULT})
+# The account the systemd unit runs Macha as; the package creates it (packaging/macha.sysusers).
+set(MACHA_SERVICE_USER "macha" CACHE STRING "The user and group the systemd unit runs Macha as")
 
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
@@ -155,9 +168,11 @@ find_package(CURL REQUIRED)
 # because src/http/http_compression.cpp calls deflate() itself.
 find_package(ZLIB REQUIRED)
 find_package(yaml-cpp QUIET)
-# The cluster's transport and node: Dannan, pinned by minor version (0.x: a minor
-# is a new API), at least the patch the port was reviewed against.
-find_package(dannan 0.5.3 CONFIG REQUIRED)
+# The cluster's transport and node: Dannan 0.12.4, or a later patch of the same
+# minor (a patch keeps the minor's ABI; a minor is a new API).
+find_package(dannan 0.12.4 CONFIG REQUIRED)
+# The store: Dagda, the exact release, built on the same Dannan.
+find_package(dagda 0.5.0 CONFIG REQUIRED)
 
 # Some environments expose a static CURL::libcurl without its transitive link
 # dependencies. Prefer pkg-config's complete imported target when available.
@@ -269,10 +284,7 @@ set(MACHA_CORE_SOURCES
     src/coverage.cpp
     src/diagnostics.cpp
     src/contract/work.cpp
-    src/contract/horizon.cpp
-    src/contract/gates.cpp
-    src/ledger/node_horizon_builder.cpp
-    src/ledger/availability.cpp
+    src/ledger/macha_reachability.cpp
     src/observation.cpp
     src/durable_file.cpp
     src/write_behind.cpp
@@ -280,28 +292,11 @@ set(MACHA_CORE_SOURCES
     src/subsystem/subsystem.cpp
     src/subsystem/subsystem_registry.cpp
     src/subsystem/subsystem_supervisor.cpp
-    src/storage/durability_domain.cpp
-    src/storage/presence_index.cpp
-    src/storage/local_store.cpp
-    src/storage/storage_pool.cpp
-    src/storage/retention.cpp
-    src/storage/sealed_journal.cpp
-    src/ledger/object_trie.cpp
-    src/ledger/trie_diff.cpp
-    src/ledger/trie_union.cpp
-    src/ledger/held_ledger.cpp
-    src/ledger/reference_counts.cpp
-    src/storage/unreferenced_since.cpp
-    src/ledger/retention_ledger.cpp
-    src/storage/persistent_cache.cpp
     src/cluster/telemetry.cpp
     src/cluster/transcode_rates.cpp
-    src/cluster/activity_clocks.cpp
     src/cluster/node_resources.cpp
     src/retained_memory.cpp
     src/cluster/node_identity.cpp
-    src/cluster/storage_server.cpp
-    src/cluster/control_objects.cpp
     src/cluster/local_state.cpp
     src/cluster/local_services.cpp
     src/cluster/placement.cpp
@@ -310,15 +305,15 @@ set(MACHA_CORE_SOURCES
     src/cluster/dannan_bridge.cpp
     src/cluster/rpc_wait.cpp
     src/cluster/dannan_host.cpp
+    src/cluster/store_node.cpp
     src/cluster/telemetry_bridge.cpp
     src/cluster/cluster.cpp
-    src/cluster/distributed_store.cpp
-    src/cluster/replica_selector.cpp
     src/metadata/metadata.cpp
     src/metadata/metadata_merge.cpp
     src/metadata/namespace_tree.cpp
     src/metadata/namespace_control_store.cpp
     src/metadata/metadata_manager.cpp
+    src/metadata/metadata_seed.cpp
     src/metadata/metadata_server.cpp
     src/auth/session.cpp
     src/auth/users.cpp
@@ -357,6 +352,7 @@ set(MACHA_CORE_SOURCES
     src/catalogue/catalogue_installer.cpp
     src/catalogue/cluster_unmatched.cpp
     src/catalogue/media_catalogue.cpp
+    src/catalogue/skip_segments.cpp
     src/acquisition/cluster_jobs.cpp
     src/acquisition/ingest.cpp
     src/torrent/torrent_coordinator.cpp
@@ -364,7 +360,6 @@ set(MACHA_CORE_SOURCES
     src/torrent/torrent_common.cpp
     src/torrent/torrent_request.cpp
     src/service/maintenance_clock.cpp
-    src/service/claim_walk.cpp
     src/service/availability_service.cpp
     src/service/maintenance.cpp
     src/service/service.cpp
@@ -372,6 +367,10 @@ set(MACHA_CORE_SOURCES
 )
 
 add_library(macha_core SHARED ${MACHA_CORE_SOURCES})
+# Where a package installs the web client; served when web.root is not set and it exists. On the
+# file, since config.cpp is compiled into each executable that reads a configuration.
+set_source_files_properties(src/config.cpp PROPERTIES COMPILE_DEFINITIONS
+    MACHA_PACKAGED_WEB_ROOT="${CMAKE_INSTALL_FULL_DATADIR}/macha/dashboard")
 # Book support: the books scan provider, its readers, Open Library and
 # MOBI to EPUB conversion through libmobi's mobitool (a runtime tool, never
 # linked).
@@ -391,7 +390,7 @@ target_include_directories(macha_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(macha_core PUBLIC
-    dannan::dannan OpenSSL::Crypto Threads::Threads ${MACHA_CURL_TARGET} ZLIB::ZLIB ${CMAKE_DL_LIBS})
+    dannan::dannan dagda::dagda OpenSSL::Crypto Threads::Threads ${MACHA_CURL_TARGET} ZLIB::ZLIB ${CMAKE_DL_LIBS})
 if(APPLE)
     find_library(MACHA_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
     target_link_libraries(macha_core PUBLIC ${MACHA_COREFOUNDATION_FRAMEWORK})
@@ -564,6 +563,18 @@ if(MACHA_BUILD_SERVER)
 
 endif()
 
+if(MACHA_BUILD_FUZZ)
+    set(MACHA_FUZZ_TARGETS fuzz_json fuzz_http fuzz_auth_records fuzz_catalogue_snapshot)
+    if(MACHA_ENABLE_BOOKS)
+        list(APPEND MACHA_FUZZ_TARGETS fuzz_epub fuzz_mobi)
+    endif()
+    foreach(fuzz_target IN LISTS MACHA_FUZZ_TARGETS)
+        add_executable(${fuzz_target} fuzz/${fuzz_target}.cpp)
+        target_link_libraries(${fuzz_target} PRIVATE macha_core)
+        target_link_options(${fuzz_target} PRIVATE -fsanitize=fuzzer)
+    endforeach()
+endif()
+
 if(MACHA_BUILD_TESTS)
     include(CTest)
     enable_testing()
@@ -591,10 +602,8 @@ if(MACHA_BUILD_TESTS)
         tests/test_subsystem_supervisor.cpp
         tests/test_fuse_subsystem.cpp
         tests/test_storage_metadata.cpp
-        tests/test_object_ledger.cpp
         tests/test_namespace_tree.cpp
         tests/test_namespace_service.cpp
-        tests/test_io_pressure.cpp
         tests/test_storage_v18.cpp
         tests/test_rpc_cluster.cpp
         tests/test_filesystem_fuse.cpp
@@ -612,17 +621,13 @@ if(MACHA_BUILD_TESTS)
         tests/test_maintenance_trace.cpp
         tests/test_dannan_bridge.cpp
         tests/test_dannan_host.cpp
-        tests/test_presence.cpp
         tests/test_contract.cpp
-        tests/test_absent_nodes.cpp
         tests/test_metadata_merge.cpp
-        tests/test_ledger_gates.cpp
         tests/test_horizon_builder.cpp
         tests/test_availability.cpp
         tests/test_work_class.cpp
         tests/test_catalogue_maintenance.cpp
         tests/test_namespace_entries.cpp
-        tests/test_claim_walk.cpp
         tests/test_root_parts.cpp
         tests/test_service_root.cpp
         tests/test_node_services.cpp)
@@ -826,7 +831,7 @@ endfunction()
 macha_full_install_path(MACHA_INSTALL_BINDIR "${CMAKE_INSTALL_BINDIR}")
 macha_full_install_path(MACHA_CONFIG_DIR "${MACHA_CONFIG_INSTALL_DIR}")
 macha_full_install_path(MACHA_SYSTEMD_UNIT_DIR "${MACHA_SYSTEMD_UNIT_INSTALL_DIR}")
-set(MACHA_CONFIG_FILE "${MACHA_CONFIG_DIR}/macha.yaml")
+set(MACHA_CONFIG_FILE "${MACHA_CONFIG_DIR}/config.yaml")
 set(MACHA_CONFIG_EXAMPLE "${MACHA_CONFIG_DIR}/macha.yaml.example")
 
 if(TARGET macha)
@@ -861,6 +866,9 @@ if(MACHA_INSTALL_SYSTEMD)
                    ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha.service @ONLY)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha.service
             DESTINATION ${MACHA_SYSTEMD_UNIT_INSTALL_DIR})
+    # The service's user, made by systemd-sysusers (a package's postinst runs it).
+    install(FILES packaging/macha.sysusers
+            DESTINATION lib/sysusers.d RENAME macha.conf)
 endif()
 
 install(FILES macha.yaml.example

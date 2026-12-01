@@ -8,7 +8,13 @@
 #include "supervised.hpp"
 #include "test_backend_support.hpp"
 
+#include <dagda/version.h>
+#include <dannan/version.h>
+
 #if defined(__linux__)
+#include <condition_variable>
+#include <functional>
+#include <mutex>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -62,8 +68,7 @@ class CatalogueBench {
         config.maintenance.interval = std::chrono::hours(1);
         node_.start();
         auto& node = node_.node();
-        catalogue_.emplace(node, node.local_state(), node.metadata_server(), node_.store(),
-                           node_.metadata(), node.ledger());
+        catalogue_.emplace(node, node.metadata_server(), node.store_context(), node_.metadata());
         hints_.emplace(node.config().state_path);
     }
     const std::filesystem::path& path() const {
@@ -77,9 +82,6 @@ class CatalogueBench {
     }
     MetadataManager& metadata() {
         return node_.metadata();
-    }
-    DistributedStore& store() {
-        return node_.store();
     }
     FileSystem& fs() {
         return node_.filesystem();
@@ -581,12 +583,193 @@ MACHA_TEST("invariants", test_unmatched_files_are_identified_by_hand_or_by_refer
         CHECK(emptied->media_ids.empty());
     }
 }
-Config config_for(const std::filesystem::path& path, const std::filesystem::path& key,
-                  uint16_t port, std::vector<Endpoint> bootstrap = {}) {
-    return macha::test_support::config_for(path, key, port, std::move(bootstrap),
-                                           macha::test_support::ConfigProfile::isolated);
-}
 
+// ManageApi probing unmatched files: one record answers with the scanner's
+// filename hypotheses, and its matches search the catalogue by the first
+// hypothesis (a film's title, an episode's series) for items of its kind;
+// without one, the file's name is the query and the kind is the provider's
+// that failed it, or any kind. A query or limit given wins; a bad limit,
+// an unknown record and a file that has gone are refused.
+MACHA_TEST("invariants", test_unmatched_files_are_probed_and_matched_by_their_first_hypothesis) {
+    CatalogueBench bench("manage-probes");
+    auto& fs = bench.fs();
+    auto& catalogue = bench.catalogue();
+    auto& hints = bench.hints();
+    for (const auto* dir :
+         {"/Movies", "/TV", "/TV/The Widening", "/TV/The Widening/Season 02", "/Music", "/Other"})
+        fs.mkdir(dir, 0755, getuid(), getgid());
+    const auto item = [](CatalogueKind kind, std::string id, std::string title,
+                         std::optional<std::string> parent = {}) {
+        CatalogueItem out;
+        out.kind = kind;
+        out.id = std::move(id);
+        out.title = std::move(title);
+        out.parent_id = std::move(parent);
+        return out;
+    };
+    auto season =
+        item(CatalogueKind::season, "tmdb:tv:63639:season:2", "Season 2", "tmdb:tv:63639");
+    season.season_number = 2;
+    auto episode = item(CatalogueKind::episode, "tmdb:tv:63639:season:2:episode:5", "The Widening",
+                        "tmdb:tv:63639:season:2");
+    episode.season_number = 2;
+    episode.episode_number = 5;
+    // A film and a show of one name, and a show with an episode of its name:
+    // the kind, not the name, tells them apart.
+    catalogue.upsert_many({item(CatalogueKind::movie, "tmdb:movie:335984", "Glass Harbour 2049"),
+                           item(CatalogueKind::show, "tmdb:tv:1", "Glass Harbour 2049"),
+                           item(CatalogueKind::show, "tmdb:tv:63639", "The Widening"), season,
+                           episode});
+
+    auto http = std::make_unique<FakeHttpClient>();
+    auto* http_ptr = http.get();
+    auto scanner =
+        bench.scanner(provider_scanner_config(write_token(bench.path())), std::move(http));
+    ManageApi manage(bench.node(), bench.metadata(), fs, catalogue, hints, *scanner);
+    const auto get = [&](const std::string& path,
+                         std::map<std::string, std::string, std::less<>> query = {}) {
+        auto response =
+            manage.handle(request_for("GET", "/api/v1/manage/unmatched/" + path, {}, query));
+        return std::pair{response.status, body_json(response)};
+    };
+    const auto matched_ids = [](const Json& body) {
+        std::set<std::string> out;
+        for (const auto& match : body.find("matches")->asArray())
+            out.insert(match.find("id")->asString());
+        return out;
+    };
+
+    {
+        // A film: its title and year, and only films match.
+        const auto [hint_id, media_id] =
+            bench.unmatched("/Movies/Glass.Harbour.2049.2017.1080p.BluRay.mkv", 31);
+        auto [status, body] = get(hint_id);
+        REQUIRE(status == 200);
+        CHECK(body.find("item")->find("id")->asString() == hint_id);
+        CHECK(body.find("item")->find("media_id")->asString() == media_id);
+        CHECK(body.find("item")->find("current")->asBool());
+        const auto& probes = body.find("probes")->asArray();
+        REQUIRE(!probes.empty());
+        for (const auto& probe : probes)
+            CHECK(probe.find("kind")->asString() == "movie");
+        const auto& first = probes.front();
+        CHECK(first.find("title")->asString() == "Glass Harbour 2049");
+        CHECK(first.find("year")->asInt64() == 2017);
+        CHECK(!first.find("generator")->asString().empty());
+        CHECK(first.find("score")->isNumber());
+        CHECK(first.find("evidence")->isArray());
+        for (const auto* absent : {"season_number", "episode_number", "disc_number", "track_number",
+                                   "series_index", "isbn", "language"})
+            CHECK(first.find(absent)->isNull());
+        CHECK(first.find("authors")->asArray().empty());
+        CHECK(first.find("author")->asString().empty());
+        CHECK(first.find("series_name")->asString().empty());
+
+        std::tie(status, body) = get(hint_id + "/matches");
+        REQUIRE(status == 200);
+        CHECK(body.find("query")->asString() == "Glass Harbour 2049");
+        CHECK(matched_ids(body) == std::set<std::string>{"tmdb:movie:335984"});
+
+        // A query given replaces the suggestion; the kind still follows the probe.
+        std::tie(status, body) = get(hint_id + "/matches", {{"q", "The Widening"}});
+        REQUIRE(status == 200);
+        CHECK(body.find("query")->asString() == "The Widening");
+        CHECK(body.find("matches")->asArray().empty());
+
+        // limit is 0..50.
+        std::tie(status, body) = get(hint_id + "/matches", {{"limit", "0"}});
+        REQUIRE(status == 200);
+        CHECK(body.find("matches")->asArray().empty());
+        CHECK(get(hint_id + "/matches", {{"limit", "50"}}).first == 200);
+        for (const auto* limit : {"51", "-1", "ten", "5x"}) {
+            std::tie(status, body) = get(hint_id + "/matches", {{"limit", limit}});
+            CHECK(status == 400);
+            CHECK(error_code(body) == "bad_limit");
+            CHECK(!error_message(body).empty());
+        }
+
+        // The file gone: the record no longer names these bytes.
+        fs.unlink("/Movies/Glass.Harbour.2049.2017.1080p.BluRay.mkv");
+        for (const auto* tail : {"", "/matches"}) {
+            std::tie(status, body) = get(hint_id + tail);
+            CHECK(status == 409);
+            CHECK(error_code(body) == "stale_unmatched");
+        }
+    }
+
+    {
+        // An episode: its series is the query, and only episodes match.
+        const auto [hint_id, media_id] =
+            bench.unmatched("/TV/The Widening/Season 02/The.Widening.S02E05.Home.mkv", 32);
+        auto [status, body] = get(hint_id);
+        REQUIRE(status == 200);
+        const auto& probes = body.find("probes")->asArray();
+        REQUIRE(!probes.empty());
+        const auto& first = probes.front();
+        CHECK(first.find("kind")->asString() == "episode");
+        CHECK(first.find("series")->asString() == "The Widening");
+        CHECK(first.find("season_number")->asInt64() == 2);
+        CHECK(first.find("episode_number")->asInt64() == 5);
+        CHECK(first.find("title")->asString() == "Home");
+
+        std::tie(status, body) = get(hint_id + "/matches");
+        REQUIRE(status == 200);
+        CHECK(body.find("query")->asString() == "The Widening");
+        CHECK(matched_ids(body) == std::set<std::string>{"tmdb:tv:63639:season:2:episode:5"});
+    }
+
+    {
+        // Outside every provider's roots there is no hypothesis: the file's
+        // name, its separators as spaces, is the query, and any kind matches.
+        const auto hint_id = bench.unmatched("/Other/Glass_Harbour-2049.mkv", 33).first;
+        auto [status, body] = get(hint_id);
+        REQUIRE(status == 200);
+        CHECK(body.find("probes")->asArray().empty());
+        std::tie(status, body) = get(hint_id + "/matches");
+        REQUIRE(status == 200);
+        CHECK(body.find("query")->asString() == "Glass Harbour 2049");
+        CHECK((matched_ids(body) == std::set<std::string>{"tmdb:movie:335984", "tmdb:tv:1"}));
+    }
+
+    {
+        // No hypothesis, but a provider failed it: items of that provider's
+        // kind only.
+        catalogue.upsert_many({item(CatalogueKind::movie, "manual:movie:shared", "Shared Title"),
+                               item(CatalogueKind::episode, "manual:episode:shared", "Shared Title",
+                                    "tmdb:tv:63639:season:2"),
+                               item(CatalogueKind::track, "manual:track:shared", "Shared Title"),
+                               item(CatalogueKind::book, "manual:book:shared", "Shared Title"),
+                               item(CatalogueKind::show, "manual:show:shared", "Shared Title")});
+        uint8_t seed = 40;
+        for (const auto& [provider, expected] :
+             std::vector<std::pair<std::string, std::string>>{{"movies", "manual:movie:shared"},
+                                                              {"tv", "manual:episode:shared"},
+                                                              {"music", "manual:track:shared"},
+                                                              {"books", "manual:book:shared"}}) {
+            fs.mkdir("/Other/" + provider, 0755, getuid(), getgid());
+            const auto path = "/Other/" + provider + "/Shared.Title.mkv";
+            write_file(fs, path, pattern(4096, ++seed));
+            const auto media_id = file_media_id(fs.getattr(path));
+            const auto hint_id =
+                hints.submit(path, "scanner", media_id, CatalogueHintPriority::periodic_scan);
+            REQUIRE(hints.claim_next().has_value());
+            hints.mark_no_match(hint_id, provider, media_id, "no_provider_match");
+            auto [status, body] = get(hint_id + "/matches");
+            REQUIRE(status == 200);
+            CHECK(body.find("query")->asString() == "Shared Title");
+            CHECK(matched_ids(body) == std::set<std::string>{expected});
+        }
+    }
+
+    // An unknown record.
+    for (const auto* tail : {"", "/matches"}) {
+        auto [status, body] = get("0123456789abcdef" + std::string(tail));
+        CHECK(status == 404);
+        CHECK(error_code(body) == "not_found");
+    }
+    // Probing and matching are local: no provider was asked.
+    CHECK(http_ptr->requests() == 0);
+}
 #if defined(__linux__)
 std::atomic_bool track_fsync{false};
 std::atomic_uint64_t fsync_calls{0};
@@ -1433,8 +1616,10 @@ MACHA_TEST("invariants", test_a_recovering_node_answers_peers_and_is_shown_recov
         },
         10s));
 
-    ClusterStatusService status(peer, peer.accounts(), peer.resources.activity, peer.resources.data,
-                                peer.resources.memory);
+    ClusterStatusService status(
+        peer, peer.accounts(),
+        [&] { return peer.store_context().activity().idle_for(WorkClass::foreground); },
+        peer.resources.memory);
     auto response = status.handle(request_for("GET", "/api/v1/status"));
     REQUIRE(response.status == 200);
     const auto root = body_json(response);
@@ -1469,8 +1654,10 @@ MACHA_TEST("invariants", test_a_recovering_node_answers_peers_and_is_shown_recov
 MACHA_FAST_TEST("invariants", test_status_is_light_and_diagnostics_have_their_own_route) {
     TestCluster cluster;
     BareNode node(cluster.node_config("status-split"), cluster.keys());
-    ClusterStatusService status(node, node.accounts(), node.resources.activity, node.resources.data,
-                                node.resources.memory);
+    ClusterStatusService status(
+        node, node.accounts(),
+        [&] { return node.store_context().activity().idle_for(WorkClass::foreground); },
+        node.resources.memory);
 
     const auto body_of = [](const HttpResponse& response) {
         return Json::parse(
@@ -1553,6 +1740,128 @@ MACHA_FAST_TEST("invariants", test_status_is_light_and_diagnostics_have_their_ow
     CHECK(get("/api/v1/status/nodes/not-a-node-id").status == 400);
 }
 
+// The connectivity check. Cluster wide it lists every member, this node
+// reachable by definition, beside the public endpoint discovery it refreshed;
+// for one node it pings that node alone. A peer is pinged over RPC: reachable
+// while it runs, and once stopped unreachable with the call's error and its
+// code. A node not in the cluster, a malformed id and a GET are refused.
+MACHA_TEST("invariants", test_the_connectivity_check_answers_for_this_node_and_each_peer) {
+    TestCluster cluster(ConfigProfile::isolated);
+    auto config = cluster.node_config("connectivity-node");
+    config.dead_after = 60s;
+    BareNode node(config, cluster.keys());
+    node.start();
+    REQUIRE(node.wait_local_state_ready(10s));
+    ClusterStatusService status(
+        node, node.accounts(),
+        [&] { return node.store_context().activity().idle_for(WorkClass::foreground); },
+        node.resources.memory);
+    const auto call = [&](std::string method, std::string path) {
+        auto response = status.handle(request_for(std::move(method), std::move(path)));
+        return std::pair{response.status, body_json(response)};
+    };
+    const auto self = to_string(node.node_id());
+    const auto result_for = [](const Json& body, const std::string& id) -> const Json* {
+        for (const auto& result : body.find("results")->asArray())
+            if (result.find("node_id")->asString() == id)
+                return &result;
+        return nullptr;
+    };
+
+    {
+        // This node alone.
+        auto [code, body] = call("POST", "/api/v1/status/connectivity/check");
+        REQUIRE(code == 200);
+        REQUIRE(body.find("results")->asArray().size() == 1);
+        const auto* own = result_for(body, self);
+        REQUIRE(own != nullptr);
+        CHECK(own->find("reachable")->asBool());
+        CHECK(own->find("error_code") == nullptr);
+        CHECK(own->find("error") == nullptr);
+        CHECK(body.find("checked_at_unix_ms")->asUInt64() > 0);
+        const auto* connectivity = body.find("connectivity");
+        REQUIRE(connectivity != nullptr);
+        for (const auto* section :
+             {"configured", "advertised", "upnp", "external_ip", "check", "dial_back"})
+            CHECK(connectivity->find(section)->isObject());
+        const auto advertised = node.membership().self();
+        CHECK(connectivity->find("advertised")->find("host")->asString() == advertised.host);
+        CHECK(connectivity->find("advertised")->find("port")->asUInt64() == advertised.port);
+        CHECK(!connectivity->find("upnp")->find("enabled")->asBool());
+        CHECK(!connectivity->find("external_ip")->find("enabled")->asBool());
+        // A same-node probe is never proof that the Internet can connect.
+        CHECK(!connectivity->find("check")->find("externally_verified")->asBool());
+        CHECK(connectivity->find("inbound_capable")->isBool());
+        CHECK(connectivity->find("hosts_extents")->isBool());
+
+        // For one node: that node's result, and no discovery refresh.
+        std::tie(code, body) = call("POST", "/api/v1/status/nodes/" + self + "/connectivity/check");
+        REQUIRE(code == 200);
+        REQUIRE(body.find("results")->asArray().size() == 1);
+        CHECK(result_for(body, self) != nullptr);
+        CHECK(body.find("connectivity") == nullptr);
+    }
+
+    // A peer that has met this node.
+    auto peer_config = cluster.node_config("connectivity-peer", 0, {{"127.0.0.1", config.port}});
+    BareNode peer(peer_config, cluster.keys());
+    peer.start();
+    REQUIRE(peer.wait_local_state_ready(10s));
+    REQUIRE(wait_until([&] { return active_on(node, peer.node_id()); }, 15s));
+    const auto peer_id = to_string(peer.node_id());
+    {
+        auto [code, body] = call("POST", "/api/v1/status/connectivity/check");
+        REQUIRE(code == 200);
+        CHECK(body.find("results")->asArray().size() == 2);
+        REQUIRE(result_for(body, peer_id) != nullptr);
+        CHECK(result_for(body, peer_id)->find("reachable")->asBool());
+        CHECK(result_for(body, peer_id)->find("error_code") == nullptr);
+        CHECK(result_for(body, self)->find("reachable")->asBool());
+
+        std::tie(code, body) =
+            call("POST", "/api/v1/status/nodes/" + peer_id + "/connectivity/check");
+        REQUIRE(code == 200);
+        REQUIRE(body.find("results")->asArray().size() == 1);
+        CHECK(result_for(body, peer_id)->find("reachable")->asBool());
+    }
+
+    // The peer stopped: still a member, no longer answering.
+    peer.stop();
+    {
+        auto [code, body] = call("POST", "/api/v1/status/nodes/" + peer_id + "/connectivity/check");
+        REQUIRE(code == 200);
+        const auto* stopped = result_for(body, peer_id);
+        REQUIRE(stopped != nullptr);
+        CHECK(!stopped->find("reachable")->asBool());
+        REQUIRE(stopped->find("error_code") != nullptr);
+        CHECK(stopped->find("error_code")->asString() == "rpc_failed");
+        CHECK(!stopped->find("error")->asString().empty());
+    }
+
+    // Refusals.
+    {
+        auto [code, body] = call("POST", "/api/v1/status/nodes/" + to_string(random_node_id()) +
+                                             "/connectivity/check");
+        CHECK(code == 404);
+        CHECK(error_code(body) == "node_not_found");
+        CHECK(!error_message(body).empty());
+        std::tie(code, body) = call("POST", "/api/v1/status/nodes/not-a-node/connectivity/check");
+        CHECK(code == 400);
+        CHECK(error_code(body) == "bad_node_id");
+        for (const auto& path : {std::string("/api/v1/status/connectivity/check"),
+                                 "/api/v1/status/nodes/" + self + "/connectivity/check"}) {
+            std::tie(code, body) = call("GET", path);
+            CHECK(code == 404);
+            CHECK(error_code(body) == "not_found");
+        }
+        // A node's own status takes no POST.
+        std::tie(code, body) = call("POST", "/api/v1/status/nodes/" + self);
+        CHECK(code == 404);
+        CHECK(error_code(body) == "not_found");
+    }
+    node.stop();
+}
+
 // Steady time that stands still until the test moves it.
 class SteppedTime {
     std::atomic<Clock::rep> now_{Clock::now().time_since_epoch().count()};
@@ -1595,14 +1904,17 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
     BareNode node(config, cluster.keys());
     node.start();
     REQUIRE(node.wait_local_state_ready(10s));
-    auto metadata_store = macha::test_support::distributed_store_for(node);
-    MetadataManager metadata(node, node.local_state(), node.metadata_server(), *metadata_store);
+    MetadataManager metadata(node, node.local_state(), node.metadata_server(),
+                             node.store_context());
     REQUIRE(metadata.snapshot().metadata_voters.empty());
 
-    ClusterStatusService status(node, node.accounts(), node.resources.activity, node.resources.data,
-                                node.resources.memory);
+    ClusterStatusService status(
+        node, node.accounts(),
+        [&] { return node.store_context().activity().idle_for(WorkClass::foreground); },
+        node.resources.memory);
     StatusSources sources;
     sources.local = &node.local_state();
+    sources.store_node = &node.store_node();
     sources.metadata = &metadata;
     const auto get = [&](std::string path) {
         auto response = status.handle(request_for("GET", std::move(path)), sources);
@@ -1647,14 +1959,33 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
     }
 
     // A peer met over the transport: its storage figures in its adverts, its telemetry
-    // held back until asked for.
+    // held back until asked for. Held at its source: a node gossips telemetry at most once a
+    // second and again when it meets a peer, so whether a joining peer's first record arrives
+    // would otherwise be decided by how long the join took.
     constexpr uint64_t peer_capacity = 4ULL * 1024 * 1024 * 1024;
+    constexpr uint64_t peer_control_capacity = 8ULL << 30;
+    std::atomic_uint64_t peer_control_used{1ULL << 30};
+    std::mutex telemetry_gate_mutex;
+    std::condition_variable telemetry_gate;
+    bool telemetry_released = false;
+    const auto release_telemetry = [&] {
+        {
+            std::lock_guard lock(telemetry_gate_mutex);
+            telemetry_released = true;
+        }
+        telemetry_gate.notify_all();
+    };
     StandInPeer stand_in(cluster, "status-peer",
                          {.bootstrap = {{"127.0.0.1", config.port}},
                           .failure_domain = "test-lab",
                           .node_name = "Test Peer",
                           .telemetry =
-                              [](dannan::status::Telemetry& record) {
+                              [&](dannan::status::Telemetry& record) {
+                                  {
+                                      std::unique_lock lock(telemetry_gate_mutex);
+                                      telemetry_gate.wait_for(lock, 60s,
+                                                              [&] { return telemetry_released; });
+                                  }
                                   HostedTelemetry hosted;
                                   hosted.storage_capacity = peer_capacity;
                                   // A measured zero differs from a missing observation.
@@ -1663,12 +1994,23 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
                                   hosted.metadata_generation = 25723;
                                   hosted.storage_backends_online = 1;
                                   hosted.api_endpoint = "http://192.0.2.51:7438";
+                                  hosted.dannan_version = "0.9.2";
+                                  hosted.dagda_version = "0.3.3";
+                                  hosted.control_storage_capacity = peer_control_capacity;
+                                  hosted.control_storage_used = peer_control_used.load();
                                   hosted.playback.startup_timeout_ms = 9000;
                                   hosted.playback.segment_timeout_ms = 3000;
                                   write_hosted_telemetry(record, hosted);
                                   record.set_traffic(10000, {{2, 5000, 100, 2500, 50}});
                               },
                           .telemetry_interval = std::chrono::hours(1)});
+    // Released before the peer stops, however the test ends, so its stop never waits on the gate.
+    struct ReleaseTelemetry {
+        std::function<void()> release;
+        ~ReleaseTelemetry() {
+            release();
+        }
+    } release_on_exit{release_telemetry};
     stand_in.advertise_storage(peer_capacity, 1024ULL * 1024 * 1024);
     stand_in.start();
     REQUIRE(wait_until([&] { return active_on(node, stand_in.id()); }, 15s));
@@ -1716,6 +2058,9 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
         CHECK(entry->find("port")->asUInt64() == peer.port);
         // Without telemetry the advertised API address is unknown: omitted.
         CHECK(entry->find("api_endpoint") == nullptr);
+        // And so are the libraries it runs.
+        CHECK(entry->find("dannan_version")->isNull());
+        CHECK(entry->find("dagda_version")->isNull());
         const auto* storage = entry->find("storage");
         CHECK(!storage->find("available")->asBool());
         CHECK(storage->find("capacity_bytes")->asUInt64() == peer.capacity);
@@ -1753,20 +2098,33 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
         CHECK(!diagnostics->find("filesystem")->find("available")->asBool());
     }
 
+    release_telemetry();
     stand_in.node().telemetry().refresh();
+    // What the peer measured of itself, as it sent it, and the status that shows it. The
+    // peer may measure again (a phase change refreshes it), so the two are read together:
+    // the status whose sample is the peer's latest.
+    using Sample = std::decay_t<decltype(*stand_in.node().telemetry().local())>;
+    std::optional<Sample> sent;
+    std::optional<Json> fresh;
     REQUIRE(wait_until(
         [&] {
-            const auto root = get("/api/v1/status");
+            auto root = get("/api/v1/status");
             const auto* entry = node_entry(root, peer.id);
-            return entry && entry->find("telemetry_freshness")->asString() == "live";
+            if (!entry || entry->find("telemetry_freshness")->asString() != "live")
+                return false;
+            auto local = *stand_in.node().telemetry().local();
+            if (entry->find("traffic")->find("as_of_unix_ms")->asUInt64() !=
+                local.observed_unix_ms())
+                return false;
+            sent = std::move(local);
+            fresh = std::move(root);
+            return true;
         },
         15s));
-    // What the peer measured of itself, as it sent it.
-    const auto sent = *stand_in.node().telemetry().local();
 
     {
         // Fresh telemetry.
-        const auto root = get("/api/v1/status");
+        const auto& root = *fresh;
         const auto* entry = node_entry(root, peer.id);
         REQUIRE(entry != nullptr);
         CHECK(entry->find("telemetry_freshness")->asString() == "live");
@@ -1777,11 +2135,18 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
         // The operator's display name travels beside host, never in place of it.
         CHECK(entry->find("node_name")->asString() == "Test Peer");
         CHECK(entry->find("host")->asString() == peer.host);
+        // The libraries the peer runs, as it reported them; this node's, as each reports itself.
+        CHECK(entry->find("dannan_version")->asString() == "0.9.2");
+        CHECK(entry->find("dagda_version")->asString() == "0.3.3");
+        const auto* self = node_entry(root, node.node_id());
+        REQUIRE(self != nullptr);
+        CHECK(self->find("dannan_version")->asString() == dannan::library_version());
+        CHECK(self->find("dagda_version")->asString() == dagda::library_version());
         CHECK(entry->find("playback")->find("startup_timeout_ms")->asInt64() == 9000);
         CHECK(entry->find("playback")->find("segment_timeout_ms")->asInt64() == 3000);
         const auto* traffic = entry->find("traffic");
         REQUIRE(traffic != nullptr);
-        CHECK(traffic->find("as_of_unix_ms")->asUInt64() == sent.observed_unix_ms());
+        CHECK(traffic->find("as_of_unix_ms")->asUInt64() == sent->observed_unix_ms());
         CHECK(traffic->find("window_ms")->asUInt64() == 10000);
         const auto& classes = traffic->find("classes")->asArray();
         REQUIRE(classes.size() == 1);
@@ -1802,12 +2167,42 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
         CHECK(cache->find("used_bytes")->asUInt64() == 0);
         CHECK(cache->find("free_bytes")->asUInt64() == 1024);
         CHECK(entry->find("runtime")->find("rss_bytes")->asUInt64() ==
-              sent.u64(dannan::status::field::rss_bytes));
+              sent->u64(dannan::status::field::rss_bytes));
+        const auto* control = entry->find("control_storage");
+        CHECK(control->find("available")->asBool());
+        CHECK(control->find("capacity_bytes")->asUInt64() == peer_control_capacity);
+        CHECK(control->find("used_bytes")->asUInt64() == (1ULL << 30));
+        const auto& conditions = root.find("cluster")->find("conditions")->asArray();
+        for (const auto& condition : conditions)
+            CHECK(condition.asString().find("control storage") == std::string::npos);
     }
 
     {
-        // Past the fixed 5 s freshness floor: the peer gone quiet, still a member.
+        // A control store within 5% of its limit refuses writes soon: a condition, and
+        // the cluster degraded.
+        peer_control_used = peer_control_capacity - peer_control_capacity / 50;
+        stand_in.node().telemetry().refresh();
+        REQUIRE(wait_until(
+            [&] {
+                const auto root = get("/api/v1/status");
+                for (const auto& condition : root.find("cluster")->find("conditions")->asArray())
+                    if (condition.asString() == "1 node's control storage is nearly full")
+                        return root.find("cluster")->find("health")->asString() == "degraded";
+                return false;
+            },
+            15s));
+    }
+
+    {
+        // Past the fixed 5 s freshness floor: the peer gone quiet, still a member. Its last
+        // sample is the one the status holds once it has stopped sending, which need not be
+        // the last it measured.
         stand_in.stop();
+        const auto held = get("/api/v1/status");
+        const auto* held_entry = node_entry(held, peer.id);
+        REQUIRE(held_entry != nullptr);
+        const auto held_rss = held_entry->find("runtime")->find("rss_bytes")->asUInt64();
+        const auto held_uptime = held_entry->find("runtime")->find("uptime_ms")->asUInt64();
         std::this_thread::sleep_for(5200ms);
         const auto root = get("/api/v1/status");
         const auto* entry = node_entry(root, peer.id);
@@ -1820,10 +2215,9 @@ MACHA_TEST("invariants", test_status_renders_each_node_from_what_it_knows) {
         CHECK(!root.find("cluster")->find("storage_online")->find("available")->asBool());
         // Runtime figures survive: nothing aggregates them and the entry
         // states their age.
-        CHECK(entry->find("runtime")->find("rss_bytes")->asUInt64() ==
-              sent.u64(dannan::status::field::rss_bytes));
-        CHECK(entry->find("runtime")->find("uptime_ms")->asUInt64() ==
-              sent.u64(dannan::status::field::uptime_ms));
+        CHECK(entry->find("runtime")->find("rss_bytes")->asUInt64() == held_rss);
+        CHECK(entry->find("runtime")->find("uptime_ms")->asUInt64() == held_uptime);
+        CHECK(held_rss > 0);
         CHECK(entry->find("live_age_ms")->asUInt64() >= 5000);
     }
 
@@ -1909,8 +2303,10 @@ MACHA_TEST("invariants", test_status_follows_a_peer_through_telemetry_and_depart
         },
         10s));
 
-    ClusterStatusService status(first, first.accounts(), first.resources.activity,
-                                first.resources.data, first.resources.memory);
+    ClusterStatusService status(
+        first, first.accounts(),
+        [&] { return first.store_context().activity().idle_for(WorkClass::foreground); },
+        first.resources.memory);
     const auto root = [&] {
         auto response = status.handle(request_for("GET", "/api/v1/status"));
         REQUIRE(response.status == 200);
@@ -2171,27 +2567,19 @@ MACHA_TEST("invariants", test_catalogue_keeps_what_the_namespace_holds) {
     }
 
     {
-        // Two artworks in one durability domain: the later generation covers
-        // the earlier, so the batch keeps a one-entry frontier, durable only
-        // at its barrier.
-        DistributedStore::DurabilityBatch batch;
+        // Two artworks staged here: a ticket each, both durable at the one
+        // barrier, which empties the batch. How the tickets share a durability
+        // frontier is Dagda's (its durability barrier cases).
+        ArtworkTickets batch;
         const auto a = catalogue.stage_artwork_deferred("poster", "image/jpeg",
                                                         pattern(64 * 1024, 201), batch);
         const auto b = catalogue.stage_artwork_deferred("backdrop", "image/jpeg",
                                                         pattern(64 * 1024, 202), batch);
-        REQUIRE(batch.requirements.size() == 1);
-        const auto token = [&] {
-            const auto& replica = batch.requirements.front().replicas.front();
-            return StoragePool::DurabilityToken{replica.domain, replica.generation,
-                                                replica.backend_instance};
-        };
-        REQUIRE(batch.requirements.front().replicas.size() == 1);
-        REQUIRE(batch.requirements.front().replicas.front().id == node.node_id());
-        CHECK(!node.local_store().durability_covered(token()));
+        REQUIRE(batch.size() == 2);
         REQUIRE(catalogue.artwork_durability_barrier(batch));
-        CHECK(node.local_store().durability_covered(token()));
-        CHECK(node.local_store().has(a.id));
-        CHECK(node.local_store().has(b.id));
+        CHECK(batch.empty());
+        CHECK(catalogue.artwork_held_here(a.id));
+        CHECK(catalogue.artwork_held_here(b.id));
     }
 
     {
@@ -2309,747 +2697,6 @@ MACHA_TEST("invariants", test_http_connections_are_bounded_and_reused) {
     }
 }
 
-MACHA_TEST("invariants", test_replica_repair_does_not_count_corrupt_remote_as_healthy) {
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto p1 = free_port();
-    const auto p2 = free_port();
-    auto c1 = config_for(t.path() / "n1", keyfile, p1);
-    auto c2 = config_for(t.path() / "n2", keyfile, p2, {{"127.0.0.1", p1}});
-    c1.replication = c2.replication = 2;
-    c1.write_copies = c2.write_copies = 2;
-    c1.metadata_write_copies = c2.metadata_write_copies = 1;
-    c1.storage_packing = c2.storage_packing = StoragePackingConfig{0, 0};
-
-    BareNode n1(c1, keys);
-    BareNode n2(c2, keys);
-    n1.start();
-    n2.start();
-    REQUIRE(wait_until([&] {
-        return n1.membership().active().size() >= 2 && n2.membership().active().size() >= 2;
-    }));
-
-    DistributedStore distributed(n1, n1.local_state(), n1.resources.activity, n1.resources.data,
-                                 n1.resources.memory, n1.resources.events);
-    const auto bytes = pattern(128 * 1024, 9);
-    const auto id = object_id(bytes);
-    REQUIRE(distributed.put(id, bytes));
-    REQUIRE(wait_until([&] { return n2.local_store().has(id); }));
-    corrupt_object(c2.storage_backends.front().path, id);
-
-    std::vector<ObjectId> live{id};
-    for (int i = 0; i < 4; ++i)
-        distributed.repair_once(8ULL * 1024 * 1024, live);
-
-    bool repaired = false;
-    try {
-        auto data = n2.local_store().get(id);
-        repaired = data && *data == bytes;
-    } catch (...) {
-        repaired = false;
-    }
-    CHECK(repaired);
-
-    n2.stop();
-    n1.stop();
-}
-
-MACHA_TEST("invariants", test_rebalance_reads_nothing_with_one_backend_online) {
-    // With one backend there is nowhere to move an object: rebalance says it
-    // is complete without reading the store.
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto a = t.path() / "only";
-    std::filesystem::create_directories(a);
-    const std::vector<StorageBackendConfig> backends{{a, 64ULL * 1024 * 1024}};
-    StoragePool pool(t.path() / "pool-state", random_node_id(), backends, keys.storage);
-    REQUIRE(wait_until([&] { return pool.online_backends() == 1; }));
-    for (uint8_t i = 0; i < 8; ++i) {
-        const auto bytes = pattern(4096, i);
-        REQUIRE(pool.put(object_id(bytes), bytes));
-    }
-    const auto step = pool.rebalance_step(8ULL * 1024 * 1024, 64);
-    CHECK(step.complete);
-    CHECK(step.objects == 0);
-    CHECK(step.bytes == 0);
-}
-
-MACHA_TEST("invariants", test_rebalance_never_deletes_last_valid_copy_for_corrupt_preferred_copy) {
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto a = t.path() / "a";
-    const auto b = t.path() / "b";
-    std::filesystem::create_directories(a);
-    std::filesystem::create_directories(b);
-    const auto bytes = pattern(96 * 1024, 10);
-    const auto id = object_id(bytes);
-
-    const auto pool_state = t.path() / "pool-state";
-    const auto pool_node = random_node_id();
-    const std::vector<StorageBackendConfig> backends{{a, 64ULL * 1024 * 1024},
-                                                     {b, 64ULL * 1024 * 1024}};
-
-    // Initialise backend identity while the stores are empty, then seed objects
-    // through LocalStore, so reopening the pool sees validly formatted media.
-    {
-        StoragePool initialise(pool_state, pool_node, backends, keys.storage);
-        REQUIRE(wait_until([&] { return initialise.online_backends() == 2; }));
-    }
-    {
-        LocalStore sa(a, 64ULL * 1024 * 1024, keys.storage);
-        LocalStore sb(b, 64ULL * 1024 * 1024, keys.storage);
-        REQUIRE(wait_until([&] { return sa.scan_complete() && sb.scan_complete(); }));
-        REQUIRE(sa.put(id, bytes));
-        REQUIRE(sb.put(id, bytes));
-    }
-
-    StoragePool pool(pool_state, pool_node, backends, keys.storage);
-    REQUIRE(wait_until([&] { return pool.online_backends() == 2; }));
-
-    // pool.put() reaffirms/touches only the deterministic preferred backend.
-    const auto a_before = std::filesystem::last_write_time(object_path(a, id));
-    std::this_thread::sleep_for(20ms);
-    REQUIRE(pool.put(id, bytes));
-    const auto a_after = std::filesystem::last_write_time(object_path(a, id));
-    const auto preferred = a_after != a_before ? a : b;
-    const auto secondary = preferred == a ? b : a;
-    REQUIRE(std::filesystem::exists(object_path(secondary, id)));
-
-    corrupt_object(preferred, id);
-    for (int i = 0; i < 8; ++i) {
-        auto result = pool.rebalance_step(8ULL * 1024 * 1024, 8);
-        if (result.complete)
-            break;
-    }
-
-    // Rebalance must not remove the last valid copy until the repaired
-    // preferred replica has passed strong validation.
-    CHECK(std::filesystem::exists(object_path(secondary, id)) || pool.valid(id));
-    bool readable = false;
-    try {
-        auto data = pool.get(id);
-        readable = data && *data == bytes;
-    } catch (...) {
-        readable = false;
-    }
-    CHECK(readable);
-}
-
-namespace {
-// The device, failing every read of the objects named as a disk does: the file
-// is there and its size known, the bytes do not come.
-class FailingReads final : public LocalStoreFiles {
-    LocalStoreFiles& device_{posix_local_store_files()};
-    mutable std::mutex mutex_;
-    std::set<std::filesystem::path> failing_;
-
-    void check(const std::filesystem::path& path) const {
-        std::lock_guard lock(mutex_);
-        if (failing_.contains(path))
-            throw std::runtime_error("cannot read object: Input/output error");
-    }
-
-  public:
-    void fail(const std::filesystem::path& path) {
-        std::lock_guard lock(mutex_);
-        failing_.insert(path);
-    }
-    void install(const std::filesystem::path& path, std::span<const uint8_t> head,
-                 std::span<const uint8_t> body) override {
-        device_.install(path, head, body);
-    }
-    Bytes read(const std::filesystem::path& path) override {
-        check(path);
-        return device_.read(path);
-    }
-    std::optional<Bytes> read_at(const std::filesystem::path& path, uint64_t offset,
-                                 size_t size) override {
-        check(path);
-        return device_.read_at(path, offset, size);
-    }
-    void append(const std::filesystem::path& path, std::span<const uint8_t> head,
-                std::span<const uint8_t> body) override {
-        device_.append(path, head, body);
-    }
-    bool truncate(const std::filesystem::path& path, uint64_t size) override {
-        return device_.truncate(path, size);
-    }
-    std::vector<std::pair<std::filesystem::path, uint64_t>>
-    list(const std::filesystem::path& dir) override {
-        return device_.list(dir);
-    }
-};
-} // namespace
-
-// A read that fails on the device says nothing about the object: it stays and
-// is counted. A record that reads and does not open is removed. Both by a
-// reader and by the scrub.
-MACHA_TEST("invariants", test_a_failed_read_keeps_the_object_and_a_bad_record_is_removed) {
-    TempDir t;
-    const auto keyfile = t.path() / "key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto disk = t.path() / "disk";
-    std::filesystem::create_directories(disk);
-    FailingReads device;
-    StoragePool pool(t.path() / "state", random_node_id(), {{disk, 64ULL * 1024 * 1024}},
-                     keys.storage, std::chrono::milliseconds(500), StoragePackingConfig{0, 0}, 0,
-                     device);
-    REQUIRE(wait_until([&] { return pool.online_backends() == 1; }));
-    const auto put = [&](uint8_t seed) {
-        const auto bytes = pattern(64 * 1024, seed);
-        const auto id = object_id(bytes);
-        REQUIRE(pool.put(id, bytes));
-        return id;
-    };
-    const auto unreadable_for_reader = put(1);
-    const auto unreadable_for_scrub = put(2);
-    const auto corrupt_for_reader = put(3);
-    const auto corrupt_for_scrub = put(4);
-    device.fail(object_path(disk, unreadable_for_reader));
-    device.fail(object_path(disk, unreadable_for_scrub));
-    corrupt_object(disk, corrupt_for_reader);
-    corrupt_object(disk, corrupt_for_scrub);
-    auto& failures = observations().counter("storage.read_failures");
-    const auto before = failures.load();
-
-    CHECK(!pool.get(unreadable_for_reader).has_value());
-    CHECK(pool.has(unreadable_for_reader));
-    CHECK(std::filesystem::exists(object_path(disk, unreadable_for_reader)));
-    CHECK(failures.load() == before + 1);
-
-    CHECK(!pool.get(corrupt_for_reader).has_value());
-    CHECK(!pool.has(corrupt_for_reader));
-    CHECK(failures.load() == before + 1);
-
-    bool complete = false;
-    for (int slice = 0; slice < 16 && !complete; ++slice)
-        complete = pool.scrub_step(0, 8).complete;
-    REQUIRE(complete);
-    CHECK(pool.has(unreadable_for_scrub));
-    CHECK(std::filesystem::exists(object_path(disk, unreadable_for_scrub)));
-    CHECK(!pool.has(corrupt_for_scrub));
-    CHECK(failures.load() >= before + 2);
-}
-
-MACHA_TEST("invariants", test_a_durability_barrier_is_timed_per_filesystem) {
-    // Each barrier's time is recorded under the directory its domain was made
-    // for, so control's commits and a DATA disk's are told apart.
-    TempDir t;
-    const auto root = t.path() / "barrier-timed-objects";
-    std::filesystem::create_directories(root);
-    auto& series = observations().histogram("durability.barrier_us.barrier-timed-objects");
-    const auto before = series.snapshot().count;
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 1ms);
-    const auto file = root / "object";
-    std::ofstream(file) << "bytes";
-    domain->await_durable(domain->complete_mutation(file, root), DurabilityUrgency::immediate);
-    CHECK(series.snapshot().count > before);
-}
-
-MACHA_TEST("invariants", test_authoritative_deferred_generation_batches_stable_storage_barriers) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 20ms);
-    LocalStore store(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                     domain);
-    REQUIRE(wait_until([&] { return store.scan_complete(); }));
-
-    const auto strict_a = pattern(256 * 1024, 31);
-    const auto strict_b = pattern(256 * 1024, 32);
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    REQUIRE(store.put(object_id(strict_a), strict_a));
-    REQUIRE(store.put(object_id(strict_b), strict_b));
-    track_fsync = false;
-
-    // Strict puts share publication's write/rename/generation path: one fsync
-    // marks accounting DIRTY, then durability comes from domain syncfs, with
-    // no per-object or directory fsyncs.
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 2);
-
-    const auto deferred_a = pattern(256 * 1024, 33);
-    const auto deferred_b = pattern(256 * 1024, 34);
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    const auto ga = store.put_deferred(object_id(deferred_a), deferred_a);
-    const auto gb = store.put_deferred(object_id(deferred_b), deferred_b);
-    REQUIRE(ga.has_value());
-    REQUIRE(gb.has_value());
-    REQUIRE(*gb > *ga);
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 0);
-
-    store.durability_barrier(*gb);
-    track_fsync = false;
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-    CHECK(store.get(object_id(deferred_a)) == std::optional<Bytes>{deferred_a});
-    CHECK(store.get(object_id(deferred_b)) == std::optional<Bytes>{deferred_b});
-#else
-    std::cout << "[ARCH-REGRESSION] syncfs generation check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_durability_batch_retains_exact_nondominated_frontier) {
-    DistributedStore::DurabilityBatch batch;
-    const auto first = random_node_id();
-    const auto second = random_node_id();
-    const auto first_epoch = random_node_id();
-    const auto second_epoch = random_node_id();
-    const auto object_a = object_id(pattern(32, 0x31));
-    const auto object_b = object_id(pattern(32, 0x41));
-    const auto object_c = object_id(pattern(32, 0x51));
-
-    auto requirement = [&](const ObjectId& id, uint64_t first_generation,
-                           uint64_t second_generation) {
-        DistributedStore::DurabilityRequirement out;
-        out.id = id;
-        out.required = 1;
-        out.replicas = {{first, first_epoch, 1, first_generation, 11},
-                        {second, second_epoch, 2, second_generation, 22}};
-        return out;
-    };
-
-    batch.add(requirement(object_a, 10, 1));
-    batch.add(requirement(object_b, 1, 10));
-    // Neither alternative dominates, so both are kept to preserve the
-    // per-object quorum formula.
-    REQUIRE(batch.requirements.size() == 2);
-
-    batch.add(requirement(object_c, 11, 11));
-    REQUIRE(batch.requirements.size() == 1);
-    CHECK(batch.requirements.front().id == object_c);
-
-    // A later insertion already covered by the frontier retains no metadata.
-    batch.add(requirement(object_a, 9, 9));
-    CHECK(batch.requirements.size() == 1);
-}
-
-MACHA_TEST("invariants", test_accounting_dirty_marker_is_process_session_scoped) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 10ms);
-    LocalStore store(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                     domain);
-    REQUIRE(wait_until([&] { return store.scan_complete(); }));
-
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    const auto a = pattern(128 * 1024, 44);
-    const auto b = pattern(128 * 1024, 45);
-    const auto c = pattern(128 * 1024, 46);
-    const auto ga = store.put_deferred(object_id(a), a);
-    const auto gb = store.put_deferred(object_id(b), b);
-    REQUIRE(ga.has_value());
-    REQUIRE(gb.has_value());
-    store.durability_barrier(*gb);
-    const auto gc = store.put_deferred(object_id(c), c);
-    REQUIRE(gc.has_value());
-    store.durability_barrier(*gc);
-    track_fsync = false;
-
-    // Accounting is marked DIRTY once before the first mutation, not toggled
-    // per generation; the clean checkpoint happens at teardown, outside this
-    // measured scope.
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 2);
-#else
-    std::cout << "[ARCH-REGRESSION] accounting session check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_clean_accounting_checkpoint_is_trusted_with_packs) {
-    // A clean checkpoint is trusted with packs: "dirty" is persisted before a
-    // session's first mutation, so a torn pack tail only sits behind a dirty
-    // checkpoint.
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    // Objects at or below pack_threshold are packed.
-    const LocalStoreOptions packed{64ULL * 1024 * 1024, 0, 256 * 1024, 1024 * 1024};
-    const auto a = pattern(48 * 1024, 150);
-    const auto b = pattern(48 * 1024, 151);
-    uint64_t clean_used = 0;
-    {
-        LocalStore store(root, packed, keys.storage, LocalStoreMode::authoritative, {});
-        REQUIRE(wait_until([&] { return store.scan_complete(); }, 5s));
-        const auto generation = store.put_deferred(object_id(a), a);
-        REQUIRE(generation.has_value());
-        store.durability_barrier(*generation);
-        clean_used = store.used();
-        REQUIRE(clean_used > 0);
-    }
-    bool have_packs = false;
-    for (const auto& entry : std::filesystem::directory_iterator(root / "packs"))
-        have_packs = have_packs || entry.is_regular_file();
-    REQUIRE(have_packs);
-    {
-        // Clean shutdown above: no scan, accounting restored immediately.
-        LocalStore store(root, packed, keys.storage, LocalStoreMode::authoritative, {});
-        CHECK(store.scan_complete());
-        CHECK(store.used() == clean_used);
-        REQUIRE(store.get(object_id(a)).has_value());
-    }
-
-    // Unclean exit after a mutation: the checkpoint is dirty. The store must
-    // still admit a put before the walk completes, on the estimate.
-    const auto child = ::fork();
-    REQUIRE(child >= 0);
-    if (child == 0) {
-        try {
-            LocalStore store(root, packed, keys.storage, LocalStoreMode::authoritative, {});
-            if (!store.scan_complete())
-                _exit(20);
-            const auto generation = store.put_deferred(object_id(b), b);
-            if (!generation.has_value())
-                _exit(21);
-            store.durability_barrier(*generation);
-            _exit(0);
-        } catch (...) {
-            _exit(22);
-        }
-    }
-    int status = 0;
-    REQUIRE(::waitpid(child, &status, 0) == child);
-    REQUIRE(WIFEXITED(status));
-    REQUIRE(WEXITSTATUS(status) == 0);
-    {
-        LocalStore recovered(root, packed, keys.storage, LocalStoreMode::authoritative, {});
-        CHECK(recovered.used() >= clean_used); // the dirty checkpoint's estimate
-        const auto c = pattern(48 * 1024, 152);
-        // Admitted whether or not the walk has finished yet.
-        REQUIRE(recovered.put_deferred(object_id(c), c).has_value());
-        REQUIRE(wait_until([&] { return recovered.scan_complete(); }, 5s));
-        REQUIRE(recovered.get(object_id(b)).has_value());
-        REQUIRE(recovered.get(object_id(c)).has_value());
-        CHECK(recovered.used() > clean_used);
-    }
-}
-
-MACHA_TEST("invariants", test_unclean_accounting_recovery_establishes_durable_baseline) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    const auto a = pattern(128 * 1024, 140);
-    const auto b = pattern(128 * 1024, 141);
-    uint64_t clean_used = 0;
-    {
-        LocalStore store(root, 64ULL * 1024 * 1024, keys.storage);
-        REQUIRE(wait_until([&] { return store.scan_complete(); }));
-        REQUIRE(store.put(object_id(a), a));
-        clean_used = store.used();
-    }
-
-    const auto child = ::fork();
-    REQUIRE(child >= 0);
-    if (child == 0) {
-        try {
-            LocalStore store(root, 64ULL * 1024 * 1024, keys.storage);
-            if (!store.scan_complete())
-                _exit(20);
-            const auto generation = store.put_deferred(object_id(b), b);
-            if (!generation.has_value())
-                _exit(21);
-            // Skip LocalStore teardown: an unclean process exit, OS still up.
-            _exit(0);
-        } catch (...) {
-            _exit(22);
-        }
-    }
-    int status = 0;
-    REQUIRE(::waitpid(child, &status, 0) == child);
-    REQUIRE(WIFEXITED(status));
-    REQUIRE(WEXITSTATUS(status) == 0);
-
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    {
-        auto domain = std::make_shared<DurabilityDomain>(1, root, 10ms);
-        LocalStore recovered(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                             domain);
-        REQUIRE(wait_until([&] { return recovered.scan_complete(); }, 5s));
-        CHECK(recovered.used() > clean_used);
-        REQUIRE(recovered.get(object_id(b)).has_value());
-    }
-    track_fsync = false;
-
-    // DIRTY accounting forces a tree reconciliation and one physical baseline
-    // before generation-zero existing objects can be used as durability proof.
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) >= 1);
-#else
-    std::cout << "[ARCH-REGRESSION] unclean accounting baseline check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_restart_durable_reaffirmation_requires_no_new_barrier) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    const auto bytes = pattern(128 * 1024, 142);
-    const auto id = object_id(bytes);
-    {
-        LocalStore store(root, 64ULL * 1024 * 1024, keys.storage);
-        REQUIRE(wait_until([&] { return store.scan_complete(); }));
-        REQUIRE(store.put(id, bytes));
-    }
-
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 100ms);
-    LocalStore reopened(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                        domain);
-    REQUIRE(reopened.scan_complete());
-
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    const auto generation = reopened.put_deferred(id, bytes);
-    REQUIRE(generation.has_value());
-    CHECK(*generation == 0);
-    reopened.durability_barrier(*generation);
-    track_fsync = false;
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 0);
-#else
-    std::cout << "[ARCH-REGRESSION] restart reaffirmation check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_authoritative_delete_is_lazy_durability) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    const auto bytes = pattern(128 * 1024, 143);
-    const auto id = object_id(bytes);
-    {
-        LocalStore store(root, 64ULL * 1024 * 1024, keys.storage);
-        REQUIRE(wait_until([&] { return store.scan_complete(); }));
-        REQUIRE(store.put(id, bytes));
-    }
-
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 100ms);
-    LocalStore reopened(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                        domain);
-    REQUIRE(reopened.scan_complete());
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    REQUIRE(reopened.remove(id));
-    track_fsync = false;
-
-    // The first mutation dirties derived accounting once. The unlink itself is
-    // intentionally not a synchronous durability event: losing it in a crash
-    // leaks unreachable garbage, never published media.
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 0);
-#else
-    std::cout << "[ARCH-REGRESSION] lazy deletion check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_local_store_barrier_remembers_complete_physical_cut) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 10ms);
-    LocalStore store(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                     domain);
-    REQUIRE(wait_until([&] { return store.scan_complete(); }));
-
-    const auto a = pattern(256 * 1024, 47);
-    const auto b = pattern(256 * 1024, 48);
-    const auto ga = store.put_deferred(object_id(a), a);
-    const auto gb = store.put_deferred(object_id(b), b);
-    REQUIRE(ga.has_value());
-    REQUIRE(gb.has_value());
-    REQUIRE(*gb > *ga);
-
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    store.durability_barrier(*ga);
-    track_fsync = false;
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-    CHECK(store.durable_generation() >= *gb);
-
-    const auto c = pattern(256 * 1024, 49);
-    const auto gc = store.put_deferred(object_id(c), c);
-    REQUIRE(gc.has_value());
-    REQUIRE(*gc > *gb);
-
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    store.durability_barrier(*gb);
-    track_fsync = false;
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 0);
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-
-    syncfs_calls = 0;
-    track_fsync = true;
-    store.durability_barrier(*gc);
-    track_fsync = false;
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-#else
-    std::cout << "[ARCH-REGRESSION] local generation cut check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_durability_domain_group_commits_independent_publications) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 120ms);
-    LocalStore store(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                     domain);
-    REQUIRE(wait_until([&] { return store.scan_complete(); }));
-
-    const auto a = pattern(256 * 1024, 50);
-    const auto ga = store.put_deferred(object_id(a), a);
-    REQUIRE(ga.has_value());
-
-    syncfs_calls = 0;
-    track_fsync = true;
-    auto first = std::async(std::launch::async, [&] { store.durability_barrier(*ga); });
-    std::this_thread::sleep_for(30ms);
-
-    const auto b = pattern(256 * 1024, 51);
-    const auto gb = store.put_deferred(object_id(b), b);
-    REQUIRE(gb.has_value());
-    auto second = std::async(std::launch::async, [&] { store.durability_barrier(*gb); });
-    std::this_thread::sleep_for(30ms);
-
-    const auto c = pattern(256 * 1024, 52);
-    const auto gc = store.put_deferred(object_id(c), c);
-    REQUIRE(gc.has_value());
-    auto third = std::async(std::launch::async, [&] { store.durability_barrier(*gc); });
-
-    first.get();
-    second.get();
-    third.get();
-    track_fsync = false;
-
-    // Three independent publication completions entered the same physical
-    // domain inside one scheduling window. Exactly one filesystem barrier must
-    // satisfy all three tickets.
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(domain->durable_generation() >= *gc);
-#else
-    std::cout << "[ARCH-REGRESSION] durability group-commit check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_storage_pool_tokens_name_physical_domain_and_backend_incarnation) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto disk_a = t.path() / "disk-a";
-    const auto disk_b = t.path() / "disk-b";
-    std::filesystem::create_directories(disk_a);
-    std::filesystem::create_directories(disk_b);
-    StoragePool pool(t.path() / "state", random_node_id(),
-                     {{disk_a, 64ULL * 1024 * 1024}, {disk_b, 64ULL * 1024 * 1024}}, keys.storage,
-                     100ms);
-    REQUIRE(wait_until([&] { return pool.online_backends() == 2; }));
-
-    std::optional<StoragePool::DurabilityToken> first;
-    std::optional<StoragePool::DurabilityToken> second;
-    for (uint8_t seed = 60; seed < 120 && !second; ++seed) {
-        const auto bytes = pattern(128 * 1024, seed);
-        const auto token = pool.put_deferred(object_id(bytes), bytes);
-        REQUIRE(token.has_value());
-        if (!first)
-            first = token;
-        else if (token->backend_instance != first->backend_instance)
-            second = token;
-    }
-    REQUIRE(first.has_value());
-    REQUIRE(second.has_value());
-    CHECK(first->domain == second->domain); // both configured paths are on TempDir's filesystem
-    CHECK(first->backend_instance != second->backend_instance);
-
-    syncfs_calls = 0;
-    track_fsync = true;
-    auto a = std::async(std::launch::async, [&] { pool.durability_barrier(*first); });
-    auto b = std::async(std::launch::async, [&] { pool.durability_barrier(*second); });
-    a.get();
-    b.get();
-    track_fsync = false;
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(pool.durability_covered(*first));
-    CHECK(pool.durability_covered(*second));
-#else
-    std::cout << "[ARCH-REGRESSION] storage-domain token check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_immediate_reaffirmation_flushes_provisional_generation) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    const auto root = t.path() / "objects";
-    auto domain = std::make_shared<DurabilityDomain>(1, root, 50ms);
-    LocalStore store(root, 64ULL * 1024 * 1024, keys.storage, LocalStoreMode::authoritative,
-                     domain);
-    REQUIRE(wait_until([&] { return store.scan_complete(); }));
-
-    const auto bytes = pattern(256 * 1024, 35);
-    const auto id = object_id(bytes);
-    REQUIRE(store.put_deferred(id, bytes).has_value());
-
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    REQUIRE(store.put(id, bytes));
-    track_fsync = false;
-
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-#else
-    std::cout << "[ARCH-REGRESSION] provisional reaffirmation check is Linux-only; skipped\n";
-#endif
-}
-
 // A burst of commits against peers that take their claims slowly: what is
 // owed is each commit's claim ids, bounded in bytes, not its snapshot. Past
 // the bound the oldest claims go; the newest head is still offered.
@@ -3144,50 +2791,6 @@ MACHA_TEST("invariants", test_publication_generation_barrier_precedes_metadata_c
 #endif
 }
 
-MACHA_TEST("invariants", test_persistent_cache_is_explicitly_ephemeral) {
-#if defined(__linux__)
-    TempDir t;
-    const auto keyfile = t.path() / "cluster.key";
-    write_key(keyfile);
-    const auto keys = load_cluster_keys(keyfile);
-    PersistentBlockCache cache({t.path() / "cache", 2, true}, keys.storage);
-
-    const auto a = pattern(64 * 1024, 41);
-    const auto b = pattern(64 * 1024, 42);
-    const auto c = pattern(64 * 1024, 43);
-    fsync_calls = 0;
-    syncfs_calls = 0;
-    track_fsync = true;
-    REQUIRE(cache.put(object_id(a), a));
-    REQUIRE(cache.put(object_id(b), b));
-    REQUIRE(cache.put(object_id(c), c));
-    track_fsync = false;
-
-    CHECK(cache.blocks() == 2);
-
-    // The cache reports hits, misses and evictions, not only occupancy.
-    {
-        const auto before = cache.stats();
-        CHECK(before.entries == 2);
-        // Three puts into a two-block cache: one eviction.
-        CHECK(before.evictions == 1);
-
-        CHECK(!cache.get(object_id(pattern(1024, 99))));
-        CHECK(cache.stats().misses == before.misses + 1);
-        CHECK(cache.stats().hits == before.hits);
-
-        // `c` was the last put, so it survived the eviction that took `a`.
-        REQUIRE(cache.get(object_id(c)));
-        CHECK(cache.stats().hits == before.hits + 1);
-        CHECK(cache.stats().misses == before.misses + 1);
-    }
-    CHECK(fsync_calls.load(std::memory_order_relaxed) == 0);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 0);
-#else
-    std::cout << "[ARCH-REGRESSION] cache fsync interception check is Linux-only; skipped\n";
-#endif
-}
-
 MACHA_TEST("invariants", test_control_plane_hint_admission_is_storage_durable) {
 #if defined(__linux__)
     TempDir t;
@@ -3200,230 +2803,6 @@ MACHA_TEST("invariants", test_control_plane_hint_admission_is_storage_durable) {
     CHECK(fsync_calls.load() >= 2);
 #else
     std::cout << "[ARCH-REGRESSION] fsync interception check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_deferred_object_barrier_rejects_stale_process_epoch) {
-    TestCluster cluster(ConfigProfile::isolated);
-    auto server_config = cluster.node_config("durability-epoch-server");
-    auto client_config = cluster.node_config("durability-epoch-client");
-    server_config.replication = client_config.replication = 1;
-    server_config.metadata_write_copies = client_config.metadata_write_copies = 1;
-    BareNode server(server_config, cluster.keys());
-    BareNode client(client_config, cluster.keys());
-    server.start();
-    client.start();
-    REQUIRE(server.wait_local_state_ready(10s));
-    REQUIRE(client.wait_local_state_ready(10s));
-
-    const auto bytes = pattern(64 * 1024, 46);
-    const auto id = object_id(bytes);
-    Writer request;
-    request.fixed(id.bytes);
-    request.bytes(bytes);
-    const Endpoint endpoint{"127.0.0.1", server_config.port};
-    auto placed = client.call(endpoint, MessageType::put_object_deferred, request.data(),
-                              FrameType::read_ahead, call_deadline::object_transfer);
-    REQUIRE(placed.message.type == MessageType::ok);
-    Reader placed_reply(placed.message.payload);
-    NodeId acknowledged_epoch{placed_reply.fixed<16>()};
-    const auto domain = placed_reply.u64();
-    const auto generation = placed_reply.u64();
-    const auto backend_instance = placed_reply.u64();
-    placed_reply.finish();
-    CHECK(acknowledged_epoch == server.durability_epoch());
-
-    auto barrier_payload = [&](const NodeId& epoch) {
-        Writer writer;
-        writer.fixed(epoch.bytes);
-        writer.u64(domain);
-        writer.u64(generation);
-        writer.u64(backend_instance);
-        return writer.take();
-    };
-
-    auto wrong_epoch = random_node_id();
-    while (wrong_epoch == acknowledged_epoch)
-        wrong_epoch = random_node_id();
-    auto stale = barrier_payload(wrong_epoch);
-    auto rejected = client.call(endpoint, MessageType::object_durability_barrier, stale,
-                                FrameType::read_ahead, call_deadline::object_transfer);
-    CHECK(rejected.message.type == MessageType::error);
-
-    auto current = barrier_payload(acknowledged_epoch);
-    auto durable = client.call(endpoint, MessageType::object_durability_barrier, current,
-                               FrameType::read_ahead, call_deadline::object_transfer);
-    CHECK(durable.message.type == MessageType::ok);
-    client.stop();
-    server.stop();
-}
-
-MACHA_TEST("invariants", test_rpc_durability_barrier_group_commits_independent_publications) {
-#if defined(__linux__)
-    TestCluster cluster(ConfigProfile::isolated);
-    auto server_config = cluster.node_config("durability-group-rpc-server");
-    auto client_config = cluster.node_config("durability-group-rpc-client");
-    server_config.replication = client_config.replication = 1;
-    server_config.metadata_write_copies = client_config.metadata_write_copies = 1;
-    // A window the three barriers below, 75 ms apart, all fall inside.
-    BareNode server(server_config, cluster.keys(), {}, 500ms);
-    BareNode client(client_config, cluster.keys());
-    server.start();
-    client.start();
-    REQUIRE(server.wait_local_state_ready(10s));
-    REQUIRE(client.wait_local_state_ready(10s));
-    const Endpoint endpoint{"127.0.0.1", server_config.port};
-
-    struct RemoteToken {
-        NodeId epoch{};
-        uint64_t domain{};
-        uint64_t generation{};
-        uint64_t backend_instance{};
-    };
-    auto defer = [&](uint8_t seed) {
-        const auto bytes = pattern(64 * 1024, seed);
-        Writer request;
-        request.fixed(object_id(bytes).bytes);
-        request.bytes(bytes);
-        auto reply = client.call(endpoint, MessageType::put_object_deferred, request.data(),
-                                 FrameType::read_ahead, call_deadline::object_transfer);
-        REQUIRE(reply.message.type == MessageType::ok);
-        Reader reader(reply.message.payload);
-        RemoteToken token;
-        token.epoch.bytes = reader.fixed<16>();
-        token.domain = reader.u64();
-        token.generation = reader.u64();
-        token.backend_instance = reader.u64();
-        reader.finish();
-        return token;
-    };
-    auto barrier = [&](const RemoteToken& token) {
-        Writer request;
-        request.fixed(token.epoch.bytes);
-        request.u64(token.domain);
-        request.u64(token.generation);
-        request.u64(token.backend_instance);
-        return client.call(endpoint, MessageType::object_durability_barrier, request.data(),
-                           FrameType::read_ahead, call_deadline::object_transfer);
-    };
-
-    const auto a = defer(53);
-    syncfs_calls = 0;
-    track_fsync = true;
-    auto first = std::async(std::launch::async, [&] { return barrier(a); });
-    std::this_thread::sleep_for(75ms);
-    const auto b = defer(54);
-    auto second = std::async(std::launch::async, [&] { return barrier(b); });
-    std::this_thread::sleep_for(75ms);
-    const auto c = defer(55);
-    auto third = std::async(std::launch::async, [&] { return barrier(c); });
-
-    REQUIRE(first.get().message.type == MessageType::ok);
-    REQUIRE(second.get().message.type == MessageType::ok);
-    REQUIRE(third.get().message.type == MessageType::ok);
-    track_fsync = false;
-
-    CHECK(a.epoch == b.epoch);
-    CHECK(b.epoch == c.epoch);
-    CHECK(a.domain == b.domain);
-    CHECK(b.domain == c.domain);
-    CHECK(a.backend_instance == b.backend_instance);
-    CHECK(b.backend_instance == c.backend_instance);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    client.stop();
-    server.stop();
-#else
-    std::cout << "[ARCH-REGRESSION] RPC group-commit check is Linux-only; skipped\n";
-#endif
-}
-
-MACHA_TEST("invariants", test_rpc_durability_barrier_reuses_already_covered_generation) {
-#if defined(__linux__)
-    TestCluster cluster(ConfigProfile::isolated);
-    auto server_config = cluster.node_config("durability-generation-rpc-server");
-    auto client_config = cluster.node_config("durability-generation-rpc-client");
-    server_config.replication = client_config.replication = 1;
-    server_config.metadata_write_copies = client_config.metadata_write_copies = 1;
-    BareNode server(server_config, cluster.keys(), {}, 500ms);
-    BareNode client(client_config, cluster.keys());
-    server.start();
-    client.start();
-    REQUIRE(server.wait_local_state_ready(10s));
-    REQUIRE(client.wait_local_state_ready(10s));
-    const Endpoint endpoint{"127.0.0.1", server_config.port};
-
-    struct RemoteToken {
-        NodeId epoch{};
-        uint64_t domain{};
-        uint64_t generation{};
-        uint64_t backend_instance{};
-    };
-    auto defer = [&](uint8_t seed) {
-        const auto bytes = pattern(64 * 1024, seed);
-        Writer request;
-        request.fixed(object_id(bytes).bytes);
-        request.bytes(bytes);
-        auto reply = client.call(endpoint, MessageType::put_object_deferred, request.data(),
-                                 FrameType::read_ahead, call_deadline::object_transfer);
-        REQUIRE(reply.message.type == MessageType::ok);
-        Reader reader(reply.message.payload);
-        RemoteToken token;
-        token.epoch.bytes = reader.fixed<16>();
-        token.domain = reader.u64();
-        token.generation = reader.u64();
-        token.backend_instance = reader.u64();
-        reader.finish();
-        return token;
-    };
-    auto barrier = [&](const RemoteToken& token) {
-        Writer request;
-        request.fixed(token.epoch.bytes);
-        request.u64(token.domain);
-        request.u64(token.generation);
-        request.u64(token.backend_instance);
-        return client.call(endpoint, MessageType::object_durability_barrier, request.data(),
-                           FrameType::read_ahead, call_deadline::object_transfer);
-    };
-
-    const auto a = defer(56);
-    const auto b = defer(57);
-    REQUIRE(a.epoch == b.epoch);
-    REQUIRE(a.domain == b.domain);
-    REQUIRE(a.backend_instance == b.backend_instance);
-    REQUIRE(b.generation > a.generation);
-
-    syncfs_calls = 0;
-    track_fsync = true;
-    auto first = barrier(a);
-    track_fsync = false;
-    REQUIRE(first.message.type == MessageType::ok);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-
-    // The physical cut for a covered b as well. Make the domain dirty again
-    // with c; waiting for b must not flush this newer generation.
-    const auto c = defer(58);
-    REQUIRE(c.epoch == a.epoch);
-    REQUIRE(c.domain == a.domain);
-    REQUIRE(c.backend_instance == a.backend_instance);
-    REQUIRE(c.generation > b.generation);
-
-    syncfs_calls = 0;
-    track_fsync = true;
-    auto covered = barrier(b);
-    track_fsync = false;
-    REQUIRE(covered.message.type == MessageType::ok);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 0);
-
-    syncfs_calls = 0;
-    track_fsync = true;
-    auto latest = barrier(c);
-    track_fsync = false;
-    REQUIRE(latest.message.type == MessageType::ok);
-    CHECK(syncfs_calls.load(std::memory_order_relaxed) == 1);
-    client.stop();
-    server.stop();
-#else
-    std::cout << "[ARCH-REGRESSION] RPC generation reuse check is Linux-only; skipped\n";
 #endif
 }
 

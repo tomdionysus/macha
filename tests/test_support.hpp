@@ -3,13 +3,12 @@
 
 #include "catalogue/catalogue.hpp"
 #include "cluster/call_deadline.hpp"
-#include "cluster/distributed_store.hpp"
+#include "cluster/store_node.hpp"
 #include "config.hpp"
 #include "crypto.hpp"
 #include "errno_text.hpp"
 #include "filesystem/filesystem.hpp"
 #include "fuse/fuse_frontend.hpp"
-#include "ledger/retention_ledger.hpp"
 #include "metadata/metadata_manager.hpp"
 #include "metadata/namespace_control_store.hpp"
 #include "metadata/namespace_tree.hpp"
@@ -17,6 +16,8 @@
 #include "supervised.hpp"
 #include "test_framework.hpp"
 #include "types.hpp"
+
+#include <dannan/identity/key_custody.h>
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -257,6 +258,29 @@ inline void write_key(const std::filesystem::path& path) {
     REQUIRE(out.good());
 }
 
+// Key custody for a test node, made as an operator makes it: the root sealed in the state
+// directory and handed back as the systemd credential `macha-custody`, read from a
+// directory beside the state. The store keeps its ledgers under the node-local key custody
+// derives, so a node without custody cannot open its store. Kept across restarts.
+inline void give_custody(Config& c) {
+    const auto credentials =
+        c.state_path.parent_path() / (c.state_path.filename().string() + ".credentials");
+    std::filesystem::create_directories(c.state_path);
+    std::filesystem::create_directories(credentials);
+    c.custody.credential = "macha-custody";
+    c.custody.credentials_directory = credentials;
+    if (dannan::identity::KeyCustody::exists(c.state_path))
+        return;
+    const auto root = dannan::identity::KeyCustody::create(
+        c.state_path,
+        dannan::identity::KeySource::systemd_credential("macha-custody", credentials));
+    REQUIRE(root.has_value());
+    std::ofstream out(credentials / "macha-custody", std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(root->reveal().data()),
+              static_cast<std::streamsize>(root->size()));
+    REQUIRE(out.good());
+}
+
 inline Config config_for(const std::filesystem::path& path, const std::filesystem::path& key,
                          uint16_t port, std::vector<Endpoint> bootstrap = {},
                          ConfigProfile profile = ConfigProfile::functional) {
@@ -308,6 +332,7 @@ inline Config config_for(const std::filesystem::path& path, const std::filesyste
         c.torrent.enabled = false;
         c.heartbeat = 50ms;
     }
+    give_custody(c);
     return c;
 }
 
@@ -415,15 +440,12 @@ inline bool capacities_known(const std::vector<NodeInfo>& active, size_t count) 
 
 // The root parts a NodeRuntime takes, built before it (a base is built first).
 struct BareNodeResources {
-    StorageLock state_lock;
-    NodeIdentity identity;
     RecoveryProgress progress;
     MessageRoutes routes;
     LocalState::StageHook stage_hook;
     NodeBooks books;
-    BareNodeResources(const Config& config, ClusterKeys keys, LocalState::StageHook hook)
-        : state_lock(config.state_path), identity(config.state_path, std::move(keys)),
-          stage_hook(std::move(hook)), books(config) {}
+    BareNodeResources(const Config& config, LocalState::StageHook hook)
+        : stage_hook(std::move(hook)), books(config) {}
 };
 
 // A NodeRuntime with the root parts it takes, owned as Service owns them: the
@@ -438,11 +460,19 @@ class BareNode : public BareNodeResources, public NodeRuntime {
 
     BareNode(Config config, ClusterKeys keys, NodeRuntime::StartupStageHook hook = {},
              std::chrono::milliseconds durability_batch_window = test_durability_window)
-        : BareNodeResources(config, keys, hook),
-          NodeRuntime(std::move(config), identity, progress, books.transcode_rates, routes,
-                      books.events, std::move(hook)),
-          resources(NodeRuntime::config(), books, node().memory()),
-          durability_batch_window_(durability_batch_window) {}
+        : BareNodeResources(config, hook),
+          NodeRuntime(std::move(config), std::move(keys), progress, books.transcode_rates, routes,
+                      std::move(hook)),
+          resources(books, node().memory(), events()),
+          durability_batch_window_(durability_batch_window) {
+        // The node holds the state path's lock from here.
+        books.transcode_rates.open();
+        auto options = store_node_options(NodeRuntime::config(), NodeRuntime::keys(),
+                                          hosts_extents(), durability_batch_window_);
+        options.startup_stage = stage_hook;
+        store_node_ =
+            std::make_unique<dagda::Node>(node(), std::move(options), dagda::Node::OpenLater{});
+    }
     ~BareNode() {
         stop();
     }
@@ -456,9 +486,13 @@ class BareNode : public BareNodeResources, public NodeRuntime {
         recovery_ = std::jthread([this](std::stop_token stop) {
             run_supervised_once("cluster-state-recovery", [this, stop] {
                 try {
-                    local_ = std::make_unique<LocalServices>(config(), identity, progress,
-                                                             stage_hook, stop, *this, resources,
-                                                             routes, durability_batch_window_);
+                    store_node_->open_store();
+                    follow_hosts_extents([server = &store_node_->server()](bool hosts) {
+                        server->set_hosts_extents(hosts);
+                    });
+                    local_ = std::make_unique<LocalServices>(config(), identity(), progress,
+                                                             stage_hook, stop, *this,
+                                                             store_node_->context(), routes);
                 } catch (const std::exception&) {
                     // Cancelled, or recorded in `progress`.
                     return;
@@ -475,14 +509,19 @@ class BareNode : public BareNodeResources, public NodeRuntime {
         if (recovery_.joinable())
             recovery_.request_stop();
     }
+    // As Service stops: the recovery thread, which may be opening the store node, ends
+    // first; then the store node; then the node beneath it.
     void stop() {
         resources.stop();
         accounts_.stop();
-        NodeRuntime::stop();
         if (recovery_.joinable()) {
             recovery_.request_stop();
+            NodeRuntime::request_stop();
             recovery_.join();
         }
+        follow_hosts_extents({});
+        store_node_->stop();
+        NodeRuntime::stop();
     }
 
     Accounts& accounts() {
@@ -500,38 +539,44 @@ class BareNode : public BareNodeResources, public NodeRuntime {
     void propagate_session(const AuthSession& session) {
         accounts_.propagate_session(session);
     }
-    bool apply_user(const UserRecord& user) {
-        return accounts_.apply_user(user);
-    }
     void propagate_users() {
         accounts_.propagate_users();
     }
     LocalState& local_state() {
         return local("local state").state();
     }
+    // The store, through the contract Macha's code calls.
+    dagda::Context& store_context() {
+        return store_node_->context();
+    }
+    // Its parts, for a fixture that places objects directly.
+    dagda::Node& store_node() {
+        return *store_node_;
+    }
     MetadataServer& metadata_server() {
         return local("metadata replica").metadata();
     }
-    StoragePool& local_store() {
-        return local("data storage").state().data();
+    // The store node's parts, once its store is open (before recovery
+    // completes).
+    auto& local_store() {
+        (void)local("data storage");
+        return store_node_->data();
     }
-    LocalStore& control_store() {
-        return local("control storage").state().control();
+    auto& control_store() {
+        (void)local("control storage");
+        return store_node_->control();
     }
-    PersistentBlockCache& block_cache() {
-        return local("persistent cache").state().cache();
+    auto& block_cache() {
+        (void)local("persistent cache");
+        return store_node_->cache();
     }
-    ClaimStore& claims() {
-        return local("retention state").state().retention();
+    auto& claims() {
+        (void)local("retention state");
+        return store_node_->claims();
     }
-    // The ledger over this node's stores, built on first use.
-    ObjectLedger& ledger() {
-        auto& state = local("the ledger's stores").state();
-        std::lock_guard lock(ledger_mutex_);
-        if (!ledger_)
-            ledger_ =
-                std::make_unique<RetentionLedger>(state.retention(), state.data(), state.control());
-        return *ledger_;
+    auto& ledger() {
+        (void)local("the ledger's stores");
+        return store_node_->ledger();
     }
     MetadataReplica& metadata_replica() {
         return local("metadata replica").state().replica();
@@ -551,36 +596,27 @@ class BareNode : public BareNodeResources, public NodeRuntime {
     }
 
     std::chrono::milliseconds durability_batch_window_;
-    Accounts accounts_{config(), identity, *this, resources.events, routes};
+    Accounts accounts_{config(), identity(), *this, routes};
     // Declared in this order so the recovery thread goes before what it built.
+    std::unique_ptr<dagda::Node> store_node_;
     std::unique_ptr<LocalServices> local_;
     std::jthread recovery_;
-    std::mutex ledger_mutex_;
-    std::unique_ptr<RetentionLedger> ledger_;
 };
 
-// A DistributedStore over a bare node's own parts, built as Service builds
-// one: what a MetadataManager the test constructs keeps its namespace tree in.
-inline std::unique_ptr<DistributedStore> distributed_store_for(BareNode& node) {
-    return std::make_unique<DistributedStore>(node, node.local_state(), node.resources.activity,
-                                              node.resources.data, node.resources.memory,
-                                              node.resources.events);
-}
-
 // `snapshot` with `delta` applied to its namespace tree, the new nodes written
-// to `control`: a head built outside any manager, such as a
+// to `store`'s control store: a head built outside any manager, such as a
 // sibling or another author's history.
-inline MetadataSnapshot with_namespace_delta(MetadataSnapshot snapshot, LocalStore& control,
-                                             DistributedStore& store, const MetadataDelta& delta) {
-    auto nodes = ControlNamespaceNodeStore::for_commit(control, store);
+inline MetadataSnapshot with_namespace_delta(MetadataSnapshot snapshot, dagda::Context& store,
+                                             const MetadataDelta& delta) {
+    auto nodes = ControlNamespaceNodeStore::for_commit(store);
     snapshot.namespace_root = apply_delta_to_namespace_tree(*snapshot.namespace_root, nodes, delta);
     return snapshot;
 }
 
-// Whether `snapshot`'s namespace holds `path`, read through `control`.
-inline bool namespace_holds(const MetadataSnapshot& snapshot, LocalStore& control,
-                            DistributedStore& store, std::string_view path) {
-    const auto nodes = ControlNamespaceNodeStore::for_reading(control, store);
+// Whether `snapshot`'s namespace holds `path`, read through `store`.
+inline bool namespace_holds(const MetadataSnapshot& snapshot, dagda::Context& store,
+                            std::string_view path) {
+    const auto nodes = ControlNamespaceNodeStore::for_reading(store);
     return namespace_entry(snapshot, &nodes, path).has_value();
 }
 
@@ -590,7 +626,6 @@ class TestNode {
     ClusterKeys keys_;
     Config config_;
     std::unique_ptr<BareNode> node_;
-    std::unique_ptr<DistributedStore> store_;
     std::function<void(const MetadataPublicationContext&)> publication_guard_;
     std::function<MetadataPublicationClaims(const MetadataPublicationContext&)> publication_claims_;
     std::function<void(const NodeId&, uint64_t, const MetadataPublicationClaims&)> peer_retention_;
@@ -668,12 +703,9 @@ class TestNode {
         REQUIRE(node_);
         REQUIRE(started_);
         REQUIRE(node_->wait_local_state_ready(std::chrono::seconds{10}));
-        if (!store_) {
-            store_ = std::make_unique<DistributedStore>(
-                *node_, node_->local_state(), node_->resources.activity, node_->resources.data,
-                node_->resources.memory, node_->resources.events);
+        if (!metadata_) {
             metadata_ = std::make_unique<MetadataManager>(
-                *node_, node_->local_state(), node_->metadata_server(), *store_,
+                *node_, node_->local_state(), node_->metadata_server(), node_->store_context(),
                 MetadataPublicationRetention{[this](const MetadataPublicationContext& context) {
                                                  if (publication_guard_)
                                                      publication_guard_(context);
@@ -688,7 +720,8 @@ class TestNode {
                                              }});
             filesystem_ = std::make_unique<FileSystem>(
                 node_->config(), node_->node_id(), node_->membership(), node_->local_state(),
-                node_->metadata_server(), *store_, *metadata_, node_->resources.memory);
+                node_->metadata_server(), node_->store_context(), node_->store_node().references(),
+                *metadata_, node_->resources.memory);
         }
         return *node_;
     }
@@ -705,10 +738,6 @@ class TestNode {
     NodeResources& resources() {
         REQUIRE(node_);
         return node_->resources;
-    }
-    DistributedStore& store() {
-        REQUIRE(store_);
-        return *store_;
     }
     MetadataManager& metadata() {
         REQUIRE(metadata_);

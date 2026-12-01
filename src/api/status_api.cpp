@@ -71,6 +71,13 @@ void merge_membership(PersistedNodeStatus& out, const NodeInfo& member) {
     out.metadata_generation = std::max(out.metadata_generation, member.metadata_generation);
 }
 
+// Within 5% of its limit: the store refuses a put it has no room for, and every
+// metadata write on that node with it.
+bool control_storage_full(const NodeTelemetry& telemetry) {
+    const auto capacity = telemetry.control_storage_capacity;
+    return capacity && telemetry.control_storage_used >= capacity - capacity / 20;
+}
+
 Json bytes_pair(uint64_t used, uint64_t capacity) {
     return Json::Object{{"available", true},
                         {"capacity_bytes", capacity},
@@ -262,6 +269,13 @@ Json node_json(const NodeId& id, const PersistedNodeStatus& durable, const NodeI
                                 : (member ? member->seen_unix_ms : durable.observed_unix_ms));
     node["live_age_ms"] = live ? Json(live_age_ms) : Json(nullptr);
     node["version"] = live ? live->version : durable.version;
+    // The libraries the node runs, from its telemetry only: null when it has none, or a
+    // node that does not report them.
+    const auto library = [&](const std::string NodeTelemetry::* field) {
+        return live && !(live->*field).empty() ? Json(live->*field) : Json(nullptr);
+    };
+    node["dannan_version"] = library(&NodeTelemetry::dannan_version);
+    node["dagda_version"] = library(&NodeTelemetry::dagda_version);
     // The operator's display name for the node; null when it has none.
     {
         const auto& name = live ? live->node_name : durable.node_name;
@@ -316,6 +330,12 @@ Json node_json(const NodeId& id, const PersistedNodeStatus& durable, const NodeI
     node["storage_backends_online"] =
         telemetry_available ? Json(static_cast<uint64_t>(effective.storage_backends_online))
                             : Json(nullptr);
+    // The control store (metadata objects) against its limit, from fresh telemetry only:
+    // a full one refuses every metadata write on that node.
+    node["control_storage"] =
+        live && !stale && live->control_storage_capacity
+            ? bytes_pair(live->control_storage_used, live->control_storage_capacity)
+            : unavailable_bytes();
 
     Json::Array roles;
     if (storage_capacity_for_roles)
@@ -479,11 +499,11 @@ std::optional<NodeId> parse_node_id(std::string_view text) {
 
 } // namespace
 
-ClusterStatusService::ClusterStatusService(NodeRuntime& node, Accounts& accounts,
-                                           const ActivityClocks& activity,
-                                           const DataResourceArbiter& data_resources,
-                                           const RetainedMemoryLedger& retained_memory)
-    : node_(node), accounts_(accounts), activity_(activity), data_resources_(data_resources),
+ClusterStatusService::ClusterStatusService(
+    NodeRuntime& node, Accounts& accounts,
+    std::function<std::chrono::milliseconds()> viewer_idle_for,
+    const RetainedMemoryLedger& retained_memory)
+    : node_(node), accounts_(accounts), viewer_idle_for_(std::move(viewer_idle_for)),
       retained_memory_(retained_memory) {}
 
 ClusterStatusService::~ClusterStatusService() {
@@ -517,7 +537,7 @@ void ClusterStatusService::persist_local_status() {
     // lock or enter publication CAS. The small durable write (with its fsync) is
     // deferred while viewer-critical work is active.
     constexpr auto idle_before_persist = std::chrono::seconds(30);
-    if (activity_.idle_for(WorkClass::viewer) < idle_before_persist)
+    if (viewer_idle_for_() < idle_before_persist)
         return;
     node_.telemetry().persist();
     accounts_.sessions().persist();
@@ -625,6 +645,7 @@ HttpResponse ClusterStatusService::status_response(const StatusSources& sources,
     size_t inbound_incapable_nodes = 0, known_hosting_nodes = 0, online_hosting_nodes = 0;
     size_t online_capable_hosting_nodes = 0;
     bool online_node_recovering = false;
+    size_t control_storage_full_nodes = 0;
     const auto local_resolution = node_.inbound_resolution();
     Json::Array nodes;
     for (const auto& [id, durable] : known) {
@@ -715,6 +736,8 @@ HttpResponse ClusterStatusService::status_response(const StatusSources& sources,
             // telemetry can lag it; this signal surfaces remote peers' recovery only.
             if (id != node_.node_id() && current && !stale && current->phase != NodePhase::ready)
                 online_node_recovering = true;
+            if (current && !stale && control_storage_full(*current))
+                ++control_storage_full_nodes;
         }
         nodes.push_back(node_json(id, durable, member, current, age, online, stale, false,
                                   telemetry_available, metadata_replica, identity_reset,
@@ -770,6 +793,12 @@ HttpResponse ClusterStatusService::status_response(const StatusSources& sources,
     if (online_node_recovering) {
         escalate(health, HealthSeverity::degraded);
         conditions.emplace_back("one or more online nodes are still recovering");
+    }
+    if (control_storage_full_nodes) {
+        escalate(health, HealthSeverity::degraded);
+        conditions.emplace_back(std::to_string(control_storage_full_nodes) + " node" +
+                                (control_storage_full_nodes == 1 ? "'s" : "s'") +
+                                " control storage is nearly full");
     }
     if (online_capacity < known_capacity) {
         escalate(health, HealthSeverity::degraded);
@@ -1024,16 +1053,22 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
     transport_diagnostics["canonical_connections"] = transport.canonical_connections;
     diagnostics["rpc_transport"] = std::move(transport_diagnostics);
 
-    const auto data_resource = data_resources_.stats();
+    // The store node's DATA admission; its foreground class is the viewer's. The
+    // keys are 0.94.2's: until the store is open the figures read zero, where
+    // 0.94.2's own arbiter had them from the process's start. The intent is an
+    // `available` key saying so once Macha's functional fidelity on the store node is
+    // shown; until then the API does not move.
+    const auto* credit = sources.store_node ? sources.store_node->credit() : nullptr;
+    const auto data_resource = credit ? credit->stats() : dagda::store::DataResourceStats{};
     Json::Object data_resource_diagnostics;
     data_resource_diagnostics["capacity_bytes"] = data_resource.capacity_bytes;
-    data_resource_diagnostics["viewer_reserve_bytes"] = data_resource.viewer_reserve_bytes;
+    data_resource_diagnostics["viewer_reserve_bytes"] = data_resource.foreground_reserve_bytes;
     data_resource_diagnostics["used_bytes"] = data_resource.used_bytes;
     data_resource_diagnostics["peak_used_bytes"] = data_resource.peak_used_bytes;
-    data_resource_diagnostics["viewer_admissions"] = data_resource.viewer_admissions;
+    data_resource_diagnostics["viewer_admissions"] = data_resource.foreground_admissions;
     data_resource_diagnostics["loader_admissions"] = data_resource.loader_admissions;
     data_resource_diagnostics["speculative_admissions"] = data_resource.speculative_admissions;
-    data_resource_diagnostics["viewer_waits"] = data_resource.viewer_waits;
+    data_resource_diagnostics["viewer_waits"] = data_resource.foreground_waits;
     data_resource_diagnostics["loader_waits"] = data_resource.loader_waits;
     data_resource_diagnostics["speculative_waits"] = data_resource.speculative_waits;
     // Background effort ceiling (maintenance.background_concurrency) and use.
@@ -1095,9 +1130,9 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
 
     Json::Object data_store_diagnostics;
     data_store_diagnostics["available"] = false;
-    if (sources.local) {
+    if (sources.store_node) {
         try {
-            const auto data_store = sources.local->data().diagnostics();
+            const auto data_store = sources.store_node->data().diagnostics();
             data_store_diagnostics["available"] = true;
             data_store_diagnostics["loose_reaffirmation_fast_paths"] =
                 data_store.loose_reaffirmation_fast_paths;
@@ -1278,6 +1313,8 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
             filesystem_diagnostics["inode_count"] = values.inode_count;
             filesystem_diagnostics["peak_inode_count"] = values.peak_inode_count;
             filesystem_diagnostics["reclaimed_inode_count"] = values.reclaimed_inode_count;
+            filesystem_diagnostics["extent_lists_loaded"] = values.extent_lists_loaded;
+            filesystem_diagnostics["extent_lists_released"] = values.extent_lists_released;
         } catch (const std::exception& error) {
             Log::debug("status filesystem diagnostics unavailable: " + std::string(error.what()));
         }
@@ -1310,9 +1347,14 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
     // read back: a failing disk.
     Json::Object repair_diagnostics;
     repair_diagnostics["available"] = false;
-    if (sources.store) {
+    // Once services are ready, as 0.94.2 showed it, though the store node has the
+    // figures from local recovery.
+    if (sources.store_node && sources.metadata) {
         try {
-            const auto values = sources.store->repair_diagnostics();
+            auto& node = *sources.store_node;
+            const auto values = node.store().repair_diagnostics();
+            const auto gates_seen = node.repair().gates();
+            const auto prompt_stats = node.store().prompt_replication_stats();
             repair_diagnostics["available"] = true;
             repair_diagnostics["unsourceable_objects"] = values.pull_unsourceable;
             repair_diagnostics["local_unreadable_objects"] = values.local_unreadable;
@@ -1325,41 +1367,45 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
             // what this node lacks.
             repair_diagnostics["push_examined"] = values.push_examined;
             repair_diagnostics["pull_examined"] = values.pull_examined;
+            // 0.94.2's keys only. The intent is to add Dagda's offer_bytes (the
+            // offers' own bytes, paid by the credit, moving no object) and in_flight
+            // (transfers started, not yet landed) once Macha's functional fidelity on
+            // the store node is shown; until then the API does not move.
             repair_diagnostics["bytes_transferred"] = values.bytes_transferred;
             repair_diagnostics["passes_completed"] = values.passes_completed;
             repair_diagnostics["push_phase_complete"] = values.push_phase_complete;
             Json::Object gates;
-            gates["ran"] = values.gate_ran;
-            gates["share"] = values.gate_share;
-            gates["quiescent"] = values.gate_quiescent;
-            gates["credit"] = values.gate_credit;
+            gates["ran"] = gates_seen.ran;
+            gates["share"] = gates_seen.share;
+            gates["quiescent"] = gates_seen.quiescent;
+            gates["credit"] = gates_seen.credit;
             repair_diagnostics["pass_gates"] = std::move(gates);
-            repair_diagnostics["last_credit_bytes"] = values.last_credit_bytes;
+            repair_diagnostics["last_credit_bytes"] = gates_seen.last_credit_bytes;
             // Repair under a higher class takes turns on a weighted share,
             // so one pass's gate does not say whether it is being held back:
             // the classes active at the latest pass do.
             Json::Array paced_by;
-            if (values.last_gate) {
-                if (values.paced_by & DistributedStore::paced_by_viewer)
+            if (gates_seen.last) {
+                if (gates_seen.paced_by & dagda::store::paced_by_foreground)
                     paced_by.emplace_back("viewer");
-                if (values.paced_by & DistributedStore::paced_by_loader)
+                if (gates_seen.paced_by & dagda::store::paced_by_loader)
                     paced_by.emplace_back("loader");
-                if (values.paced_by & DistributedStore::paced_by_peer_viewer)
+                if (gates_seen.paced_by & dagda::store::paced_by_peer_foreground)
                     paced_by.emplace_back("peer_viewer");
             }
             const char* pace = "unknown";
             if (!paced_by.empty()) {
                 pace = "paced";
-            } else if (values.last_gate) {
-                switch (*values.last_gate) {
-                case DistributedStore::RepairGate::ran:
-                case DistributedStore::RepairGate::share:
+            } else if (gates_seen.last) {
+                switch (*gates_seen.last) {
+                case dagda::store::RepairGate::ran:
+                case dagda::store::RepairGate::share:
                     pace = "running";
                     break;
-                case DistributedStore::RepairGate::quiescent:
+                case dagda::store::RepairGate::quiescent:
                     pace = "settling";
                     break;
-                case DistributedStore::RepairGate::credit:
+                case dagda::store::RepairGate::credit:
                     pace = "awaiting_credit";
                     break;
                 }
@@ -1368,11 +1414,11 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
             repair_diagnostics["paced_by"] = std::move(paced_by);
             // The quick second copy of each new object.
             Json::Object prompt;
-            prompt["queued"] = values.prompt_queued;
-            prompt["copies"] = values.prompt_copies;
-            prompt["failures"] = values.prompt_failures;
-            prompt["skipped_no_room"] = values.prompt_skipped_no_room;
-            prompt["dropped"] = values.prompt_dropped;
+            prompt["queued"] = prompt_stats.queued;
+            prompt["copies"] = prompt_stats.copies;
+            prompt["failures"] = prompt_stats.failures;
+            prompt["skipped_no_room"] = prompt_stats.skipped_no_room;
+            prompt["dropped"] = prompt_stats.dropped;
             diagnostics["prompt_replication"] = std::move(prompt);
         } catch (const std::exception& error) {
             Log::debug("status repair diagnostics unavailable: " + std::string(error.what()));

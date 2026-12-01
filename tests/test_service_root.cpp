@@ -85,9 +85,14 @@ MACHA_TEST("service_root", test_a_service_never_started_stops_in_order_once) {
     auto config = cluster.node_config("never-started");
     enable_api(config);
     Lifecycle lifecycle;
-    const std::vector<std::string> expected{
-        "stop catalogue-http", "request_stop status", "request_stop catalogue-http",
-        "request_stop node",   "stop status",         "stop node"};
+    const std::vector<std::string> expected{"close routes",
+                                            "stop catalogue-http",
+                                            "stop store",
+                                            "request_stop status",
+                                            "request_stop catalogue-http",
+                                            "request_stop node",
+                                            "stop status",
+                                            "stop node"};
     {
         Service service(config, cluster.keys(), test_durability_window, {}, {}, {},
                         lifecycle.instruments());
@@ -533,8 +538,8 @@ MACHA_TEST("service_root", test_an_api_request_is_viewer_work_and_a_viewer_prese
     Service service(config, cluster.keys(), test_durability_window);
     service.start();
     REQUIRE(wait_metadata_writable(service));
-    auto& activity = service.resources().activity;
-    const auto viewer_idle = [&] { return activity.idle_for(WorkClass::viewer); };
+    auto& activity = service.store_context().activity();
+    const auto viewer_idle = [&] { return activity.idle_for(WorkClass::foreground); };
 
     // Refused for want of a session: nobody is present.
     const auto before = viewer_idle();

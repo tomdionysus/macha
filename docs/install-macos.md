@@ -12,10 +12,11 @@ Install Apple's command-line developer tools first:
 xcode-select --install
 ```
 
-Macha requires CMake 3.20 or later, a C++20 compiler, OpenSSL, libcurl,
+Macha requires CMake 3.24 or later (Dannan's and Dagda's floor), a C++20 compiler, OpenSSL, libcurl,
 zlib, yaml-cpp, Boost 1.83 or later (Asio) and FFmpeg 6 or later development
-libraries, and [Dannan](https://github.com/tomdionysus/dannan) 0.5.3, the
-cluster transport, built and installed first. zlib comes with the macOS SDK.
+libraries, [Dannan](https://github.com/tomdionysus/dannan) 0.12.4, the cluster
+transport, and [Dagda](https://github.com/tomdionysus/dagda) 0.5.0, the store,
+built and installed first. zlib comes with the macOS SDK.
 macFUSE supplies the mounted filesystem, and libtorrent-rasterbar 2.0 or later
 enables BitTorrent acquisition. UPnP port mapping is Dannan's and needs
 nothing extra.
@@ -45,14 +46,19 @@ brew install --cask macfuse
 prefix on both `/usr/local` Intel installations and `/opt/homebrew` Apple
 Silicon installations; it does not need to be force-linked.
 
-Build and install Dannan 0.5.3 from its tag, then configure and build Macha
-as your normal user, naming Dannan's prefix:
+Build and install Dannan 0.12.4 and then Dagda 0.5.0 from their tags, then
+configure and build Macha as your normal user:
 
 ```bash
-git clone --branch 0.5.3 https://github.com/tomdionysus/dannan.git
+git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /usr/local
+
+git clone --branch 0.5.0 https://github.com/tomdionysus/dagda.git
+cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release
+cmake --build dagda/build --parallel
+sudo cmake --install dagda/build --prefix /usr/local
 
 cmake -S . -B build-homebrew \
   -DCMAKE_BUILD_TYPE=Release \
@@ -83,11 +89,17 @@ system location. MacPorts installs FFmpeg 7's pkg-config files below its
 versioned `libexec` directory, so expose that directory while configuring:
 
 ```bash
-git clone --branch 0.5.3 https://github.com/tomdionysus/dannan.git
+git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="/opt/local/libexec/boost/1.88;/opt/local"
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /opt/local
+
+git clone --branch 0.5.0 https://github.com/tomdionysus/dagda.git
+cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="/opt/local/libexec/boost/1.88;/opt/local"
+cmake --build dagda/build --parallel
+sudo cmake --install dagda/build --prefix /opt/local
 
 export PKG_CONFIG_PATH="/opt/local/libexec/ffmpeg7/lib/pkgconfig:/opt/local/lib/pkgconfig:/opt/local/share/pkgconfig"
 cmake -S . -B build-macports \
@@ -120,7 +132,7 @@ tools (`macha-users`, `macha-recover`, `macha-metadata-dump`,
 `macha-metadata-repair`) beside it,
 `libmacha_core.dylib` under `/usr/local/lib/macha`, the FUSE and BitTorrent
 plugins that were built under `/usr/local/lib/macha/plugins`, and the
-configuration at `/usr/local/etc/macha/macha.yaml`. The library and plugin
+configuration at `/usr/local/etc/macha/config.yaml`. The library and plugin
 directory are part of the installation: an upgrade that copies only the
 executable leaves it running against the old core, or without its plugins.
 For the MacPorts build:
@@ -130,21 +142,46 @@ sudo cmake --install build-macports
 ```
 
 That installation uses the same layout under `/opt/local`, with
-`/opt/local/bin/macha` and `/opt/local/etc/macha/macha.yaml`. The installer
+`/opt/local/bin/macha` and `/opt/local/etc/macha/config.yaml`. The installer
 prints the exact paths and preserves an existing configuration during
 reinstall or upgrade.
 
-Edit the installed `macha.yaml` for this node. Set its advertised address,
+Edit the installed `config.yaml` for this node. Set its advertised address,
 storage paths, capacities and bootstrap peers (on the first node of a new
 cluster, remove the sample `bootstrap` list, since only a node with no
 bootstrap peers founds the cluster). Every node uses the same secret
 cluster-key file: create it once on the first node
 (`umask 077 && openssl rand -hex 32 > macha.key`) and copy it to the others.
-Create `state_path` as an empty directory and create nothing inside it; Macha
-creates the metadata store, cache, spool and mount directories. Create each
-DATA backend `path` as an empty directory, normally a subdirectory of the
-disk's volume: a non-empty directory without Macha's marker is refused. See
-[Configuration](configuration.md) for the complete schema.
+Create `state_path` as an empty directory and create nothing inside it but key
+custody (below); Macha creates the metadata store, cache, spool and mount
+directories. Create each DATA backend `path` as an empty directory, normally a
+subdirectory of the disk's volume: a non-empty directory without the store's
+backend marker is refused. See [Configuration](configuration.md) for the
+complete schema.
+
+Every node needs its own key custody, made once before its first start with
+Dannan's `dannan-custody`. macOS has no systemd credentials, so the root is
+kept in a file named after the credential, in a directory only root can read,
+which `custody.credentials_directory` names. That file holds the root in
+clear; keep the disk encrypted (FileVault) and back the file up off the node
+with `<state_path>/identity/custody`. For the Homebrew layout:
+
+```bash
+sudo mkdir -p -m 700 /usr/local/etc/macha/credentials
+sudo sh -c 'umask 077 && dannan-custody init --state /var/lib/macha \
+  --credential macha-custody > /usr/local/etc/macha/credentials/macha-custody'
+sudo dannan-custody show --state /var/lib/macha --credential macha-custody \
+  --credentials-dir /usr/local/etc/macha/credentials
+```
+
+```yaml
+custody:
+  credential: macha-custody
+  credentials_directory: /usr/local/etc/macha/credentials
+```
+
+A node without custody does not start; see
+[Key custody](configuration.md#key-custody).
 
 ## Run interactively
 
@@ -154,13 +191,13 @@ requires root privileges, depending on the macFUSE configuration:
 Homebrew installation:
 
 ```bash
-sudo /usr/local/bin/macha --config /usr/local/etc/macha/macha.yaml
+sudo /usr/local/bin/macha --config /usr/local/etc/macha/config.yaml
 ```
 
 MacPorts installation:
 
 ```bash
-sudo /opt/local/bin/macha --config /opt/local/etc/macha/macha.yaml
+sudo /opt/local/bin/macha --config /opt/local/etc/macha/config.yaml
 ```
 
 Verify that the node is serving (the sample configuration binds the API to
@@ -203,17 +240,20 @@ sudo launchctl bootout system /Library/LaunchDaemons/macha.plist
 
 Reconfigure and rebuild as your normal user, run the tests, then repeat the
 appropriate `sudo cmake --install` command. Restart the launchd service if it
-is in use.
+is in use. When a release moves to a new Dannan or Dagda version, build and
+install those first; a release that changes the on-disk layout says so in the
+[CHANGELOG](../CHANGELOG.md), and a store in an earlier layout is refused
+until `dagda-migrate` has converted it.
 
 To remove the installed programs, libraries, plugins, `macha.yaml.example`
-and documentation while preserving `macha.yaml` and runtime data:
+and documentation while preserving `config.yaml` and runtime data:
 
 ```bash
 sudo cmake --build build-homebrew --target uninstall
 ```
 
 Use `build-macports` instead when that was the selected build. Unload and
-remove a launchd plist separately if you installed one. `macha.yaml`, keys,
+remove a launchd plist separately if you installed one. `config.yaml`, keys,
 state, cache, spool, mounts and media data are intentionally retained.
 
 ## Package references

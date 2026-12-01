@@ -153,17 +153,18 @@ Each item is an [ingest job](#the-ingest-job-object) without `files` and without
 
 ### Actions
 
-`POST /api/v1/ingest/jobs/{id}/{action}`, where `action` is `pause`, `resume`, `cancel` or `clear`. No body.
+`POST /api/v1/ingest/jobs/{id}/{action}`, where `action` is `pause`, `resume`, `cancel` or `clear`. No body, except that `clear` takes an optional `{"source": "keep"}` or `{"source": "delete"}` (see [What clear and cancel delete](#what-clear-and-cancel-delete)).
 
 - `pause`, `resume` and `cancel` answer `200` with the job as it now stands on the node that owns it, including `node_id`. That is the owning node's own answer, not a guess by the node that relayed it.
-- `clear` removes the job and answers `200` with `{"status": "ok", "cleared": true}`.
+- `clear` removes the job and answers `200` with `{"status": "ok", "cleared": true}`. It is refused with `409 failed_files_present` when it would delete an owned source with files that failed to import, unless the body says `keep` or `delete`.
 - A pause or cancel accepted while the job's worker is busy stands over whatever the worker then meets, a failure included: the job stays `paused` or `cancelled` and the failure is logged on its node.
 
 | status | code | when |
 |---|---|---|
 | 404 | `not_found` | the action is not one of the four, or no reachable node has the job |
 | 409 | `invalid_state` | the job exists but the action is not allowed in its state (see the table below) |
-| 400 | `bad_request` | the action failed on this node, for example a source it was told to delete could not be removed |
+| 409 | `failed_files_present` | `clear` would delete the job's owned source with files that failed to import; `failed_files` names them |
+| 400 | `bad_request` | the action failed on this node, for example a source it was told to delete could not be removed, or `source` is not `keep` or `delete` |
 | 503 | `node_unreachable` | the owning node cannot be reached |
 
 ### One file of a job
@@ -265,9 +266,13 @@ Each `catalogue.items` entry:
 | `error_code`, `error` | string or null | why this file failed |
 | `catalogue_item_ids` | array of strings | catalogue items the file became |
 
+A track goes to `/Music/<Artist>/<Album>/`, from its tags. A track whose tags name no artist or no album goes under `Unknown Artist` or `Unknown Album`; the catalogue reads those folders back as naming nothing, and matches such a track by its own recording rather than by a release of that name.
+
 Destinations are compared ignoring case: a folder that already exists under another spelling is reused as spelt (a lowercase release goes into `/Movies/The Lunarian (2015)/`, not a new `/Movies/the lunarian (2015)/`), and a file whose name differs from one already there only by case gets a ` (2)` suffix like any other collision.
 
-A file probing as a film, in a folder of extras under a title with episodes, is an extra of that series. A title is the outermost folder of the source with episodes under it (the source itself only when it holds one series), and its series is the one most of those episodes belong to. The file goes under the series' folder, keeping the folders it has below the title: `<Show>/Featurettes/Season 2/Deleted Scenes.mkv` goes to `/TV/Show/Featurettes/Season 2/Deleted Scenes.mkv`. A folder of extras is one whose name has the word `featurette`, `featurettes`, `extra`, `extras` or `bonus`, or is exactly `behind the scenes`, `deleted scenes`, `interviews`, `trailers` or `shorts`, in any case. A film's extras, and those of a title with no episodes, are planned like any other film.
+A file probing as a film, in a folder of extras under a title with episodes, is an extra of that series. A title is the outermost folder of the source with episodes under it (the source itself only when it holds one series), and its series is the one most of those episodes belong to. The file goes under the series' folder, keeping the folders it has below the title: `<Show>/Featurettes/Season 2/Deleted Scenes.mkv` goes to `/TV/Show/Featurettes/Season 2/Deleted Scenes.mkv`. A folder of extras is one whose name has the word `featurette`, `featurettes`, `extra`, `extras` or `bonus`, or is exactly `behind the scenes`, `deleted scenes`, `interviews`, `trailers` or `shorts`, in any case. An extra is never a film of its own, and is not sent to the catalogue. With no series of its import to claim it, it goes under the title the folder above its extras folder names, keeping its folders from the extras folder down: under the folder of a film of the same import in that title folder (`A Film (2015)/Featurettes/Making Of.mkv` goes to `/Movies/A Film (2015)/Featurettes/Making Of.mkv`); else under a show the library already has by that folder's name, read as a series (`Some Show (2018)/Extras/Interview.mkv`, imported alone, goes to `/TV/Some Show/Extras/Interview.mkv`; an import of the Extras folder itself is read the same way); else under that name read as a film (`/Movies/<Title (Year)>/...`). A file in a folder of extras is never taken for an episode, whatever numbers its name carries (`Featurettes/Season 2 - Episode 1 Breakdown.mkv`).
+
+An episode is named by `S01E02` (also `S01 - E02` and `S1.E2`), `1x02`, or `Season 1 Episode 02`. The series is the name before those numbers, without a running number in front (`10 - Some Show S2e02` is Some Show); with no name before them, it is the folder's name, without a bundle description (`Some Show - The Complete Collection (1990-2007)` is Some Show).
 
 Each `files` entry: `index` (its position, which per-file actions name), `state` (`queued`, `importing`, `paused`, `completed`, `skipped`, `cancelled` or `failed`), `source_path`, `destination_path` (strings), `size`, `copied` (integers), `completed`, `skipped`, `catalogue_candidate` (bools), `error_code`, `error` (strings, null unless `failed`). A file that is not a catalogue candidate (a sidecar, or an extra of a series) is imported but not sent to the catalogue.
 
@@ -346,6 +351,16 @@ An error belonging to one file fails that file, with these on its `error_code`, 
 ### What clear and cancel delete
 
 `clear` always removes the job's partial files and its catalogue hints. It deletes the source only when `delete_source_on_clear` is true **and** the job is `completed` or its source is owned. For an external (operator's) source it deletes only the files the job actually imported, then any directories under the submitted path that this left empty; files it did not recognise are left in place.
+
+**An owned source is never deleted with files that failed to import unless the request says so.** A `clear` that would delete one, because `delete_source_on_clear` is true, answers `409 failed_files_present` instead and changes nothing:
+
+```json
+{"status": "failed_files_present",
+ "error": {"code": "failed_files_present", "message": "..."},
+ "failed_files": [{"index": 1, "source_path": "...", "error_code": "destination_conflict", "error": "..."}]}
+```
+
+`index` is the file's place in the job's `files`. The client asks the person and clears again with a body: `{"source": "keep"}` removes the job and leaves the source, `{"source": "delete"}` removes both. Either answer also overrides `delete_source_on_clear` for any other clear; `delete` still never deletes an external source of a job that did not complete.
 
 `cancel` removes partial files. For an owned source it also deletes the source when `ingest.cleanup.delete_owned_source_on_cancel` is true. An external source is never deleted by `cancel`.
 
@@ -679,6 +694,8 @@ A failure before handover (`torrent_error`, `torrent_fault`, `ingest_submit_fail
 The payload is moved into the staging area's `.trash` at once and deleted in the background, so the request returns promptly however large the payload; it counts against `ingest.staging_limit` until it is gone.
 
 `clear` on a linked job clears the linked ingest, which deletes the payload under the ingest rules (it is an owned source, so `ingest.cleanup.delete_owned_source_on_clear` decides). On a job with no ingest, `clear` deletes the payload when `ingest.cleanup.delete_owned_source_on_clear` is true.
+
+A torrent `clear` asks as an ingest `clear` does: when its linked ingest has files that failed to import and would lose its payload, it answers `409 failed_files_present` with the same `failed_files`, and the client clears again with `{"source": "keep"}` or `{"source": "delete"}`. The answer is recorded with the clear and the owning node applies it. When the answering node cannot see the linked ingest's files (its node is unreachable), the clear is recorded without an answer, and the owner then keeps the payload of an ingest with failed files and logs it.
 
 ## Cluster-wide behaviour
 

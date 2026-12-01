@@ -259,6 +259,8 @@ void parse_maintenance(const ConfigNode& root, Config& c) {
     if (m["garbage_grace_ms"])
         c.maintenance.garbage_grace =
             milliseconds(m["garbage_grace_ms"], "maintenance.garbage_grace_ms");
+    if (m["collect_garbage"])
+        c.maintenance.collect_garbage = m["collect_garbage"].as<bool>();
     if (m["busy_bandwidth_fraction"])
         c.maintenance.busy_bandwidth_fraction =
             parse_fraction(m["busy_bandwidth_fraction"], "busy_bandwidth_fraction");
@@ -889,6 +891,28 @@ void parse_web(const ConfigNode& root, Config& c) {
         throw std::runtime_error("web.index must be a file name inside web.root");
 }
 
+#ifndef MACHA_PACKAGED_WEB_ROOT
+#error "MACHA_PACKAGED_WEB_ROOT is set on config.cpp by CMakeLists.txt"
+#endif
+
+void apply_web_root_default(Config& c) {
+    apply_packaged_web_root(c.web, MACHA_PACKAGED_WEB_ROOT);
+}
+
+void parse_custody(const ConfigNode& root, Config& c) {
+    auto custody = root["custody"];
+    if (!custody)
+        return;
+    if (custody["credential"])
+        c.custody.credential = custody["credential"].as<std::string>();
+    if (custody["credentials_directory"])
+        c.custody.credentials_directory = custody["credentials_directory"].as<std::string>();
+    if (c.custody.credential.empty())
+        throw std::runtime_error("custody.credential must name the credential");
+    if (c.custody.credential.find('/') != std::string::npos)
+        throw std::runtime_error("custody.credential must be a credential name, not a path");
+}
+
 void parse_session(const ConfigNode& root, Config& c) {
     auto session = root["session"];
     if (!session)
@@ -1071,6 +1095,8 @@ Config load_yaml_config(const std::filesystem::path& path) {
     parse_runtime(root, c);
     parse_session(root, c);
     parse_web(root, c);
+    apply_web_root_default(c);
+    parse_custody(root, c);
 
     if (auto bootstrap = root["bootstrap"]) {
         if (!bootstrap.IsSequence())
