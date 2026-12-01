@@ -63,6 +63,22 @@ hold the old-to-new maps.
    Dagda's caught-up signal (its `TODO/2026-12-01-caught-up.md` on `feature/caught-up`, a later minor release) is
    for Macha's formation and FUSE initial-namespace waits: with no peer holding the space it answers
    `caught_up: true` with `peers_compared: 0`, so Macha reads the count to tell "no peers" from caught up.
+   **0.98.0, remux never silently transcoded** (the maintainer, 2026-12-01, raised by Core): an unusable keyframe
+   index refuses a remux on create, PATCH and the cached-plan path with `422 remux_unavailable`, reason
+   `unusable_keyframe_index`, scope request, node_healthy true, alternative_may_succeed true; the planner's H.264
+   fallback (`media_engine.cpp`, the VOD planner) and `allow_video_transcode_fallback` are removed. Core told; the
+   other clients with the 0.98.0 notice.
+   **0.98.0, sessions renew** (the maintainer, 2026-12-01, via Tizen: "The session should refresh on one device,
+   until logged out, or the max session trip happens (min monthly, think its configurable)"). `PATCH
+   /api/v1/session` with the bearer renews the caller's own session (same token): `expires_unix_ms = min(now +
+   session.ttl_ms, created + session.max_lifetime_ms)`, replicated to every node as a mint is. Answers `200
+   {"status": "ok", "expires_unix_ms", "renewable_until_unix_ms"}`; a revoked, signed-out or expired token is
+   `401` as today. `session.ttl_ms` (30 days, the renewal window) replaces `anonymous_ttl_ms` (read as the old
+   name once, with a warning); `session.max_lifetime_ms` (default 90 days, at least 30) is the absolute cap.
+   Sign-out and revoke stay final. The mint (`POST /api/v1/session`) also answers `renewable_until_unix_ms`
+   (the `_unix_ms` convention; the mint already sends `expires_unix_ms`). Core schedules the renewal (core
+   `e3edfa9`, unpushed: renews at the lesser of a day and half the window, walks past 404/405); Core and Tizen
+   told the contract; confirm to Core when 0.98.0 is built.
 3. **Skip intro and credits, phase 2:** done and green on `feature/skip-segments-fingerprints` (`6b5084fe`); ships
    in the release after 0.97.0, once it has run on a node.
 4. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).

@@ -45,5 +45,8 @@ MountpointPreparation guard_covered_mountpoint(const std::filesystem::path& moun
                                                bool fail_closed);
 // Result of the most recent prepare_fuse_mountpoint() in this process.
 const MountpointPreparation& fuse_mountpoint_preparation();
+// Sets or clears the covered directory's immutable flag (CAP_LINUX_IMMUTABLE); empty on success,
+// else why not. A user's mount goes through fusermount3, which needs the directory writable.
+std::string set_mountpoint_immutable(const std::filesystem::path& mount_path, bool immutable);
 
 } // namespace macha

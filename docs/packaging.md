@@ -23,9 +23,15 @@ It depends on `libdannan0.12` (0.12.4 or later, below 0.13) and `libdagda0.5.0` 
 
 ## Installing
 
+From the tomcully.com apt repository, which also carries Dannan's and Dagda's packages:
+
 ```bash
-sudo apt install ./macha_0.97.0_arm64.deb
+sudo curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+sudo apt update
+sudo apt install macha
 ```
+
+A package built here installs the same way: `sudo apt install ./macha_<version>_arm64.deb`.
 
 The postinst makes the `macha` user and leaves the service disabled. Before enabling it: set the
 node up in `/etc/macha/config.yaml`, give `macha` its DATA, ingest and mount paths, and seal its key
@@ -40,10 +46,16 @@ A node installed before the package keeps its configuration in `/etc/macha/macha
 root under `/usr/local`. The package moves `macha.yaml` to `config.yaml` once (the packaged example is
 left as `config.yaml.dpkg-dist`). The rest is the operator's, one node at a time:
 
-1. Stop `macha`; remove the old `/usr/local` install by its manifest only.
-2. Install the package; `systemd-sysusers` has made `macha`.
-3. `chown -R macha:macha` the state path, each DATA backend path, the mount point, the ingest paths
-   and the crash directory; make the cluster key readable by group `macha`.
+1. Stop `macha`; remove the old `/usr/local` install by its manifest only (for a tarball install,
+   the tarball's own file list). Fetch the package first (`apt-get install --download-only macha`)
+   to keep the node's downtime short.
+2. Install the package; `systemd-sysusers` has made `macha`. If the old unit was enabled, the
+   package starts the new one at once; it fails until step 3 is done, harmlessly.
+3. `chown -R macha:macha` the state path, the cache path, each DATA backend path, the FUSE spool, the
+   mount point, the ingest staging path and the crash directory, and give `macha` the directory
+   holding `fuse.operation_journal_path` (the journal is created and replaced there). Make every
+   secret the configuration names (`key_file`, a provider's `token_file`) readable by group `macha`
+   (`chgrp macha`, mode `0640`). Ingest source roots only need to be readable.
 4. If the node's custody credential is not named `macha-custody`, keep its `LoadCredentialEncrypted=`
    drop-in ([Key custody](configuration.md#key-custody)).
 5. Add `user_allow_other` to `/etc/fuse.conf` when `fuse.allow_other` is on.
