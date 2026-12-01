@@ -1,5 +1,10 @@
 # Installing Macha on Linux
 
+On Debian 13 the simplest install is the `macha` package from the tomcully.com
+apt repository, which brings Dannan and Dagda with it; [Packaging](packaging.md)
+says how, and how a node set up by hand moves to it. The configuration and key
+custody below apply to it the same way.
+
 This guide builds the Macha server, FUSE filesystem, media support and
 BitTorrent acquisition from source, then installs the supplied
 systemd service.
@@ -123,8 +128,9 @@ Both are shared libraries, so the installed Macha needs them under
 `/usr/local` at run time as well as at build time. Dannan's install includes
 `dannan-custody`, which makes every node's key custody (below); Dagda's
 includes `dagda-migrate`, which converts a store in an earlier layout. On
-Debian 13 Dannan is also packaged in the tomcully.com apt repository; see
-[its README](https://github.com/tomdionysus/dannan#install-and-link).
+Debian 13 both are packaged in the tomcully.com apt repository (`libdannan-dev`,
+`libdagda-dev`, `dannan-tools`); see
+[Dannan's README](https://github.com/tomdionysus/dannan#install-and-link).
 
 ## Build and test
 

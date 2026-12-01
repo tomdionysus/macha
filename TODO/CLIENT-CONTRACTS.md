@@ -25,7 +25,9 @@ error_code, error}]` when the clear would delete an owned source (a torrent payl
 import. The client asks the person and clears again with `{"source": "keep"}` or `{"source": "delete"}`; any other
 `source` is `400 bad_request`. A client that clears without a body sees the 409 only for such jobs.
 **Sent 2026-12-01 to Core and Android TV** (with 0.95.3/0.95.4's node fields to Android TV, and the held envelope
-as notice only); Tizen, web and the phone client were not running, so they are still to be told. **Android TV's
+as notice only), **and to Tizen** later that day with its segments questions answered (title time; a test media id
+once a node runs 0.97.0; whether the container's start time is subtracted is to be confirmed on a real file); web
+and the phone client were not running, so they are still to be told. **Android TV's
 answer (2026-12-01):** nothing breaks; every call but the `server/info` probe goes through core, which handles the
 joining node's 401 (any node's acceptance wins); it has no clear screens and uses neither segments nor `/profile`.
 It reads no field from an error body, so the envelope now waits only on web and the phone client (and Core's

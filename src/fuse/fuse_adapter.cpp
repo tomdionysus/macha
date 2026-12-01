@@ -594,7 +594,28 @@ class LibfuseMountDriver final : public FuseMountDriver {
             fuse_opt_free_args(&args);
             return {false, "fuse_new failed for " + mount};
         }
+        // A user's mount goes through the setuid fusermount3, which refuses a mountpoint the user
+        // cannot write, and the immutable flag refuses its owner too. It is lifted for the mount,
+        // which then covers the directory, and set again once the mount is gone. Root mounts
+        // directly and keeps it.
+        const bool lift_immutable = ::geteuid() != 0 && fuse_mountpoint_preparation().immutable;
+        if (lift_immutable) {
+            if (auto error = set_mountpoint_immutable(context.mount_path, false); !error.empty()) {
+                fuse_destroy(instance);
+                fuse_opt_free_args(&args);
+                return {false, "cannot lift the immutable flag on " + mount +
+                                   " for fusermount3: " + error};
+            }
+        }
+        const auto relock = [&] {
+            if (!lift_immutable || probe_macha_mountpoint(mount).state != MountTableState::missing)
+                return;
+            if (auto error = set_mountpoint_immutable(context.mount_path, true); !error.empty())
+                Log::warn("FUSE mountpoint cannot be made immutable again path=" + mount +
+                          " error=" + error);
+        };
         if (fuse_mount(instance, mount.c_str()) != 0) {
+            relock();
             fuse_destroy(instance);
             fuse_opt_free_args(&args);
             return {false, "fuse_mount failed for " + mount};
@@ -602,6 +623,7 @@ class LibfuseMountDriver final : public FuseMountDriver {
 
         if (mount_guard && !mount_guard->protect()) {
             fuse_unmount(instance);
+            relock();
             fuse_destroy(instance);
             fuse_opt_free_args(&args);
             return {false, "fail-closed mountpoint protection could not be installed for " + mount};
@@ -702,6 +724,7 @@ class LibfuseMountDriver final : public FuseMountDriver {
             }
             instance_ = nullptr;
         }
+        relock();
 
         if (mount_guard)
             mount_guard->restore_on_exit(!unexpected_mount_loss.load());

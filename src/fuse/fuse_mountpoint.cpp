@@ -148,6 +148,29 @@ MountpointPreparation guard_covered_mountpoint(const std::filesystem::path& moun
     return out;
 }
 
+std::string set_mountpoint_immutable(const std::filesystem::path& mount_path, bool immutable) {
+#if defined(__linux__)
+    const int fd = ::open(mount_path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return std::string(errno_text(errno));
+    std::string error;
+    int flags = 0;
+    if (::ioctl(fd, FS_IOC_GETFLAGS, &flags) != 0) {
+        error = errno_text(errno);
+    } else if (((flags & FS_IMMUTABLE_FL) != 0) != immutable) {
+        flags = immutable ? (flags | FS_IMMUTABLE_FL) : (flags & ~FS_IMMUTABLE_FL);
+        if (::ioctl(fd, FS_IOC_SETFLAGS, &flags) != 0)
+            error = errno_text(errno);
+    }
+    ::close(fd);
+    return error;
+#else
+    (void)mount_path;
+    (void)immutable;
+    return {};
+#endif
+}
+
 void prepare_fuse_mountpoint(const std::filesystem::path& mount_path, const FuseConfig& config) {
     recover_stale_mount(mount_path.string(), config);
     // While unmounted, writes into the covered directory fill the host disk

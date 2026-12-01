@@ -1,5 +1,15 @@
 # Current release
 
+## 0.97.1: the packaged node mounts FUSE
+
+- FUSE: a node running as the `macha` user (the package) mounts. Macha keeps the mountpoint immutable
+  while nothing is mounted there, and a user's mount goes through the setuid `fusermount3`, which refuses a
+  directory the user cannot write; the flag is now lifted for the mount and set again once it is gone. A
+  node running as root mounts directly and keeps it throughout, as before.
+- Install from the tomcully.com apt repository: `apt install macha` brings Dannan and Dagda
+  ([Packaging](docs/packaging.md)). Moving a node from a tarball install now names every path the `macha`
+  user needs, the FUSE journal's directory and the configured secrets among them.
+
 ## 0.97.0: a Debian package; paused players resume; on Dannan 0.12.4 and Dagda 0.5.0
 
 - API: a clear that would delete an owned source (a torrent payload) while some of its files failed to import is

@@ -16,6 +16,10 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -1103,6 +1107,38 @@ MACHA_TEST("foundations", test_fuse_mountpoint_preflight_counts_stray_entries) {
     std::ofstream(covered / "stray.mkv") << "not in macha";
     std::filesystem::create_directory(covered / "Movies");
     CHECK(guard_covered_mountpoint(covered, false).stray_entries == 2);
+}
+
+// The immutable flag is lifted for a user's fusermount3 mount and set again after it: setting
+// and clearing are idempotent, and each is what a read of the flag then shows.
+MACHA_TEST("foundations", test_fuse_mountpoint_immutable_flag_sets_and_clears) {
+#if defined(__linux__)
+    TempDir temp;
+    const auto covered = temp.path() / "mnt";
+    std::filesystem::create_directory(covered);
+    const auto immutable = [&] {
+        const int fd = ::open(covered.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        int flags = 0;
+        const bool ok = fd >= 0 && ::ioctl(fd, FS_IOC_GETFLAGS, &flags) == 0;
+        if (fd >= 0)
+            ::close(fd);
+        return ok && (flags & FS_IMMUTABLE_FL) != 0;
+    };
+    const auto set = set_mountpoint_immutable(covered, true);
+    if (!set.empty()) {
+        // Without CAP_LINUX_IMMUTABLE, or on a filesystem without the flag, it says why.
+        CHECK(!immutable());
+        return;
+    }
+    CHECK(immutable());
+    CHECK(set_mountpoint_immutable(covered, true).empty());
+    CHECK(immutable());
+    CHECK(set_mountpoint_immutable(covered, false).empty());
+    CHECK(!immutable());
+    CHECK(set_mountpoint_immutable(covered, false).empty());
+    std::ofstream(covered / "writable") << "the flag is clear";
+    CHECK(std::filesystem::exists(covered / "writable"));
+#endif
 }
 
 MACHA_TEST("foundations", test_fuse_mountpoint_preflight_refuses_unrelated_filesystem) {
