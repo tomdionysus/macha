@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "acquisition/clear_source.hpp"
 #include "catalogue/catalogue_hints.hpp"
 #include "config.hpp"
 #include "filesystem/filesystem.hpp"
@@ -137,11 +138,23 @@ struct ClusterIngestJob {
 
 std::string ingest_file_state_name(const IngestJob&, size_t index);
 
+// A file a clear would delete the source of although it failed to import.
+struct IngestFailedFile {
+    size_t index{};
+    std::string source_path;
+    std::string error_code;
+    std::string error;
+};
+Json ingest_failed_files_json(const std::vector<IngestFailedFile>&);
+std::vector<IngestFailedFile> parse_ingest_failed_files(const Json&);
+
 struct IngestActionResult {
     bool exists{};
     bool changed{};
     // The job's node could not be reached.
     bool unreachable{};
+    // A clear refused: its owned source would go with these failed files.
+    std::vector<IngestFailedFile> failed_files;
     std::optional<ClusterIngestJob> updated;
 };
 
@@ -185,7 +198,6 @@ class StagingArea {
     bool contains(const std::filesystem::path&) const;
     bool reserve(std::string owner, uint64_t bytes);
     void release(std::string_view owner);
-    uint64_t reservation(std::string_view owner) const;
     StagingStatus status() const;
 
     // Deletes a staging payload without waiting: renames it into `.trash`
@@ -274,15 +286,26 @@ class IngestManager {
     void refresh_progress(IngestJob&, uint64_t sample_bytes = 0,
                           std::chrono::steady_clock::duration sample_time = {});
     void refresh_catalogue_jobs();
+    // A job with no hints in the queue (its hints lost or cleared) submits them again.
     void enqueue_catalogue_hints(IngestJob&);
+    // A landed file's hint, before the file is recorded complete: a submit that throws
+    // leaves the file to be finished again.
+    void submit_file_hint(const IngestJob&, const IngestFileProgress&);
     void cleanup_source(const IngestJob&);
     // `kind`, when a destination is chosen, is what the file probed as.
     std::string choose_destination(const std::filesystem::path&, uint64_t, MediaProbeKind& kind);
+    // Where a file in an extras folder goes when no series in its import claims
+    // it: under the title the folder above the extras folder names. A film of the
+    // same import in that folder, by its destination folder; else a show the
+    // library already has; else that folder's name read as a film. Nothing if
+    // the file is in no extras folder.
+    std::optional<std::string>
+    title_extra_destination(const std::filesystem::path& root, const std::filesystem::path& source,
+                            const std::map<std::filesystem::path, std::string>& film_folders);
     std::string with_existing_case(const std::string& destination);
     bool exists_ignoring_case(const std::string& path);
     bool allowed_external_source(const std::filesystem::path&) const;
     void ensure_namespace_parents(std::string_view path);
-    bool should_pause_or_cancel(const IngestJob&) const;
     void set_blocked(IngestJob&, std::string code, std::string message);
     void cleanup_partials(const IngestJob&);
     // Removes a file's partial from the namespace; it starts again from zero.
@@ -322,7 +345,17 @@ class IngestManager {
     // ingest lock; set once, cleared before the listener goes away.
     void set_resume_listener(std::function<void(std::string_view)>);
     bool cancel(std::string_view id);
-    bool clear(std::string_view id);
+    // Removes a terminal job. `failed_files` non-empty: refused, because the
+    // job's owned source would be deleted with files that failed to import and
+    // the request did not say `keep` or `remove`.
+    struct ClearOutcome {
+        bool cleared{};
+        std::vector<IngestFailedFile> failed_files;
+    };
+    ClearOutcome clear(std::string_view id, ClearSource source);
+    bool clear(std::string_view id) {
+        return clear(id, ClearSource::as_configured).cleared;
+    }
     // One file of a job, by its index in `files`: `pause_file`, `resume_file`
     // or `cancel_file`. `exists` false: no such job or file.
     struct FileActionResult {

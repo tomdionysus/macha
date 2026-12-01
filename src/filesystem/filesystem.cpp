@@ -3,12 +3,11 @@
 #include "contract/stopping.hpp"
 #include "errno_text.hpp"
 
-#include "cluster/placement.hpp"
+#include "cluster/call_deadline.hpp"
 #include "codec.hpp"
 #include "crypto.hpp"
 #include "filesystem/hydration.hpp"
 #include "filesystem/macos_unicode.hpp"
-#include "ledger/reference_counts.hpp"
 #include "log.hpp"
 #include "metadata/namespace_control_store.hpp"
 #include <algorithm>
@@ -81,9 +80,9 @@ uint64_t fd_size(int fd) {
 }
 
 } // namespace
-ReadHandle::ReadHandle(DistributedStore& s, FsEntry e, PlaybackTracker* playback, std::string path,
+ReadHandle::ReadHandle(dagda::Context& c, FsEntry e, PlaybackTracker* playback, std::string path,
                        FrameType frame_type)
-    : s_(s), e_(std::move(e)), playback_(playback), frame_type_(frame_type) {
+    : c_(c), e_(std::move(e)), playback_(playback), frame_type_(frame_type) {
     if (playback_)
         playback_session_ = playback_->open(std::move(path), e_);
     if (Log::enabled(LogLevel::all))
@@ -106,14 +105,8 @@ ReadHandle::~ReadHandle() {
         playback_->close(playback_session_);
 }
 
-void ReadHandle::promote(FrameType requested) noexcept {
-    auto current = frame_type_.load(std::memory_order_relaxed);
-    while (frame_type_priority(requested) < frame_type_priority(current) &&
-           !frame_type_.compare_exchange_weak(current, requested, std::memory_order_relaxed)) {
-    }
-}
-
-const Bytes& ReadHandle::extent(size_t i, Clock::time_point deadline, std::atomic_bool* cancelled) {
+const Bytes& ReadHandle::extent(size_t i, Clock::time_point deadline,
+                                const std::shared_ptr<std::atomic_bool>& cancelled) {
     if (cached_index_ == i) {
         if (Log::enabled(LogLevel::all))
             Log::trace("DIAG read-extent cache-hit ptr=" +
@@ -128,16 +121,31 @@ const Bytes& ReadHandle::extent(size_t i, Clock::time_point deadline, std::atomi
     cached_extent_.reset();
     cached_index_ = static_cast<size_t>(-1);
     auto started = Clock::now();
-    auto data =
-        s_.get_shared(x.id, i, frame_type_.load(std::memory_order_relaxed), deadline, cancelled);
-    if (!data) {
-        if (cancelled && cancelled->load())
-            fail(ECANCELED, "extent read cancelled");
-        if (deadline != Clock::time_point{} && Clock::now() >= deadline)
+    dagda::store::ReadOptions options;
+    options.frame = frame_type_.load(std::memory_order_relaxed);
+    options.stripe = i;
+    options.cancelled = cancelled;
+    if (deadline != Clock::time_point{}) {
+        if (started >= deadline)
             fail(ETIMEDOUT, "extent read timed out");
+        options.deadline =
+            std::max(std::chrono::milliseconds(1),
+                     std::chrono::duration_cast<std::chrono::milliseconds>(deadline - started));
+    }
+    auto result = c_.objects().read(x.id, options);
+    switch (result.end) {
+    case dagda::store::ReadEnd::served:
+        break;
+    case dagda::store::ReadEnd::cancelled:
+        fail(ECANCELED, "extent read cancelled");
+    case dagda::store::ReadEnd::timed_out:
+        fail(ETIMEDOUT, "extent read timed out");
+    case dagda::store::ReadEnd::not_found:
+    case dagda::store::ReadEnd::unavailable:
         fail(EIO, "extent unavailable");
     }
-    if (data->bytes.size() != x.length)
+    auto data = std::move(result.object);
+    if (!data || data->bytes.size() != x.length)
         fail(EIO, "extent corrupt");
 
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
@@ -154,7 +162,7 @@ const Bytes& ReadHandle::extent(size_t i, Clock::time_point deadline, std::atomi
 }
 
 size_t ReadHandle::read(uint64_t off, std::span<uint8_t> out, Clock::time_point deadline,
-                        std::atomic_bool* cancelled) {
+                        const std::shared_ptr<std::atomic_bool>& cancelled) {
     Lock g(m_);
     if (off >= e_.size || out.empty())
         return 0;
@@ -184,12 +192,9 @@ size_t ReadHandle::read(uint64_t off, std::span<uint8_t> out, Clock::time_point 
     last_ = off + done;
     if (done) {
         const auto frame_type = frame_type_.load(std::memory_order_relaxed);
-        if (frame_type == FrameType::foreground)
-            s_.foreground_activity(done);
-        else if (frame_type == FrameType::read_ahead)
-            s_.interactive_activity(done);
-        else if (frame_type == FrameType::loader)
-            s_.loader_activity(done);
+        if (frame_type == FrameType::foreground || frame_type == FrameType::read_ahead ||
+            frame_type == FrameType::loader)
+            c_.activity().note(frame_type, done);
     }
     if (seq && done && playback_ && playback_session_ && last_extent != static_cast<size_t>(-1))
         playback_->progress(playback_session_, last_extent);
@@ -200,7 +205,7 @@ WriteHandle::WriteHandle(FileSystem& f, std::string p, FsEntry b, bool trunc, bo
                          WriteDurability durability, uint64_t publication_pipeline_bytes,
                          DataWorkContext work_context)
     : fs_(f), path_(std::move(p)), base_(std::move(b)), expected_(base_.version), sequential_(true),
-      cache_puts_(cache_puts), durability_(durability), work_context_(work_context),
+      cache_puts_(cache_puts), durability_(durability), work_context_(std::move(work_context)),
       publication_pipeline_bytes_(publication_pipeline_bytes), logical_(trunc ? 0 : base_.size),
       staged_(trunc ? 0 : base_.size),
       diagnostic_id_(next_write_handle_diagnostic_id.fetch_add(1, std::memory_order_relaxed)) {
@@ -374,20 +379,14 @@ std::chrono::milliseconds WriteHandle::flush() {
         peak_pending_extents_ = std::max(peak_pending_extents_, pending_extents_.size());
         return waited;
     }
-    ObjectId id;
-    try {
-        if (durability_ == WriteDurability::publication_generation)
-            id = fs_.store().put_deferred(buffer_, durability_batch_, work_context_.frame_type(),
-                                          &fs_.io_cancelled_, &work_context_);
-        else
-            id = fs_.store().put(buffer_, work_context_.frame_type(), &fs_.io_cancelled_);
-    } catch (...) {
-        if (fs_.io_cancellation_requested())
-            fail(EINTR, "write cancelled");
-        throw;
-    }
+    const bool deferred = durability_ == WriteDurability::publication_generation;
+    const auto id = object_id(buffer_);
+    const auto ticket = fs_.put_extent(id, buffer_, deferred, work_context_.frame_type(),
+                                       deferred ? &work_context_ : nullptr);
+    if (deferred)
+        deferred_extents_.push_back({id, ticket});
     if (cache_puts_)
-        (void)fs_.store().cache_local(id, buffer_);
+        (void)fs_.context().objects().cache_local(id, buffer_);
     ++new_extent_puts_;
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
     if (elapsed >= std::chrono::milliseconds(500) && Log::enabled(LogLevel::debug)) {
@@ -410,28 +409,94 @@ std::chrono::milliseconds WriteHandle::flush() {
     return elapsed;
 }
 
+dagda::Ticket FileSystem::put_extent(const ObjectId& id, std::span<const uint8_t> bytes,
+                                     bool deferred, FrameType frame,
+                                     const DataWorkContext* budget) {
+    // Macha's floor: one copy on disk, this node's when it can take it, the
+    // rest owed to prompt replication; a publication's barrier then makes it
+    // durable where it landed.
+    dagda::store::WriteOptions options;
+    options.ack_level = dagda::store::Durability::persisted;
+    options.deferred = deferred;
+    options.frame = frame;
+    options.cancelled = io_cancelled_;
+    if (budget) {
+        options.no_progress_budget = budget->no_progress_budget();
+        options.progress = budget->shared_progress();
+    }
+    const auto evidence = context_.objects().write(id, bytes, std::move(options));
+    if (evidence.cancelled || io_cancellation_requested())
+        fail(EINTR, "write cancelled");
+    if (evidence.holders() == 0)
+        throw FsStorageUnavailable("object replication quorum unavailable");
+    return evidence.ticket;
+}
+
+WriteHandle::DurabilityOutcome
+WriteHandle::await_durability(const std::vector<Durability>& extents) {
+    // The work's deadline when it has one, else the bound an object transfer
+    // has always had.
+    auto deadline = call_deadline::object_transfer;
+    if (work_context_.deadline() != Clock::time_point{})
+        deadline = std::max(std::chrono::milliseconds(1),
+                            std::chrono::duration_cast<std::chrono::milliseconds>(
+                                work_context_.deadline() - Clock::now()));
+    std::vector<dagda::Ticket> tickets;
+    tickets.reserve(extents.size());
+    for (const auto& extent : extents)
+        tickets.push_back(extent.ticket);
+    const auto evidence = fs_.context().tickets().wait(tickets, deadline);
+    if (fs_.io_cancellation_requested())
+        fail(EINTR, "write cancelled");
+    DurabilityOutcome out;
+    for (size_t i = 0; i < extents.size(); ++i) {
+        const auto& one = evidence.at(i);
+        if (one.met)
+            continue;
+        const bool forgotten = !one.ticket.valid();
+        const bool refused_for_good =
+            std::ranges::any_of(one.replicas, [](const dagda::store::ReplicaEvidence& replica) {
+                return replica.loss != dagda::store::BarrierLoss::none;
+            });
+        if (forgotten || refused_for_good)
+            out.extents.push_back(extents[i]);
+        else
+            out.unmet = true;
+    }
+    return out;
+}
+
+dagda::store::ObjectData FileSystem::get_extent(const ObjectId& id, size_t stripe,
+                                                FrameType frame) {
+    dagda::store::ReadOptions options;
+    options.frame = frame;
+    options.stripe = stripe;
+    options.cancelled = io_cancelled_;
+    auto result = context_.objects().read(id, std::move(options));
+    if (result.end != dagda::store::ReadEnd::served)
+        return {};
+    return std::move(result.object);
+}
+
 void WriteHandle::launch_pending_extent(PendingExtent& pending) {
-    auto* store = &fs_.store();
-    auto* cancelled = &fs_.io_cancelled_;
+    auto* fs = &fs_;
     const auto cache_put = pending.cache_put;
     const auto offset = pending.offset;
     const auto bytes = pending.payload;
-    const auto frame_type = work_context_.frame_type();
     // The context carries the progress counter and no-progress budget, so a
     // put to a silent peer fails rather than holding drain_one_extent().
     const auto context = work_context_;
-    pending.result =
-        fs_.submit_extent_task([store, cancelled, cache_put, offset, frame_type, bytes, context] {
-            const auto put_started = Clock::now();
-            DistributedStore::DurabilityBatch batch;
-            auto id = store->put_deferred(*bytes, batch, frame_type, cancelled, &context);
-            if (cache_put)
-                (void)store->cache_local(id, *bytes);
-            return StagedExtentResult{
-                {offset, bytes->size(), id, false},
-                std::move(batch),
-                std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - put_started)};
-        });
+    pending.result = fs_.submit_extent_task([fs, cache_put, offset, bytes, context] {
+        const auto put_started = Clock::now();
+        const auto id = object_id(*bytes);
+        const auto ticket = fs->put_extent(id, *bytes, true, context.frame_type(), &context);
+        if (cache_put)
+            (void)fs->context().objects().cache_local(id, *bytes);
+        return StagedExtentResult{
+            {offset, bytes->size(), id, false},
+            ticket,
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - put_started)};
+    });
 }
 
 std::chrono::milliseconds WriteHandle::drain_one_extent() {
@@ -443,10 +508,7 @@ std::chrono::milliseconds WriteHandle::drain_one_extent() {
     if (!pending.result.valid())
         launch_pending_extent(pending);
     auto result = pending.result.get();
-    durability_batch_.requirements.insert(
-        durability_batch_.requirements.end(),
-        std::make_move_iterator(result.durability.requirements.begin()),
-        std::make_move_iterator(result.durability.requirements.end()));
+    deferred_extents_.push_back({result.extent.id, result.ticket});
     extents_.push_back(result.extent);
     ++new_extent_puts_;
     if (result.elapsed >= std::chrono::milliseconds(500) && Log::enabled(LogLevel::debug)) {
@@ -487,16 +549,17 @@ void WriteHandle::prepare_append_tail() {
     if (tail.hole) {
         bytes.assign(static_cast<size_t>(tail.length), 0);
     } else {
-        auto data = fs_.store().get(tail.id, static_cast<size_t>(tail.offset / fs_.extent_size()),
-                                    work_context_.frame_type(), {}, &fs_.io_cancelled_);
+        const auto data =
+            fs_.get_extent(tail.id, static_cast<size_t>(tail.offset / fs_.extent_size()),
+                           work_context_.frame_type());
         if (!data) {
             if (fs_.io_cancellation_requested())
                 fail(EINTR, "write cancelled");
             fail(EIO, "cannot read append tail extent");
         }
-        if (data->size() != tail.length)
+        if (data->bytes.size() != tail.length)
             fail(EIO, "append tail extent length mismatch");
-        bytes = std::move(*data);
+        bytes = data->bytes;
     }
     ++append_tail_fetches_;
     buffer_ = std::move(bytes);
@@ -639,15 +702,15 @@ WritePreparation WriteHandle::materialize_step(uint64_t byte_budget) {
                 Bytes zeros(static_cast<size_t>(extent.length), 0);
                 stage_temp(zeros, extent.offset);
             } else {
-                auto bytes = fs_.store().get(extent.id, materialize_extent_index_,
-                                             work_context_.frame_type(), {}, &fs_.io_cancelled_);
+                const auto data = fs_.get_extent(extent.id, materialize_extent_index_,
+                                                 work_context_.frame_type());
                 ++materialize_source_reads_;
-                if (!bytes || bytes->size() != extent.length) {
+                if (!data || data->bytes.size() != extent.length) {
                     if (fs_.io_cancellation_requested())
                         fail(EINTR, "write cancelled");
                     fail(EIO, "cannot rematerialize staged extent");
                 }
-                stage_temp(*bytes, extent.offset);
+                stage_temp(data->bytes, extent.offset);
             }
             materialize_offset_ += extent.length;
             processed += extent.length;
@@ -670,10 +733,10 @@ WritePreparation WriteHandle::materialize_step(uint64_t byte_budget) {
 
         const auto n = static_cast<size_t>(std::min<uint64_t>(
             {fs_.extent_size(), source_size - materialize_offset_, remaining_budget}));
-        ReadHandle reader(fs_.store(), base_, nullptr, {}, work_context_.frame_type());
+        ReadHandle reader(fs_.context(), base_, nullptr, {}, work_context_.frame_type());
         Bytes bytes(n);
         ++materialize_source_reads_;
-        if (reader.read(materialize_offset_, bytes, {}, &fs_.io_cancelled_) != n) {
+        if (reader.read(materialize_offset_, bytes, {}, fs_.io_cancelled_) != n) {
             if (fs_.io_cancellation_requested())
                 fail(EINTR, "write cancelled");
             fail(EIO, "short source read");
@@ -885,14 +948,10 @@ size_t WriteHandle::write(uint64_t off, std::span<const uint8_t> d) {
         }
     }
     dirty_ = true;
-    if (work_context_.frame_type() == FrameType::foreground)
-        fs_.store().foreground_activity(d.size());
-    else if (work_context_.frame_type() == FrameType::read_ahead)
-        fs_.store().interactive_activity(d.size());
-    else if (work_context_.frame_type() == FrameType::loader)
-        // Ingest writes here with a default (loader) context; maintenance
-        // scheduling reads this clock.
-        fs_.store().loader_activity(d.size());
+    // Ingest writes here with a default (loader) context; maintenance
+    // scheduling reads this clock. Speculative work notes nothing.
+    if (work_context_.frame_type() != FrameType::speculative)
+        fs_.context().activity().note(work_context_.frame_type(), d.size());
     const auto total =
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - operation_started);
     if (total >= std::chrono::milliseconds(500) && Log::enabled(LogLevel::debug)) {
@@ -1035,14 +1094,13 @@ WritePreparation WriteHandle::rebuild_step(uint64_t byte_budget) {
                     const auto copy =
                         static_cast<size_t>(std::min<uint64_t>(n, source_extent->length));
                     if (!source_extent->hole) {
-                        auto source =
-                            fs_.store().get(source_extent->id, rebuild_index_,
-                                            work_context_.frame_type(), {}, &fs_.io_cancelled_);
-                        if (!source || source->size() != source_extent->length ||
-                            source->size() < copy)
+                        const auto source = fs_.get_extent(source_extent->id, rebuild_index_,
+                                                           work_context_.frame_type());
+                        if (!source || source->bytes.size() != source_extent->length ||
+                            source->bytes.size() < copy)
                             fail(EIO, "cannot read changed source extent");
-                        std::copy_n(source->data(), copy, bytes.data());
-                        source_bytes += source->size();
+                        std::copy_n(source->bytes.data(), copy, bytes.data());
+                        source_bytes += source->bytes.size();
                     }
                 }
                 for (const auto& range : changed_ranges_) {
@@ -1078,19 +1136,14 @@ WritePreparation WriteHandle::rebuild_step(uint64_t byte_budget) {
         } else {
             const auto data = std::span<const uint8_t>{bytes.data(), n};
             const auto started = Clock::now();
-            const bool ok =
-                durability_ == WriteDurability::publication_generation
-                    ? fs_.store().put_deferred(id, data, durability_batch_,
-                                               work_context_.frame_type(), &fs_.io_cancelled_)
-                    : fs_.store().put(id, data, work_context_.frame_type(), &fs_.io_cancelled_);
+            const bool deferred = durability_ == WriteDurability::publication_generation;
+            const auto ticket =
+                fs_.put_extent(id, data, deferred, work_context_.frame_type(), nullptr);
+            if (deferred)
+                deferred_extents_.push_back({id, ticket});
             elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
-            if (!ok) {
-                if (fs_.io_cancellation_requested())
-                    fail(EINTR, "write cancelled");
-                throw FsStorageUnavailable("object replication quorum unavailable");
-            }
             if (cache_puts_)
-                (void)fs_.store().cache_local(id, data);
+                (void)fs_.context().objects().cache_local(id, data);
             result = {rebuild_offset_, n, id, false};
             ++rebuild_put_extents_;
             if (elapsed >= std::chrono::milliseconds(500) && Log::enabled(LogLevel::debug))
@@ -1195,44 +1248,31 @@ void WriteHandle::commit() {
                        " index=" + std::to_string(i) + " offset=" + std::to_string(x.offset) +
                        " length=" + std::to_string(x.length) + " id=" + to_string(x.id));
     }
-    if (durability_ == WriteDurability::publication_generation && !durability_batch_.empty()) {
+    if (durability_ == WriteDurability::publication_generation && !deferred_extents_.empty()) {
         const auto durability_started = Clock::now();
-        std::vector<ObjectId> unsatisfiable;
-        if (!fs_.store().durability_barrier(durability_batch_, work_context_.frame_type(),
-                                            &unsatisfiable)) {
-            // What remains is an object no peer holds (the barrier handles dead
-            // placement tokens). Re-put from a local copy, else ESTALE: the
-            // generation must be replayed from the WAL. Never retry the batch.
-            bool reput_all = !unsatisfiable.empty();
-            for (const auto& id : unsatisfiable) {
-                const auto data = fs_.local_.data().get(id);
-                if (!data) {
-                    reput_all = false;
-                    break;
-                }
-                std::erase_if(durability_batch_.requirements,
-                              [&](const auto& requirement) { return requirement.id == id; });
-                if (!fs_.store().put_deferred(id, *data, durability_batch_,
-                                              work_context_.frame_type(), &fs_.io_cancelled_)) {
-                    reput_all = false;
-                    break;
-                }
+        auto lost = await_durability(deferred_extents_);
+        if (lost.unmet)
+            fail(EIO, "object durability quorum unavailable before publication");
+        if (!lost.extents.empty()) {
+            // Copies a barrier refused for good, or tickets the store forgot:
+            // put again from a readable copy, else ESTALE: the generation must
+            // be replayed from the WAL. Never retry the same tickets.
+            for (auto& extent : lost.extents) {
+                const auto data = fs_.get_extent(extent.id, 0, work_context_.frame_type());
+                if (!data)
+                    fail(ESTALE, "object durability lost on a peer and no local copy; "
+                                 "publication must be replayed");
+                extent.ticket = fs_.put_extent(extent.id, data->bytes, true,
+                                               work_context_.frame_type(), nullptr);
             }
-            if (!reput_all)
-                fail(unsatisfiable.empty() ? EIO : ESTALE,
-                     unsatisfiable.empty()
-                         ? "object durability quorum unavailable before publication"
-                         : "object durability lost on a peer and no local copy; "
-                           "publication must be replayed");
             Log::info("write stage id=" + std::to_string(diagnostic_id_) +
-                      " path=" + current_path() + " re-put " +
-                      std::to_string(unsatisfiable.size()) + " extent(s) a peer no longer held");
-            unsatisfiable.clear();
-            if (!fs_.store().durability_barrier(durability_batch_, work_context_.frame_type(),
-                                                &unsatisfiable))
+                      " path=" + current_path() + " re-put " + std::to_string(lost.extents.size()) +
+                      " extent(s) a peer no longer held");
+            const auto again = await_durability(lost.extents);
+            if (again.unmet || !again.extents.empty())
                 fail(EIO, "object durability quorum unavailable after re-put");
         }
-        durability_batch_.clear();
+        deferred_extents_.clear();
         const auto durability_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             Clock::now() - durability_started);
         if (durability_elapsed >= std::chrono::milliseconds(500) && Log::enabled(LogLevel::debug))
@@ -1362,12 +1402,12 @@ FileSystem::remove_abandoned_write_files(const std::filesystem::path& state_path
 }
 
 FileSystem::FileSystem(const Config& config, NodeId node_id, const Membership& membership,
-                       LocalState& local, MetadataServer& metadata_server, DistributedStore& s,
-                       MetadataView& m, RetainedMemoryLedger& retained_memory,
-                       PlaybackTracker* playback)
+                       LocalState& local, MetadataServer& metadata_server, dagda::Context& context,
+                       dagda::ledger::ReferenceCounts& references, MetadataView& m,
+                       RetainedMemoryLedger& retained_memory, PlaybackTracker* playback)
     : config_(config), node_id_(node_id), membership_(membership), local_(local),
-      metadata_server_(metadata_server), retained_memory_(retained_memory), s_(s), m_(m),
-      playback_(playback) {
+      metadata_server_(metadata_server), retained_memory_(retained_memory), context_(context),
+      references_(references), m_(m), playback_(playback) {
     const auto [files, bytes] = remove_abandoned_write_files(config_.state_path, node_id_);
     if (files)
         Log::info("filesystem removed abandoned write files files=" + std::to_string(files) +
@@ -1512,14 +1552,14 @@ FileSystem::ResolvedPath FileSystem::resolve_in(const MetadataSnapshot& snapshot
 
 std::optional<std::string> FileSystem::resolve_existing_path(const std::string& p) {
     const auto view = m_.local();
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     return resolve_in(*view.snapshot, nodes, normalize_path(p)).path;
 }
 
 std::string FileSystem::resolve_new_path(const std::string& p) {
     auto q = normalize_path(p);
     const auto view = m_.local();
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     const auto existing = resolve_in(*view.snapshot, nodes, q);
     if (existing.path)
         return *existing.path;
@@ -1547,7 +1587,7 @@ void FileSystem::require_parent(const NamespaceWorkingSet& working, const std::s
 }
 FsEntry FileSystem::getattr(const std::string& p) {
     const auto view = m_.local();
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     const auto resolved = resolve_in(*view.snapshot, nodes, normalize_path(p)).path;
     if (!resolved)
         fail(ENOENT, "not found");
@@ -1560,7 +1600,7 @@ FsEntry FileSystem::getattr(const std::string& p) {
 }
 std::vector<std::pair<std::string, FsEntry>> FileSystem::readdir(const std::string& p) {
     const auto view = m_.local();
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     const auto resolved = resolve_in(*view.snapshot, nodes, normalize_path(p)).path;
     if (!resolved)
         fail(ENOENT, "not found");
@@ -1785,7 +1825,7 @@ FileSystem::apply_namespace_batch(std::span<const FilesystemNamespaceMutation> o
         QueuedNamespaceBatch alone{operations, atomic, {}, {}, false};
         alone.result.record = m_.mutate_delta(
             [&](MetadataSnapshot& snapshot, MetadataDelta& delta) {
-                auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+                auto nodes = ControlNamespaceNodeStore::for_reading(context_);
                 NamespaceWorkingSet working(snapshot, delta, &nodes);
                 apply_namespace_batch_to(alone, working, snapshot, delta);
                 std::sort(delta.erase_entries.begin(), delta.erase_entries.end());
@@ -1828,8 +1868,7 @@ FileSystem::apply_namespace_batch(std::span<const FilesystemNamespaceMutation> o
                 try {
                     const auto record =
                         m_.mutate_delta([&](MetadataSnapshot& snapshot, MetadataDelta& delta) {
-                            auto nodes =
-                                ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+                            auto nodes = ControlNamespaceNodeStore::for_reading(context_);
                             NamespaceWorkingSet working(snapshot, delta, &nodes);
                             size_t committed = 0;
                             for (auto* batch : group) {
@@ -1999,10 +2038,12 @@ void FileSystem::truncate_file(const std::string& p, uint64_t z) {
             if (x.hole)
                 xs.push_back({x.offset, keep, {}, true});
             else {
-                auto d = s_.get(x.id, i);
-                if (!d || d->size() < keep)
+                const auto d = get_extent(x.id, i, FrameType::foreground);
+                if (!d || d->bytes.size() < keep)
                     fail(EIO, "truncate source unavailable");
-                auto id = s_.put({d->data(), keep});
+                const std::span<const uint8_t> kept{d->bytes.data(), keep};
+                const auto id = object_id(kept);
+                (void)put_extent(id, kept, false, FrameType::loader, nullptr);
                 xs.push_back({x.offset, keep, id, false});
             }
             break;
@@ -2035,7 +2076,7 @@ std::string file_media_id(const FsEntry& entry) {
 // built from and the tree now, so the cost is the change. The whole namespace
 // is walked the first time and for a namespace that is not a tree.
 void FileSystem::refresh_media_index(const MetadataSnapshotView& view) {
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     const auto& root = view.snapshot->namespace_root;
     const bool current =
         media_index_valid_ &&
@@ -2133,7 +2174,7 @@ std::optional<FsEntry> FileSystem::media_stat(std::string_view id, std::string_v
     if (found == media_index_.end() ||
         std::find(found->second.begin(), found->second.end(), path) == found->second.end())
         return {};
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     auto entry = namespace_entry(*media_index_snapshot_, &nodes, path, false);
     if (!entry || entry->type != EntryType::file)
         return {};
@@ -2166,7 +2207,7 @@ std::optional<std::pair<std::string, FsEntry>> FileSystem::find_media(std::strin
     const auto view = m_.local();
     Lock lock(media_index_mutex_);
     refresh_media_index(view);
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
 
     const auto found = media_index_.find(std::string(id));
     if (found == media_index_.end())
@@ -2194,11 +2235,11 @@ std::shared_ptr<ReadHandle> FileSystem::open_read(const FsEntry& entry,
                                                   bool track_playback, FrameType frame_type) {
     if (entry.type != EntryType::file)
         fail(EISDIR, "directory");
-    return std::make_shared<ReadHandle>(s_, entry, track_playback ? playback_ : nullptr,
+    return std::make_shared<ReadHandle>(context_, entry, track_playback ? playback_ : nullptr,
                                         normalize_path(logical_path), frame_type);
 }
 uint64_t FileSystem::reachability_epoch() const noexcept {
-    return s_.reachability_epoch();
+    return context_.objects().reachability_epoch();
 }
 
 std::shared_ptr<PublicationWriter> FileSystem::open_publication(const std::string& path,
@@ -2212,7 +2253,7 @@ std::shared_ptr<PublicationWriter> FileSystem::open_publication(const std::strin
 std::shared_ptr<WriteHandle> FileSystem::open_write(const std::string& p, bool trunc,
                                                     bool cache_puts, WriteDurability durability,
                                                     uint64_t publication_pipeline_bytes,
-                                                    DataWorkContext work_context) {
+                                                    const DataWorkContext& work_context) {
     // open_writes_mutex_ serialises lookup/registration with rename's handle
     // fix-up, so an opening writer cannot miss a rename. Never held across a
     // metadata mutation, which would serialise every publication on the node.
@@ -2273,31 +2314,6 @@ std::optional<uint64_t> FileSystem::active_write_size(const std::string& p) {
     return visible;
 }
 
-std::vector<WriteHandleDiagnostics> FileSystem::active_write_diagnostics(const std::string& p) {
-    const auto q = resolve_existing_path(p).value_or(normalize_path(p));
-    std::vector<std::shared_ptr<WriteHandle>> matches;
-    {
-        Lock handles(open_writes_mutex_);
-        for (auto i = open_writes_.begin(); i != open_writes_.end();) {
-            auto handle = i->lock();
-            if (!handle) {
-                i = open_writes_.erase(i);
-                continue;
-            }
-            // path_ is changed only while open_writes_mutex_ is held by rename().
-            if (handle->path_ == q)
-                matches.push_back(std::move(handle));
-            ++i;
-        }
-    }
-
-    std::vector<WriteHandleDiagnostics> out;
-    out.reserve(matches.size());
-    for (const auto& handle : matches)
-        out.push_back(handle->diagnostics());
-    return out;
-}
-
 void FileSystem::commit_write(WriteHandle& handle, const FsEntry& expected, uint64_t z,
                               const std::vector<ExtentRef>& xs, FsEntry* out,
                               std::optional<int64_t> mtime_override) {
@@ -2319,7 +2335,7 @@ void FileSystem::commit_file(const std::string& p, const FsEntry& expected, uint
     auto q = normalize_path(p);
     FsEntry committed;
     m_.mutate_delta([&](MetadataSnapshot& s, MetadataDelta& delta) {
-        auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+        auto nodes = ControlNamespaceNodeStore::for_reading(context_);
         NamespaceWorkingSet working(s, delta, &nodes);
         // With extents: compared against the basis, and dropped ones retired.
         auto entry = working.get(q);
@@ -2376,12 +2392,6 @@ void FileSystem::commit_file(const std::string& p, const FsEntry& expected, uint
     if (out)
         *out = std::move(committed);
 }
-MetadataSnapshot FileSystem::local_snapshot() const {
-    const auto record = local_.replica().current();
-    if (!valid_metadata_record(record))
-        throw MetadataNotReady("local metadata replica unavailable");
-    return decode_snapshot(record.payload);
-}
 
 MetadataSnapshotView FileSystem::local_snapshot_view() {
     const auto record = local_.replica().current();
@@ -2410,31 +2420,8 @@ std::optional<MetadataSnapshotView> FileSystem::available_snapshot_view() const 
 }
 
 std::pair<uint64_t, uint64_t> FileSystem::logical_capacity() const {
-    auto ns = membership_.active();
-    // Edge nodes hold no extents and must not enter the water-level
-    // calculation: their presence would skew replica and failure-domain maths.
-    std::erase_if(ns, [](const NodeInfo& node) { return !node_hosts_extents(node); });
-    // Membership may be empty or lack capacities just after start; never
-    // report less than this node's own store.
-    const auto local_fallback = [&]() -> std::pair<uint64_t, uint64_t> {
-        const uint64_t limit = local_.data().limit();
-        const uint64_t used = std::min(limit, local_.data().used());
-        return {limit, used};
-    };
-    if (ns.empty())
-        return local_fallback();
-    const size_t r = std::max<size_t>(1, std::min(config_.replication, ns.size()));
-    const uint64_t total = placement_logical_capacity(ns, r);
-    if (!total)
-        return local_fallback();
-
-    __uint128_t physical_used = 0;
-    for (const auto& node : ns)
-        physical_used += node.used;
-    uint64_t used = static_cast<uint64_t>(
-        std::min<__uint128_t>(physical_used / r, std::numeric_limits<uint64_t>::max()));
-    used = std::min(used, total);
-    return {total, used};
+    const auto capacity = context_.objects().logical_capacity();
+    return {capacity.total, capacity.used};
 }
 Hash256 FileSystem::namespace_signature(uint64_t* metadata_generation) {
     const auto view = m_.local();
@@ -2460,8 +2447,8 @@ void FileSystem::census_walk(const MetadataSnapshot& snapshot, const std::functi
     // control objects, and throws on any it cannot read.
     std::vector<ObjectId> extents;
     std::vector<ObjectId> tree_nodes;
-    ReferenceCounts::Totals totals;
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    dagda::ledger::ReferenceCounts::Totals totals;
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     for_each_namespace_entry(
         snapshot, &nodes,
         [&](const std::string&, const FsEntry& entry) {
@@ -2474,13 +2461,12 @@ void FileSystem::census_walk(const MetadataSnapshot& snapshot, const std::functi
                     extents.push_back(extent.id);
         },
         tree_nodes);
-    local_.references().reset(snapshot.namespace_root, std::move(extents), std::move(tree_nodes),
-                              totals);
+    references_.reset(snapshot.namespace_root, std::move(extents), std::move(tree_nodes), totals);
 }
 
 bool FileSystem::census_follow(const ObjectId& root, const std::function<void()>& pause) {
-    auto& counts = local_.references();
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto& counts = references_;
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     std::vector<ObjectId> extents_in, extents_out, nodes_in, nodes_out;
     diff_namespace_tree_nodes(*counts.root(), root, nodes, nodes_in, nodes_out);
     auto totals = counts.totals();
@@ -2506,7 +2492,8 @@ bool FileSystem::census_follow(const ObjectId& root, const std::function<void()>
             nodes_in.insert(nodes_in.end(), spine.begin(), spine.end());
         }
     }
-    return counts.change(root, extents_in, extents_out, nodes_in, nodes_out, totals);
+    return counts.change(root, std::move(extents_in), std::move(extents_out), std::move(nodes_in),
+                         std::move(nodes_out), totals);
 }
 
 void FileSystem::census_count(const MetadataSnapshot& snapshot,
@@ -2516,7 +2503,7 @@ void FileSystem::census_count(const MetadataSnapshot& snapshot,
     // walked the first time, for a namespace that is not a tree, and if the
     // counts and the trees ever disagree (or the tree they stand at can no
     // longer be read).
-    const auto counted = local_.references().root();
+    const auto counted = references_.root();
     if (snapshot.namespace_root && counted) {
         if (*counted == *snapshot.namespace_root)
             return;
@@ -2536,7 +2523,7 @@ void FileSystem::census_count(const MetadataSnapshot& snapshot,
 
 MaintenanceObjects FileSystem::maintenance_objects_from(const MetadataSnapshotView& view) {
     const auto& snapshot = *view.snapshot;
-    const auto& counts = local_.references();
+    const auto& counts = references_;
     const auto views = counts.views();
     MaintenanceObjects built;
     built.referenced_extents = views.extents;
@@ -2561,7 +2548,7 @@ MaintenanceObjects FileSystem::maintenance_objects_from(const MetadataSnapshotVi
     // Tombstones keep retired_at_ns: maintenance combines filesystem and
     // catalogue liveness before collecting, and it makes pruning ABA-safe.
     // A batch that cannot be read leaves its objects to the sighting grace.
-    auto batches = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto batches = ControlNamespaceNodeStore::for_reading(context_);
     size_t unreadable = 0;
     built.garbage =
         tombstones_of(snapshot, [&](const ObjectId& id) { return batches.get(id); }, &unreadable);
@@ -2606,14 +2593,14 @@ FileSystem::namespace_references(const MetadataSnapshot& snapshot) {
         return {};
     Lock building(maintenance_build_mutex_);
     census_count(snapshot);
-    const auto views = local_.references().views();
+    const auto views = references_.views();
     return NamespaceReferences{views.extents, views.nodes};
 }
 
 NamespaceListing FileSystem::walk_namespace_references() {
     const auto view = m_.converged();
     NamespaceListing listing;
-    auto nodes = ControlNamespaceNodeStore::for_reading(local_.control(), s_);
+    auto nodes = ControlNamespaceNodeStore::for_reading(context_);
     for_each_namespace_entry(
         *view.snapshot, &nodes,
         [&](const std::string&, const FsEntry& entry) {

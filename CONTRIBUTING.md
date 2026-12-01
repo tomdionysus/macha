@@ -1,5 +1,7 @@
 # Contributing
 
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Read first
 
 The [governing laws and self-healing disciplines](docs/principles-and-laws.md)
@@ -64,6 +66,13 @@ target that writes an lcov report). `-DMACHA_SANITIZE=thread` builds the tree
 under TSan; see `tests/TESTING.md`. Changes to threading, lock ordering or
 ownership should be run under ASan and TSan before submitting.
 
+`-DMACHA_BUILD_FUZZ=ON` (Clang only, with `-DMACHA_SANITIZE=address,undefined`)
+builds libFuzzer targets in `fuzz/` for the parsers that read what a peer, a
+client or an imported file sends: JSON, URL decoding and Range headers, the
+session and user records, catalogue snapshots, EPUB and MOBI. Run each with
+`build/fuzz_<name> -max_total_time=600 corpus/<name>`; a change to one of those
+parsers should run its target before submitting.
+
 `tools/ci.sh` is the merge gate GitHub Actions runs: the format and SPDX
 checks, the default build with every test binary, clang-tidy 19 over `src` and
 `tools` with every warning an error, the ASan and UBSan suites, and coverage.
@@ -87,7 +96,7 @@ Changes to cluster, metadata, storage, crypto, transport or MachaDFS semantics n
 
 ## Dependencies
 
-The dependency-light core/test set (`macha_core`, `macha-tests`) is C++20, OpenSSL, libcurl, zlib and Dannan 0.5.3 (the cluster transport, with its Boost Asio headers). Building the server and runtime-adapter tests additionally requires yaml-cpp and the FFmpeg 6 or later libavformat, libavcodec, libavutil, libswscale and libswresample development libraries. FUSE3/macFUSE builds the mount plugin. libtorrent-rasterbar >= 2.0 builds the optional BitTorrent acquisition plugin and `macha-tests-torrent`; generic filesystem ingest remains available without it. UPnP port mapping is Dannan's. The FFmpeg command-line tools are not invoked by Macha. Boost beyond Dannan's Asio headers is not otherwise required by Macha.
+The dependency-light core/test set (`macha_core`, `macha-tests`) is C++20, OpenSSL, libcurl, zlib, Dannan 0.12.4 (the cluster transport, with its Boost Asio headers) and Dagda 0.5.0 (the store, built on Dannan). Building the server and runtime-adapter tests additionally requires yaml-cpp and the FFmpeg 6 or later libavformat, libavcodec, libavutil, libswscale and libswresample development libraries. FUSE3/macFUSE builds the mount plugin. libtorrent-rasterbar >= 2.0 builds the optional BitTorrent acquisition plugin and `macha-tests-torrent`; generic filesystem ingest remains available without it. UPnP port mapping is Dannan's. The FFmpeg command-line tools are not invoked by Macha. Boost beyond Dannan's Asio headers is not otherwise required by Macha.
 
 ## Security
 

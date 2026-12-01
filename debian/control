@@ -1,0 +1,50 @@
+Source: macha
+Section: net
+Priority: optional
+Maintainer: tomdionysus <tomdionysus@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake,
+ pkgconf,
+ libssl-dev,
+ libcurl4-openssl-dev,
+ libyaml-cpp-dev,
+ zlib1g-dev,
+ libboost-dev,
+ libfuse3-dev,
+ libavformat-dev,
+ libavcodec-dev,
+ libavutil-dev,
+ libswscale-dev,
+ libswresample-dev,
+ libtorrent-rasterbar-dev,
+ libdannan-dev (>= 0.12.4),
+ libdannan-dev (<< 0.13~),
+ libdagda-dev (>= 0.5.0),
+ libdagda-dev (<< 0.5.1~),
+ fuse3 <!nocheck>,
+Standards-Version: 4.7.0
+Homepage: https://github.com/tomdionysus/macha
+Vcs-Git: https://github.com/tomdionysus/macha.git
+Vcs-Browser: https://github.com/tomdionysus/macha
+Rules-Requires-Root: no
+
+Package: macha
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ fuse3,
+ systemd | systemd-standalone-sysusers | systemd-sysusers,
+Recommends:
+ systemd,
+ dannan-tools,
+Description: distributed filesystem and media server
+ Macha joins machines into one cluster that stores a media library on their
+ disks, keeps two copies of everything on different sites, catalogues what it
+ holds, and streams it to players, transcoding where a player needs it. It
+ mounts the library as a filesystem and imports from folders and torrents.
+ .
+ The service is installed disabled and runs as the macha system user:
+ configure /etc/macha/config.yaml, seal the node's key custody with
+ dannan-custody, then enable macha.service.

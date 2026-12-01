@@ -1,0 +1,5 @@
+# The macha system user, in the fuse group for its mount. State lives in /var/lib/macha
+# (the unit's StateDirectory); DATA and ingest paths elsewhere are given to it by the operator.
+g fuse -
+u macha - "Macha media server" /var/lib/macha
+m macha fuse

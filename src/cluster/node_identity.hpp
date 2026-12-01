@@ -4,20 +4,17 @@
 #include "crypto.hpp"
 #include "types.hpp"
 
-#include <filesystem>
+#include <dannan/context.h>
 
 namespace macha {
 
-// Who this node is: the cluster keys, its durable id (kept under the state
-// path, created on first start) and this process's durability epoch (fresh on
-// every start, so peers can tell a restart from a reconnect). Built by the
-// root while it holds the state path's lock; read-only afterwards.
+// Who this node is: the cluster keys and its durable id. Read-only once built.
 struct NodeIdentity {
-    NodeIdentity(const std::filesystem::path& state_path, ClusterKeys keys);
+    // The Dannan node's id, read under the node's state lock.
+    NodeIdentity(ClusterKeys keys, const dannan::Identity& node);
 
     ClusterKeys keys;
     NodeId id;
-    NodeId durability_epoch;
 };
 
 } // namespace macha

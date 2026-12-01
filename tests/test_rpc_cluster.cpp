@@ -32,7 +32,7 @@ MACHA_FAST_TEST("rpc_cluster", test_async_rpc_move_ownership) {
     std::optional<AsyncRpc> moved;
     {
         std::promise<RpcReply> promise;
-        AsyncRpc original(promise.get_future(), [&] { ++cancelled; }, {});
+        AsyncRpc original(promise.get_future(), [&] { ++cancelled; });
         moved.emplace(std::move(original));
     }
     CHECK(cancelled.load() == 0);
@@ -42,899 +42,13 @@ MACHA_FAST_TEST("rpc_cluster", test_async_rpc_move_ownership) {
     // Move assignment cancels the target's request and leaves the source inert.
     std::promise<RpcReply> first_promise;
     std::promise<RpcReply> second_promise;
-    AsyncRpc first(first_promise.get_future(), [&] { ++cancelled; }, {});
+    AsyncRpc first(first_promise.get_future(), [&] { ++cancelled; });
     {
-        AsyncRpc second(second_promise.get_future(), [&] { ++cancelled; }, {});
+        AsyncRpc second(second_promise.get_future(), [&] { ++cancelled; });
         first = std::move(second);
         CHECK(cancelled.load() == 2);
     }
     CHECK(cancelled.load() == 2);
-}
-
-// DistributedStore against a FakeClusterNode: placement, puts, fetches and
-// repair as the store decides them, with peers answering in process.
-
-// Objects of `size` bytes, stored locally; returns their ids sorted.
-std::vector<ObjectId> local_objects(StoreBench& bench, size_t count, size_t size, uint8_t salt) {
-    std::vector<ObjectId> ids;
-    for (size_t i = 0; i < count; ++i) {
-        const auto bytes = pattern(size, static_cast<uint8_t>(salt + i));
-        const auto id = object_id(bytes);
-        REQUIRE(bench.local.data().put(id, bytes));
-        ids.push_back(id);
-    }
-    std::sort(ids.begin(), ids.end());
-    return ids;
-}
-
-// A peer put's durability token, as a node answers put_object_deferred.
-RpcMessage deferred_put_reply() {
-    Writer writer;
-    writer.fixed(random_node_id().bytes);
-    writer.u64(1);
-    writer.u64(1);
-    writer.u64(1);
-    return {MessageType::ok, writer.take()};
-}
-
-// A put is loader work: it refreshes the loader clock and leaves the viewer
-// clocks, which pace maintenance and gate DATA pressure, untouched.
-MACHA_FAST_TEST("rpc_cluster", test_store_put_is_loader_activity_not_viewer_activity) {
-    StoreBench bench;
-    auto& activity = bench.resources.activity;
-    for (auto frame : {FrameType::loader, FrameType::foreground, FrameType::read_ahead})
-        (void)activity.take_bytes(frame);
-    auto store = bench.store();
-    const auto bytes = pattern(256 * 1024, 91);
-    REQUIRE(store->put(bytes) == object_id(bytes));
-    CHECK(store->idle_for(WorkClass::loader) < 5s);
-    CHECK(store->take_loader_bytes() >= bytes.size());
-    CHECK(store->take_foreground_bytes() == 0);
-    CHECK(store->take_interactive_bytes() == 0);
-    CHECK(!activity.viewer_recently_active(30s));
-}
-
-// A put publishes at write_copies with the local copy, never waiting
-// for owners beyond the floor; the prompt worker then copies it to one more
-// owner, and never to an owner that gossips no room.
-MACHA_FAST_TEST("rpc_cluster", test_store_put_publishes_at_the_floor_and_copies_promptly) {
-    StoreBench bench([](Config& c) { c.replication = 3; });
-    TestGate owners_answer;
-    std::atomic_bool put_returned{};
-    std::atomic_bool owners_opened{};
-    const auto held_put = [&](MessageType type, const Bytes&, FrameType) {
-        if (type == MessageType::put_object)
-            owners_answer.enter_and_wait();
-        if (type == MessageType::have_object)
-            return RpcMessage{MessageType::bool_reply, Bytes{0}};
-        return RpcMessage{MessageType::ok, {}};
-    };
-    const auto first = StoreBench::peer();
-    const auto second = StoreBench::peer();
-    bench.node.add_peer(first, held_put);
-    bench.node.add_peer(second, held_put);
-    // Opens the owners whatever happens, so a put that waits for them ends.
-    std::jthread release([&] {
-        (void)wait_until([&] { return put_returned.load(); }, 2s);
-        owners_opened = true;
-        owners_answer.open();
-    });
-
-    auto store = bench.store();
-    const auto data = pattern(128 * 1024);
-    const auto id = object_id(data);
-    CHECK(store->put(id, data));
-    CHECK(!owners_opened.load());
-    put_returned = true;
-    CHECK(bench.local.data().has(id));
-    release.join();
-    REQUIRE(wait_until([&] { return store->prompt_replication_stats().copies == 1; }));
-    CHECK(bench.node.calls_of(MessageType::put_object) == 1);
-
-    // An owner gossiping no room is no destination: nothing is sent, and the
-    // object is left to repair.
-    StoreBench full_bench([](Config& c) { c.replication = 2; });
-    auto full = StoreBench::peer(1024ULL * 1024 * 1024);
-    full.used = full.capacity - 81;
-    full_bench.node.add_peer(full, [](MessageType type, const Bytes&, FrameType) {
-        if (type == MessageType::have_object)
-            return RpcMessage{MessageType::bool_reply, Bytes{0}};
-        return RpcMessage{MessageType::ok, {}};
-    });
-    auto full_store = full_bench.store();
-    const auto other = pattern(128 * 1024, 7);
-    CHECK(full_store->put(object_id(other), other));
-    REQUIRE(
-        wait_until([&] { return full_store->repair_diagnostics().prompt_skipped_no_room == 1; }));
-    const auto diagnostics = full_store->repair_diagnostics();
-    CHECK(diagnostics.prompt_dropped == 1);
-    CHECK(diagnostics.prompt_copies == 0);
-    CHECK(diagnostics.prompt_failures == 0);
-    CHECK(full_bench.node.calls_of(MessageType::put_object) == 0);
-}
-
-// A replica whose call cannot be placed counts as failed at once, so the put
-// launches the next owner in its place rather than waiting on it.
-MACHA_FAST_TEST("rpc_cluster", test_store_put_replaces_a_replica_that_cannot_be_launched) {
-    StoreBench bench([](Config& c) {
-        c.replication = 3;
-        c.write_copies = 2;
-    });
-    bench.node.add_peer(StoreBench::peer());
-    bench.node.add_peer(StoreBench::peer());
-
-    // The peer placement tries first after the local copy cannot be reached;
-    // the other stands by.
-    const auto data = pattern(64 * 1024, 5);
-    std::vector<NodeId> remote;
-    for (const auto& node :
-         capacity_placement_nodes(object_id(data).bytes, bench.node.membership().active(), 3))
-        if (node.id != bench.node.node_id())
-            remote.push_back(node.id);
-    REQUIRE(remote.size() == 2);
-    const auto refused = remote[0];
-    const auto standby = remote[1];
-    bench.node.refuse(refused);
-    // Bounds a put that never replaces the refused replica.
-    std::atomic_bool cancelled{};
-    std::jthread watchdog([&](std::stop_token stop) {
-        const auto deadline = Clock::now() + 2s;
-        while (!stop.stop_requested() && Clock::now() < deadline)
-            std::this_thread::sleep_for(5ms);
-        if (!stop.stop_requested())
-            cancelled = true;
-    });
-    auto store = bench.store();
-    CHECK(store->put(object_id(data), data, &cancelled));
-    watchdog.request_stop();
-    CHECK(!cancelled.load());
-    CHECK(bench.node.calls_of(MessageType::put_object, standby) == 1);
-}
-
-// Claiming objects that no node present holds costs the one batched presence
-// scan and nothing per object: they are reported unheld. An object the peer
-// does hold is claimed there.
-MACHA_FAST_TEST("rpc_cluster", test_store_claims_ask_nothing_more_about_objects_nobody_holds) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    const auto held_bytes = pattern(256, 201);
-    const auto held = object_id(held_bytes);
-    std::mutex mutex;
-    std::map<MessageType, size_t> calls;
-    bench.node.add_peer(StoreBench::peer(), [&](MessageType type, const Bytes& request, FrameType) {
-        {
-            std::lock_guard lock(mutex);
-            ++calls[type];
-        }
-        if (type == MessageType::have_objects) {
-            // Holds exactly `held`.
-            Reader reader(request);
-            const auto count = reader.u32();
-            Writer writer;
-            writer.u32(count);
-            for (uint32_t i = 0; i < count; ++i)
-                writer.u8(ObjectId{reader.fixed<32>()} == held ? 1 : 0);
-            return RpcMessage{MessageType::have_objects_reply, writer.take()};
-        }
-        return RpcMessage{MessageType::ok, {}};
-    });
-    auto store = bench.store();
-    std::vector<ObjectId> ids{held};
-    for (uint8_t i = 0; i < 40; ++i)
-        ids.push_back(object_id(pattern(128, i)));
-    const auto unheld = store->retain_data(ids, RetentionDot{bench.node.node_id(), 1});
-    CHECK(unheld.size() == 40);
-    CHECK(!std::binary_search(unheld.begin(), unheld.end(), held));
-    std::lock_guard lock(mutex);
-    CHECK(calls[MessageType::have_objects] == 1);
-    CHECK(calls[MessageType::get_object] == 0);
-    CHECK(calls[MessageType::have_object] == 0);
-    CHECK(calls[MessageType::retain_objects] == 1);
-}
-
-// A put whose second replica never answers returns on the local copy once
-// the peer has stalled, well inside the work's no-progress budget, and the
-// same put reaches the peer once it answers.
-MACHA_FAST_TEST("rpc_cluster", test_store_put_to_a_silent_replica_returns_on_the_local_copy) {
-    StoreBench bench([](Config& c) {
-        c.replication = 2;
-        c.write_copies = 2;
-        c.write_stall = 50ms;
-    });
-    const auto peer_puts = [&] { return bench.node.calls_of(MessageType::put_object_deferred); };
-    std::atomic_bool silent{true};
-    TestGate held;
-    const auto peer = StoreBench::peer();
-    bench.node.add_peer(peer, [&](MessageType type, const Bytes&, FrameType) {
-        if (type == MessageType::put_object_deferred && silent.load())
-            held.enter_and_wait();
-        return deferred_put_reply();
-    });
-    auto store = bench.store();
-    const auto data = pattern(64 * 1024, 3);
-    std::atomic_uint64_t progress{};
-    const DataWorkContext work(FrameType::loader, bench.config().extent_size, {}, nullptr,
-                               &progress, scaled(30s));
-    DistributedStore::DurabilityBatch batch;
-    const auto started = Clock::now();
-    CHECK(store->put_deferred(data, batch, FrameType::loader, nullptr, &work) == object_id(data));
-    const auto elapsed = Clock::now() - started;
-    CHECK(elapsed >= 50ms);
-    CHECK(elapsed < scaled(5s));
-    CHECK(bench.local.data().has(object_id(data)));
-    CHECK(!batch.empty());
-
-    silent = false;
-    held.open();
-    const auto before = peer_puts();
-    const auto more = pattern(64 * 1024, 4);
-    DistributedStore::DurabilityBatch again;
-    CHECK(store->put_deferred(more, again, FrameType::loader, nullptr, &work) == object_id(more));
-    CHECK(peer_puts() == before + 1);
-}
-
-// Readers of one missing object share a single fetch and a single retained
-// buffer; the reply's memory lease lives as long as the last reader's handle.
-MACHA_FAST_TEST("rpc_cluster", test_store_concurrent_readers_share_one_fetch_and_buffer) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    const auto bytes = pattern(512 * 1024, 73);
-    const auto id = object_id(bytes);
-    auto& memory = bench.resources.memory;
-    TestGate reply_gate;
-    bench.node.add_peer(StoreBench::peer(), [&](MessageType type, const Bytes&, FrameType) {
-        if (type != MessageType::get_object)
-            return RpcMessage{MessageType::ok, {}};
-        reply_gate.enter_and_wait();
-        auto reply = object_reply(bytes);
-        reply.retained_memory = std::make_shared<std::vector<RetainedMemoryLedger::Lease>>();
-        reply.retained_memory->push_back(
-            *memory.try_acquire(WorkClass::viewer, MemoryOwner::rpc_frame, reply.payload.size()));
-        return reply;
-    });
-    const auto held = [&] {
-        return memory.stats().owner_bytes[static_cast<size_t>(MemoryOwner::rpc_frame)];
-    };
-
-    auto store = bench.store();
-    auto first = std::async(std::launch::async,
-                            [&] { return store->get_shared(id, 0, FrameType::foreground); });
-    REQUIRE(reply_gate.wait_for_entries(1));
-    auto second = std::async(std::launch::async,
-                             [&] { return store->get_shared(id, 0, FrameType::foreground); });
-    // The second reader joins the fetch in flight; it has no signal to wait on.
-    std::this_thread::sleep_for(20ms);
-    reply_gate.open();
-    auto a = first.get();
-    auto b = second.get();
-    REQUIRE(a != nullptr);
-    REQUIRE(b != nullptr);
-    CHECK(a.get() == b.get());
-    CHECK(a->bytes == bytes);
-    CHECK(bench.node.calls_of(MessageType::get_object) == 1);
-    CHECK(held() >= bytes.size());
-    a.reset();
-    CHECK(held() >= bytes.size());
-    b.reset();
-    CHECK(wait_until([&] { return held() == 0; }));
-}
-
-// A peer for repair: answers presence as set, counts what it was asked, and
-// accepts puts, holding each at `put_gate` while `hold_puts` is set.
-struct RepairPeer {
-    NodeInfo info{StoreBench::peer()};
-    std::atomic_bool knows_batch{true};
-    std::atomic_bool holds_everything{};
-    // Answers "cannot say now" for every id, or refuses the batch as busy.
-    std::atomic_bool cannot_say{};
-    std::atomic_bool busy{};
-    std::atomic_bool hold_puts{};
-    std::atomic_uint batch_requests{};
-    std::atomic_uint single_probes{};
-    std::atomic_uint puts{};
-    std::atomic_uint puts_in_flight{};
-    std::atomic_uint max_puts_in_flight{};
-    std::atomic_uint fetches{};
-    std::optional<Bytes> serves;
-    TestGate put_gate;
-
-    explicit RepairPeer(StoreBench& bench) {
-        bench.node.add_peer(info, [this](MessageType type, const Bytes& request, FrameType) {
-            return answer(type, request);
-        });
-    }
-    RpcMessage answer(MessageType type, const Bytes& request) {
-        switch (type) {
-        case MessageType::have_valid_objects:
-            if (!knows_batch.load())
-                return {MessageType::error, {}};
-            ++batch_requests;
-            if (busy.load())
-                return error_reply(503, "storage_busy", "DATA resource admission busy");
-            if (cannot_say.load()) {
-                Reader reader(request);
-                const auto count = reader.u32();
-                Writer writer;
-                writer.u32(count);
-                for (uint32_t i = 0; i < count; ++i)
-                    writer.u8(2);
-                return {MessageType::have_valid_objects_reply, writer.take()};
-            }
-            return presence_reply(request, holds_everything.load());
-        case MessageType::have_object:
-            ++single_probes;
-            return {MessageType::bool_reply, Bytes{static_cast<uint8_t>(holds_everything.load())}};
-        case MessageType::put_object: {
-            const auto now = ++puts_in_flight;
-            for (auto seen = max_puts_in_flight.load();
-                 now > seen && !max_puts_in_flight.compare_exchange_weak(seen, now);) {
-            }
-            if (hold_puts.load())
-                put_gate.enter_and_wait();
-            --puts_in_flight;
-            ++puts;
-            return {MessageType::ok, {}};
-        }
-        case MessageType::get_object:
-            ++fetches;
-            if (serves)
-                return object_reply(*serves);
-            return {MessageType::error, {}};
-        default:
-            return {MessageType::ok, {}};
-        }
-    }
-};
-
-// A push step asks about its whole window, have_valid_objects_max ids a
-// request; a peer without have_valid_objects is asked one id at a time. All
-// of a step's pushes are in flight together, and the bytes go at speculative
-// priority.
-MACHA_FAST_TEST("rpc_cluster", test_repair_push_probes_by_window_and_sends_together) {
-    {
-        StoreBench bench([](Config& c) { c.replication = 2; });
-        RepairPeer peer(bench);
-        peer.holds_everything = true;
-        const auto live = local_objects(bench, 40, 8 * 1024, 30);
-        auto store = bench.store();
-        const auto step = store->repair_step(8ULL * 1024 * 1024, 16, live);
-        CHECK(step.push_examined == live.size());
-        CHECK(peer.batch_requests.load() == 3); // 16 + 16 + 8
-        CHECK(peer.single_probes.load() == 0);
-        CHECK(peer.puts.load() == 0);
-
-        peer.knows_batch = false;
-        auto older = bench.store();
-        const auto fallback = older->repair_step(8ULL * 1024 * 1024, 16, live);
-        CHECK(fallback.push_examined == live.size());
-        CHECK(peer.single_probes.load() == live.size());
-        CHECK(peer.puts.load() == 0);
-    }
-    {
-        StoreBench bench([](Config& c) { c.replication = 2; });
-        RepairPeer peer(bench);
-        peer.hold_puts = true;
-        const auto live = local_objects(bench, 8, 24 * 1024, 40);
-        // Opens the puts once all eight are held, or after a bound so a
-        // serial repair ends and fails the check below.
-        std::jthread release([&] {
-            (void)peer.put_gate.wait_for_entries(live.size(), 2s);
-            peer.put_gate.open();
-        });
-        auto store = bench.store();
-        const auto step = store->repair_step(64ULL * 1024 * 1024, 16, live);
-        release.join();
-        CHECK(peer.puts.load() == live.size());
-        CHECK(step.push_examined == live.size());
-        CHECK(step.bytes_transferred == live.size() * 24 * 1024);
-        CHECK(peer.max_puts_in_flight.load() == live.size());
-        for (const auto& call : bench.node.calls())
-            if (call.type == MessageType::put_object)
-                CHECK(call.frame_type == FrameType::speculative);
-    }
-}
-
-// The pull has its own share of a repair step: a push pass with more to
-// settle than a step allows does not hold the pull back until it ends.
-MACHA_FAST_TEST("rpc_cluster", test_a_long_push_pass_does_not_hold_back_the_pull) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    peer.holds_everything = true;
-    const auto missing_bytes = pattern(2048, 7);
-    const auto missing = object_id(missing_bytes);
-    peer.serves = missing_bytes;
-    auto live = local_objects(bench, 100, 1024, 60);
-    live.push_back(missing);
-    std::sort(live.begin(), live.end());
-    auto store = bench.store();
-    const auto step = store->repair_step(8ULL * 1024 * 1024, 16, live);
-    CHECK(step.push_examined < 100);
-    CHECK(step.pull_examined > 0);
-    CHECK(bench.local.data().has(missing));
-}
-
-// A peer that cannot say whether it holds a copy, per id or by refusing the
-// batch as busy, is neither counted as keeping it nor sent one; once it can
-// say it lacks the copy, the copy is pushed.
-MACHA_FAST_TEST("rpc_cluster", test_repair_push_sends_nothing_to_a_peer_that_cannot_say) {
-    for (const bool refuses : {false, true}) {
-        StoreBench bench([](Config& c) { c.replication = 2; });
-        RepairPeer peer(bench);
-        (refuses ? peer.busy : peer.cannot_say) = true;
-        const auto live = local_objects(bench, 4, 8 * 1024, 50);
-        auto store = bench.store();
-        const auto step = store->repair_step(8ULL * 1024 * 1024, 16, live);
-        CHECK(step.push_examined == live.size());
-        CHECK(peer.batch_requests.load() > 0);
-        CHECK(peer.puts.load() == 0);
-        for (const auto& id : live)
-            CHECK(bench.local.data().has(id));
-
-        peer.busy = false;
-        peer.cannot_say = false;
-        CHECK(wait_until(
-            [&] {
-                (void)store->repair_step(8ULL * 1024 * 1024, 16, live);
-                return peer.puts.load() == live.size();
-            },
-            10s));
-    }
-}
-
-// A peer whose advertised free space cannot take an extent is neither probed
-// nor sent one; the copy goes to the next node in rank, and the local copy
-// stays. Once the peer has room it is pushed to.
-MACHA_FAST_TEST("rpc_cluster", test_repair_pushes_past_a_peer_with_no_room) {
-    StoreBench bench([](Config& c) { c.replication = 3; });
-    const auto capacity = bench.local.data().limit();
-    auto full = StoreBench::peer(capacity, capacity - 81);
-    const auto fallback = StoreBench::peer(capacity);
-    const auto owner = StoreBench::peer(capacity);
-    std::atomic_uint full_calls{};
-    bench.node.add_peer(full, [&](MessageType, const Bytes&, FrameType) {
-        ++full_calls;
-        return RpcMessage{MessageType::ok, {}};
-    });
-    const auto absent = [](MessageType type, const Bytes& request, FrameType) {
-        if (type == MessageType::have_valid_objects)
-            return presence_reply(request, false);
-        return RpcMessage{MessageType::ok, {}};
-    };
-    bench.node.add_peer(fallback, absent);
-    bench.node.add_peer(owner, absent);
-
-    // An object the full peer would own: among the first three in rank.
-    Bytes bytes;
-    for (uint32_t salt = 0;; ++salt) {
-        REQUIRE(salt < 4096);
-        bytes = pattern(64 * 1024 + salt, 31);
-        const auto ranked =
-            capacity_placement_nodes(object_id(bytes).bytes, bench.node.membership().active(), 3);
-        if (ranked.size() == 4 && ranked[3].id == fallback.id &&
-            std::any_of(ranked.begin(), ranked.begin() + 3,
-                        [&](const NodeInfo& node) { return node.id == full.id; }))
-            break;
-    }
-    const auto id = object_id(bytes);
-    REQUIRE(bench.local.data().put(id, bytes));
-    const std::vector<ObjectId> live{id};
-    auto store = bench.store();
-    for (int pass = 0; pass < 4; ++pass)
-        (void)store->repair_step(8ULL * 1024 * 1024, 16, live);
-    CHECK(full_calls.load() == 0);
-    CHECK(bench.node.calls_of(MessageType::put_object, fallback.id) > 0);
-    CHECK(bench.node.calls_of(MessageType::put_object, owner.id) > 0);
-    CHECK(bench.local.data().has(id));
-
-    full.used = 0;
-    full.seen_unix_ms += 1000;
-    bench.node.membership().observe(full, true);
-    auto again = bench.store();
-    for (int pass = 0; pass < 4 && full_calls.load() == 0; ++pass)
-        (void)again->repair_step(8ULL * 1024 * 1024, 16, live);
-    CHECK(full_calls.load() > 0);
-}
-
-// Probing is paid for by the operation budget; credit pays only for a
-// transfer's bytes. A push waits for credit of its object's size; a pull
-// passes held objects by index, waits for an extent of credit, and the cursor
-// stays on the object it could not afford.
-// What a peer holds, known from its holdings, replaces asking it: an object
-// every owner holds settles without a probe or a send, one the peer lacks is
-// sent without a probe, and only what is not known is asked about.
-MACHA_FAST_TEST("rpc_cluster", test_repair_pushes_from_what_peers_hold_without_asking) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    std::vector<ObjectId> live;
-    for (uint8_t i = 0; i < 3; ++i) {
-        const auto bytes = pattern(64 * 1024, static_cast<uint8_t>(60 + i));
-        REQUIRE(bench.local.data().put(object_id(bytes), bytes));
-        live.push_back(object_id(bytes));
-    }
-    std::sort(live.begin(), live.end());
-    constexpr uint64_t budget = 64ULL * 1024 * 1024;
-    using Known = std::function<std::optional<bool>(const NodeId&, const ObjectId&)>;
-
-    const Known all_held = [](const NodeId&, const ObjectId&) { return std::optional<bool>(true); };
-    const auto settled =
-        bench.store()->repair_step(budget, 16, live, {}, 0, {}, std::nullopt, all_held);
-    CHECK(settled.push_examined == live.size());
-    CHECK(peer.batch_requests.load() == 0);
-    CHECK(peer.puts.load() == 0);
-
-    const auto lacking = live[1];
-    const Known lacks_one = [&](const NodeId&, const ObjectId& id) {
-        return std::optional<bool>(id != lacking);
-    };
-    auto sender = bench.store();
-    for (int step = 0; step < 8 && peer.puts.load() == 0; ++step)
-        (void)sender->repair_step(budget, 16, live, {}, 0, {}, std::nullopt, lacks_one);
-    CHECK(peer.puts.load() == 1);
-    CHECK(peer.batch_requests.load() == 0);
-
-    const Known unknown = [](const NodeId&, const ObjectId&) { return std::optional<bool>(); };
-    (void)bench.store()->repair_step(budget, 16, live, {}, 0, {}, std::nullopt, unknown);
-    CHECK(peer.batch_requests.load() >= 1);
-}
-
-// Given what peers lack, the push considers only that list: it sends what
-// is listed and held here, examines nothing else the store holds, passes
-// over a listed object this node no longer holds, and an empty list
-// examines nothing.
-MACHA_FAST_TEST("rpc_cluster", test_repair_pushes_only_what_the_list_names) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    std::vector<ObjectId> live;
-    for (uint8_t i = 0; i < 6; ++i) {
-        const auto bytes = pattern(64 * 1024, static_cast<uint8_t>(90 + i));
-        REQUIRE(bench.local.data().put(object_id(bytes), bytes));
-        live.push_back(object_id(bytes));
-    }
-    std::sort(live.begin(), live.end());
-    constexpr uint64_t budget = 64ULL * 1024 * 1024;
-    const auto lacking = live[2];
-    const std::function<std::optional<bool>(const NodeId&, const ObjectId&)> lacks_one =
-        [&](const NodeId&, const ObjectId& id) { return std::optional<bool>(id != lacking); };
-
-    const std::vector<ObjectId> none;
-    const auto idle = bench.store()->repair_step(budget, 16, live, {}, 0, {}, std::nullopt,
-                                                 lacks_one, std::span<const ObjectId>(none));
-    CHECK(idle.push_examined == 0);
-    CHECK(peer.puts.load() == 0);
-
-    // Listed and gone from here: passed over, nothing read or sent for it.
-    const auto gone = pattern(64 * 1024, 99);
-    std::vector<ObjectId> listed{lacking, object_id(gone)};
-    std::sort(listed.begin(), listed.end());
-    size_t examined = 0;
-    for (int step = 0; step < 8 && peer.puts.load() == 0; ++step)
-        examined += bench.store()
-                        ->repair_step(budget, 16, live, {}, 0, {}, std::nullopt, lacks_one,
-                                      std::span<const ObjectId>(listed))
-                        .push_examined;
-    CHECK(peer.puts.load() == 1);
-    CHECK(peer.batch_requests.load() == 0);
-    CHECK(examined <= listed.size());
-    CHECK(bench.store()->repair_diagnostics().local_unreadable == 0);
-}
-
-MACHA_FAST_TEST("rpc_cluster", test_repair_probes_without_credit_and_transfers_only_with_it) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    const auto held_bytes = pattern(256 * 1024, 41);
-    const auto held = object_id(held_bytes);
-    const auto wanted_bytes = pattern(256 * 1024, 42);
-    const auto wanted = object_id(wanted_bytes);
-    peer.serves = wanted_bytes;
-    REQUIRE(bench.local.data().put(held, held_bytes));
-
-    auto store = bench.store();
-    REQUIRE(store->should_own(wanted));
-    const std::vector<ObjectId> held_live{held};
-    auto push = store->repair_step(held_bytes.size() - 1, 16, held_live);
-    CHECK(peer.batch_requests.load() == 1);
-    CHECK(peer.puts.load() == 0);
-    CHECK(push.credit_limited);
-    CHECK(!push.complete);
-    push = store->repair_step(held_bytes.size(), 16, held_live);
-    CHECK(peer.puts.load() == 1);
-    CHECK(!push.credit_limited);
-    peer.holds_everything = true;
-
-    std::vector<ObjectId> pull_live{held, wanted};
-    std::sort(pull_live.begin(), pull_live.end());
-    const auto extent = bench.config().extent_size;
-    auto puller = bench.store();
-    DistributedStore::RepairResult pull;
-    for (int step = 0; step < 8 && !pull.credit_limited; ++step)
-        pull = puller->repair_step(extent - 1, 16, pull_live);
-    CHECK(pull.credit_limited);
-    CHECK(peer.fetches.load() == 0);
-    CHECK(!bench.local.data().has(wanted));
-    for (int step = 0; step < 8 && !bench.local.data().has(wanted); ++step)
-        (void)puller->repair_step(extent, 16, pull_live);
-    CHECK(peer.fetches.load() == 1);
-    CHECK(bench.local.data().has(wanted));
-}
-
-// A settled pull is settled for the list it walked. A list that arrives after
-// an empty one, or after the last one was finished while the push still ran,
-// is walked by the step that first sees it.
-MACHA_FAST_TEST("rpc_cluster", test_the_repair_step_that_first_sees_a_new_pull_list_walks_it) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    peer.holds_everything = true;
-    const auto wanted_bytes = pattern(256 * 1024, 43);
-    const auto wanted = object_id(wanted_bytes);
-    peer.serves = wanted_bytes;
-
-    auto store = bench.store();
-    REQUIRE(store->should_own(wanted));
-    const auto budget = 64ULL * 1024 * 1024;
-    const std::vector<ObjectId> none;
-    const std::vector<ObjectId> named{wanted};
-    const auto step = [&](const std::vector<ObjectId>& pull, uint64_t version) {
-        return store->repair_step(budget, 16, std::nullopt, {}, 0, {},
-                                  std::span<const ObjectId>(pull), {},
-                                  std::span<const ObjectId>(none), version, 1);
-    };
-
-    bool settled = false;
-    for (int attempt = 0; attempt < 4 && !settled; ++attempt)
-        settled = step(none, 1).complete;
-    REQUIRE(settled);
-    const auto filled = step(named, 2);
-    CHECK(peer.fetches.load() == 1);
-    CHECK(bench.local.data().has(wanted));
-    CHECK(filled.pull_examined == 1);
-}
-
-MACHA_FAST_TEST("rpc_cluster", test_a_pull_list_new_while_the_push_runs_is_not_passed_over) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    peer.holds_everything = true;
-    const auto first_bytes = pattern(64 * 1024, 44);
-    const auto second_bytes = pattern(64 * 1024, 45);
-    const auto second = object_id(second_bytes);
-    peer.serves = second_bytes;
-    REQUIRE(bench.local.data().put(object_id(first_bytes), first_bytes));
-    // More to push than one step examines, so the first list's pull finishes
-    // while the pass is still open.
-    const auto pushing = local_objects(bench, 100, 4 * 1024, 60);
-
-    auto store = bench.store();
-    REQUIRE(store->should_own(second));
-    const auto budget = 64ULL * 1024 * 1024;
-    const std::vector<ObjectId> first_list{object_id(first_bytes)};
-    const std::vector<ObjectId> second_list{second};
-    const auto step = [&](const std::vector<ObjectId>& pull, uint64_t version) {
-        return store->repair_step(budget, 16, std::nullopt, {}, 0, {},
-                                  std::span<const ObjectId>(pull), {},
-                                  std::span<const ObjectId>(pushing), version, 1);
-    };
-
-    const auto opening = step(first_list, 1);
-    REQUIRE(!opening.complete);
-    (void)step(second_list, 2);
-    CHECK(peer.fetches.load() == 1);
-    CHECK(bench.local.data().has(second));
-}
-
-// The push cursor survives a new live-set generation and a restart (each
-// object passed again would cost a full read on the peer). With no
-// generation, a pass a different live set arrived part-way through is not
-// reported settled; the same set again is.
-MACHA_FAST_TEST("rpc_cluster", test_repair_pass_keeps_its_place_across_live_sets_and_restarts) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    peer.holds_everything = true;
-    const auto live = local_objects(bench, 100, 4 * 1024, 50);
-    const auto repair_dir = bench.config().state_path / "repair";
-    {
-        auto store = bench.store(DistributedStoreOptions{repair_dir / "push-position", {}});
-        const auto first = store->repair_step(64ULL * 1024 * 1024, 16, live, {}, 1);
-        CHECK(first.push_examined == 64);
-        CHECK(peer.batch_requests.load() == 4);
-        const auto second = store->repair_step(64ULL * 1024 * 1024, 16, live, {}, 2);
-        CHECK(second.push_examined == 36);
-        CHECK(peer.batch_requests.load() == 4 + 3);
-        CHECK(!second.complete);
-    }
-
-    const auto restart_position = repair_dir / "restart-position";
-    peer.batch_requests = 0;
-    {
-        auto store = bench.store(DistributedStoreOptions{restart_position, {}});
-        CHECK(store->repair_step(64ULL * 1024 * 1024, 16, live, {}, 3).push_examined == 64);
-        CHECK(peer.batch_requests.load() == 4);
-    }
-    peer.batch_requests = 0;
-    auto restarted = bench.store(DistributedStoreOptions{restart_position, {}});
-    CHECK(restarted->repair_step(64ULL * 1024 * 1024, 16, live, {}, 3).push_examined == 36);
-    CHECK(peer.batch_requests.load() == 3);
-
-    const std::vector<ObjectId> another = live;
-    const auto pass_settles = [&](const std::vector<ObjectId>& second) {
-        auto store = bench.store();
-        REQUIRE(!store->repair_step(64ULL * 1024 * 1024, 16, live).complete);
-        for (int step = 0; step < 20; ++step) {
-            const auto passes = store->repair_diagnostics().passes_completed;
-            const auto result = store->repair_step(64ULL * 1024 * 1024, 16, second);
-            if (store->repair_diagnostics().passes_completed > passes)
-                return result.complete;
-        }
-        CHECK(!"no repair pass ended in 20 steps");
-        return false;
-    };
-    CHECK(pass_settles(live));
-    CHECK(!pass_settles(another));
-}
-
-// Small-object pushes measure round trips and far-end writes, not bandwidth,
-// so only a transfer of half an extent or more moves the link estimate.
-MACHA_FAST_TEST("rpc_cluster", test_repair_bandwidth_estimate_ignores_small_transfers) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    RepairPeer peer(bench);
-    const auto small = local_objects(bench, 1, 16 * 1024, 71);
-    auto store = bench.store();
-    (void)store->repair_step(64ULL * 1024 * 1024, 16, small);
-    REQUIRE(peer.puts.load() == 1);
-    CHECK(store->estimated_network_bps() == 0.0);
-
-    const auto large = local_objects(bench, 1, bench.config().extent_size / 2, 72);
-    auto extents = bench.store();
-    (void)extents->repair_step(64ULL * 1024 * 1024, 16, large);
-    REQUIRE(peer.puts.load() == 2);
-    CHECK(extents->estimated_network_bps() > 0.0);
-}
-
-// Pull decides "already held" by index lookup, never by reading the extent
-// (no DATA admission), and the progress shows in the diagnostics.
-MACHA_FAST_TEST("rpc_cluster", test_repair_decides_already_held_without_reading_the_extent) {
-    StoreBench bench;
-    const auto live = local_objects(bench, 24, 64 * 1024, 200);
-    auto store = bench.store();
-    const auto before = bench.resources.data.stats().speculative_admissions;
-    size_t examined = 0;
-    for (int pass = 0; pass < 8 && examined < live.size(); ++pass)
-        examined += store->repair_step(8ULL * 1024 * 1024, 16, live).pull_examined;
-    CHECK(examined == live.size());
-    CHECK(bench.resources.data.stats().speculative_admissions == before);
-    CHECK(store->repair_diagnostics().pull_examined == examined);
-}
-
-// Repair yields between operations, never inside one: a pull whose turn ends
-// while the peer is answering still lands.
-MACHA_FAST_TEST("rpc_cluster", test_repair_keeps_a_pull_that_was_in_flight_when_its_turn_ended) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    const auto bytes = pattern(512 * 1024, 77);
-    const auto id = object_id(bytes);
-    std::atomic_uint fetches{};
-    std::atomic_uint polls_in_flight{};
-    std::atomic_bool fetching{};
-    bench.node.add_peer(StoreBench::peer(), [&](MessageType type, const Bytes&, FrameType) {
-        if (type != MessageType::get_object)
-            return RpcMessage{MessageType::ok, {}};
-        ++fetches;
-        fetching = true;
-        // Holds the reply long enough for a poll of the yield predicate.
-        (void)wait_until([&] { return polls_in_flight.load() > 0; }, 100ms, 1ms);
-        fetching = false;
-        return object_reply(bytes);
-    });
-    auto store = bench.store();
-    REQUIRE(store->should_own(id));
-    const std::vector<ObjectId> live{id};
-    const auto result = store->repair_step(8ULL * 1024 * 1024, 8, live, [&] {
-        if (fetching.load())
-            ++polls_in_flight;
-        return fetches.load() > 0;
-    });
-    CHECK(fetches.load() == 1);
-    CHECK(result.bytes_transferred == bytes.size());
-    REQUIRE(bench.local.data().valid(id));
-    CHECK(*bench.local.data().get(id) == bytes);
-}
-
-// A peer that holds `bytes` and serves them.
-void add_serving_peer(StoreBench& bench, const Bytes& bytes) {
-    bench.node.add_peer(StoreBench::peer(),
-                        [bytes](MessageType type, const Bytes& request, FrameType) {
-                            if (type == MessageType::get_object)
-                                return object_reply(bytes);
-                            if (type == MessageType::have_valid_objects)
-                                return presence_reply(request, true);
-                            return RpcMessage{MessageType::ok, {}};
-                        });
-}
-
-// A corrupt local copy (it fails authentication) is never served: the read
-// comes from a peer and the fetched bytes replace it, as they do a copy that
-// is gone. Unread, scrub finds a corrupt copy and discards it, and repair
-// restores it.
-MACHA_FAST_TEST("rpc_cluster", test_store_heals_a_bad_local_copy_from_a_peer) {
-    StoreBench bench([](Config& c) {
-        c.replication = 2;
-        c.storage_packing = StoragePackingConfig{0, 0};
-    });
-    const auto bytes = pattern(256 * 1024, 7);
-    const auto id = object_id(bytes);
-    add_serving_peer(bench, bytes);
-    auto& data = bench.local.data();
-    const auto backend = bench.config().storage_backends.front().path;
-    REQUIRE(data.put(id, bytes));
-    auto store = bench.store();
-
-    corrupt_object(backend, id);
-    REQUIRE(!data.get(id).has_value());
-    const auto fetched = store->get(id);
-    REQUIRE(fetched.has_value());
-    CHECK(*fetched == bytes);
-    store->wait_local_copies_settled();
-    CHECK(data.get(id) == bytes);
-
-    REQUIRE(data.remove(id));
-    CHECK(store->get(id) == bytes);
-    store->wait_local_copies_settled();
-    CHECK(data.get(id) == bytes);
-
-    corrupt_object(backend, id);
-    store->scrub_once(128ULL * 1024 * 1024);
-    CHECK(!data.has(id));
-    const std::vector<ObjectId> live{id};
-    for (int step = 0; step < 4 && !data.has(id); ++step)
-        store->repair_once(128ULL * 1024 * 1024, live);
-    CHECK(data.get(id) == bytes);
-}
-
-// A persistent cache enabled at runtime keeps a playback fetch: the bytes land
-// in the cache rather than the DATA store, and answer a later read.
-MACHA_FAST_TEST("rpc_cluster", test_store_runtime_cache_keeps_a_playback_fetch) {
-    StoreBench bench([](Config& c) { c.replication = 2; });
-    const auto bytes = pattern(256 * 1024, 11);
-    const auto id = object_id(bytes);
-    add_serving_peer(bench, bytes);
-    auto cached = bench.config();
-    cached.cache.path = bench.config().state_path.parent_path() / "cache";
-    cached.cache.max_blocks = 8;
-    bench.local.reconfigure(cached);
-    REQUIRE(bench.local.cache().enabled());
-
-    auto store = bench.store();
-    const auto fetched = store->get(id, 0, true);
-    REQUIRE(fetched == bytes);
-    store->wait_local_copies_settled();
-    CHECK(bench.local.cache().has(id));
-    CHECK(!bench.local.data().has(id));
-    const auto gets = bench.node.calls_of(MessageType::get_object);
-    CHECK(store->get(id, 0, true) == bytes);
-    CHECK(bench.node.calls_of(MessageType::get_object) == gets);
-}
-
-// The control store is not on the DATA device: finding a local control
-// object never waits for DATA credit. A namespace node is written by a node
-// on its own.
-MACHA_FAST_TEST("rpc_cluster", test_store_control_objects_take_no_data_credit_and_commit_alone) {
-    StoreBench bench([](Config& c) {
-        c.data_inflight_bytes = 2 * c.extent_size;
-        c.data_viewer_reserve_bytes = c.extent_size;
-        c.maintenance.background_concurrency = 1;
-    });
-    const auto extent = bench.config().extent_size;
-    const auto bytes = pattern(18 * 1024, 91);
-    const auto id = object_id(bytes);
-    REQUIRE(bench.local.control().put(id, bytes));
-    auto store = bench.store();
-    auto held = bench.resources.data.acquire(DataWorkContext(FrameType::loader, extent), extent);
-    REQUIRE(held.has_value());
-    auto found = std::async(std::launch::async, [&] { return store->ensure_control_local(id); });
-    const bool prompt = found.wait_for(scaled(2s)) == std::future_status::ready;
-    held.reset(); // lets a regressed build finish rather than hang the suite
-    CHECK(prompt);
-    CHECK(found.get());
-
-    auto nodes = ControlNamespaceNodeStore::for_commit(bench.local.control(), *store);
-    const auto node = nodes.put(pattern(512, 17));
-    CHECK(bench.local.control().has(node));
-    CHECK(nodes.written() == std::vector<ObjectId>{node});
 }
 
 // The startup gate fires on silence, never on slow progress: a reading that
@@ -942,7 +56,7 @@ MACHA_FAST_TEST("rpc_cluster", test_store_control_objects_take_no_data_credit_an
 // zero turns either off. Readings come at a quarter of a short window.
 MACHA_FAST_TEST("rpc_cluster", test_startup_gate_fires_on_silence_not_on_slow_progress) {
     using Gate = StartupStallGate;
-    const auto t0 = Gate::Clock::time_point{} + 1h;
+    const auto t0 = Clock::time_point{} + 1h;
     Gate gate(1200ms, 0ms, t0, 7);
     uint64_t progress = 7;
     for (auto at = 100ms; at <= 3000ms; at += 100ms)
@@ -1057,101 +171,6 @@ MACHA_TEST("rpc_cluster", test_torrent_listing_is_served_from_memory_never_a_sur
     CHECK(coordinator.request(listed.id).has_value());
     CHECK(!coordinator.request("does-not-exist").has_value());
     CHECK(metadata.surveys.load() == 0);
-}
-
-// Maintenance paces repair by weight against busier classes and never stops
-// it: with a peer reporting viewer traffic throughout, and then with this
-// node's loader never going quiet, each missing copy still comes back. Under
-// the viewers the pacer is seen turning passes away between repair's turns.
-MACHA_TEST("rpc_cluster", test_repair_is_paced_not_stopped_while_higher_classes_stay_busy) {
-    TestCluster cluster;
-    const auto& keys = cluster.keys();
-    const auto p1 = free_port();
-    const auto p2 = free_port();
-    auto c1 = config_for(cluster.path() / "n1", cluster.keyfile(), p1, {{"127.0.0.1", p2}});
-    auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
-    for (auto* config : {&c1, &c2}) {
-        config->replication = 1;
-        config->write_copies = 1;
-        config->metadata_write_copies = 1;
-        config->maintenance.interval = 50ms;
-        config->maintenance.foreground_quiet = 500ms;
-        config->maintenance.no_progress_backoff = 500ms;
-        config->maintenance.busy_bandwidth_fraction = 0.0;
-    }
-
-    Service s1(c1, keys, test_durability_window);
-    Service s2(c2, keys, test_durability_window);
-    s1.start();
-    s2.start();
-    REQUIRE(wait_until([&] {
-        return s1.node().membership().active().size() == 2 &&
-               s2.node().membership().active().size() == 2;
-    }));
-    REQUIRE(s1.node().wait_local_state_ready(std::chrono::seconds{10}));
-    REQUIRE(s2.node().wait_local_state_ready(std::chrono::seconds{10}));
-
-    // An object s1 holds and s2 is claimed for; s2 is told storage changed.
-    const auto lose_a_copy = [&](uint8_t salt) {
-        const auto bytes = pattern(96 * 1024 + 31, salt);
-        const auto id = object_id(bytes);
-        REQUIRE(s1.local_state().data().put(id, bytes));
-        const RetentionDot claim{s1.node().node_id(), 0xfeed00u + salt};
-        s1.local_state().retention().retain(RetentionClass::data, id, claim);
-        s2.local_state().retention().retain(RetentionClass::data, id, claim);
-        REQUIRE(!s2.local_state().data().valid(id));
-        s2.resources().events.notify(NodeEvent::storage);
-        return std::pair{id, bytes};
-    };
-
-    // Another node, as s2's telemetry sees it, playing throughout.
-    {
-        std::atomic_bool watching{true};
-        StandInPeer viewer(cluster, "viewer",
-                           {.bootstrap = {{"127.0.0.1", p2}},
-                            .telemetry =
-                                [&](dannan::status::Telemetry& record) {
-                                    if (watching.load())
-                                        record.set_traffic(
-                                            250, {{static_cast<uint8_t>(FrameType::foreground), 0,
-                                                   0, 1'300'000, 0}});
-                                },
-                            .hosts_extents = false});
-        viewer.start();
-        REQUIRE(wait_until([&] { return s2.node().peer_viewers_active(3000ms); }));
-        const auto [id, bytes] = lose_a_copy(1);
-        const bool restored = wait_until([&] { return s2.local_state().data().valid(id); }, 10s);
-        // The passes that restored it ran with the peer's viewer active.
-        // Whether one also waited on the share depends on its budget then.
-        const auto paced_by = s2.repair_diagnostics().paced_by;
-        watching = false;
-        REQUIRE(restored);
-        CHECK(*s2.local_state().data().get(id) == bytes);
-        CHECK((paced_by & DistributedStore::paced_by_peer_viewer));
-    }
-
-    // This node's loader, active throughout.
-    std::atomic_bool loading{true};
-    std::thread loader([&] {
-        while (loading.load()) {
-            s2.resources().activity.note(FrameType::loader, 64 * 1024);
-            std::this_thread::sleep_for(5ms);
-        }
-    });
-    REQUIRE(wait_until(
-        [&] {
-            return s2.resources().activity.idle_for(WorkClass::loader) <
-                   c2.maintenance.foreground_quiet;
-        },
-        5s));
-    const auto [id, bytes] = lose_a_copy(2);
-    const bool restored = wait_until([&] { return s2.local_state().data().valid(id); }, 10s);
-    CHECK(s2.resources().activity.idle_for(WorkClass::loader) < c2.maintenance.foreground_quiet);
-    CHECK((s2.repair_diagnostics().paced_by & DistributedStore::paced_by_loader));
-    loading = false;
-    loader.join();
-    REQUIRE(restored);
-    CHECK(*s2.local_state().data().get(id) == bytes);
 }
 
 MACHA_TEST("rpc_cluster", test_mutual_bootstrap_prunes_cross_dial) {
@@ -1273,133 +292,6 @@ MACHA_TEST("rpc_cluster", test_service_shutdown_cancels_pending_outbound_rpc_bef
     peer.stop();
 }
 
-MACHA_FAST_TEST("rpc_cluster", test_data_credit_wait_gives_up_when_nothing_is_moving) {
-    // A DATA credit wait with no deadline gives up only when the arbiter is
-    // wholly stalled; any release resets the window, so contention still waits.
-    constexpr uint64_t capacity = 4 * 1024 * 1024;
-    constexpr uint64_t reserve = 1024 * 1024;
-    constexpr uint64_t chunk = 1024 * 1024;
-
-    // background_concurrency 2: a third loader acquire cannot be admitted
-    // while the first two are held.
-    DataResourceArbiter arbiter(capacity, reserve, 2, 200ms);
-    auto context = DataWorkContext(FrameType::loader, chunk);
-    auto first = arbiter.acquire(context, chunk);
-    auto second = arbiter.acquire(context, chunk);
-    REQUIRE(first.has_value());
-    REQUIRE(second.has_value());
-
-    const auto started = Clock::now();
-    auto third = arbiter.acquire(context, chunk);
-    const auto waited =
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
-    // It gives up after the no-progress window instead of hanging.
-    CHECK(!third.has_value());
-    CHECK(waited >= 200ms);
-    CHECK(waited < 5s);
-
-    // Releasing makes room again: giving up once does not poison the arbiter.
-    first.reset();
-    auto fourth = arbiter.acquire(context, chunk);
-    CHECK(fourth.has_value());
-}
-
-MACHA_FAST_TEST("rpc_cluster", test_data_credit_wait_survives_genuine_contention) {
-    // A waiter does not give up while work flows: a release inside the
-    // no-progress window resets it, and the waiter is admitted.
-    constexpr uint64_t capacity = 4 * 1024 * 1024;
-    constexpr uint64_t reserve = 1024 * 1024;
-    constexpr uint64_t chunk = 1024 * 1024;
-
-    DataResourceArbiter arbiter(capacity, reserve, 2, 400ms);
-    auto context = DataWorkContext(FrameType::loader, chunk);
-    auto first = arbiter.acquire(context, chunk);
-    auto second = arbiter.acquire(context, chunk);
-    REQUIRE(first.has_value());
-    REQUIRE(second.has_value());
-
-    std::jthread releaser([&] {
-        std::this_thread::sleep_for(150ms);
-        first.reset();
-    });
-
-    auto third = arbiter.acquire(context, chunk);
-    CHECK(third.has_value());
-}
-
-MACHA_TEST("rpc_cluster", test_storage_data_credit_reserves_viewer_headroom_and_control) {
-    TestNode fixture("data-resource-viewer-reserve", ConfigProfile::functional);
-    auto& config = fixture.config();
-    const auto extent = config.extent_size;
-    config.data_inflight_bytes = 4 * extent;
-    config.data_viewer_reserve_bytes = extent;
-    // Fix the ceiling: its default, hardware_concurrency() / 2, would block the
-    // three loader acquires below on hosts with fewer than six cores.
-    config.maintenance.background_concurrency = 4;
-    auto& node = fixture.start();
-
-    const auto bytes = pattern(64 * 1024, 77);
-    const auto id = object_id(bytes);
-    REQUIRE(node.local_store().put(id, bytes));
-
-    auto loader_context = DataWorkContext(FrameType::loader, extent);
-    auto first = node.resources.data.acquire(loader_context, extent);
-    auto second = node.resources.data.acquire(loader_context, extent);
-    auto third = node.resources.data.acquire(loader_context, extent);
-    REQUIRE(first.has_value());
-    REQUIRE(second.has_value());
-    REQUIRE(third.has_value());
-
-    // Another node asking this one for the object.
-    StandInPeer client(fixture.path(), fixture.keyfile(), "client", {});
-    client.start();
-    Endpoint endpoint{"127.0.0.1", config.port};
-    Writer request;
-    request.fixed(id.bytes);
-
-    auto blocked_loader = client.call_async(endpoint, MessageType::get_object, request.data(),
-                                            FrameType::loader, call_deadline::object_transfer);
-    REQUIRE(wait_until([&] { return node.resources.data.stats().loader_waits >= 1; }, 1s));
-
-    // The viewer request uses the reserved DATA credit; fast CONTROL is outside the arbiter.
-    auto viewer_started = Clock::now();
-    auto viewer = client.call(endpoint, MessageType::get_object, request.data(),
-                              FrameType::foreground, 500ms);
-    CHECK(viewer.message.type == MessageType::object_reply);
-    CHECK(Clock::now() - viewer_started < 200ms);
-
-    auto control_started = Clock::now();
-    auto control = client.call(endpoint, MessageType::ping, {}, FrameType::control, 500ms);
-    CHECK(control.message.type == MessageType::ok);
-    CHECK(Clock::now() - control_started < 200ms);
-
-    // Presence validation reads the whole object, so it goes through
-    // speculative DATA admission, not a CONTROL worker.
-    auto blocked_validation =
-        client.call_async(endpoint, MessageType::have_object, request.data(),
-                          FrameType::speculative, call_deadline::presence_probe);
-    REQUIRE(blocked_validation.wait_for(scaled(1s)) == std::future_status::ready);
-    CHECK(blocked_validation.get().message.type == MessageType::error);
-    auto second_control = client.call(endpoint, MessageType::ping, {}, FrameType::control, 500ms);
-    CHECK(second_control.message.type == MessageType::ok);
-    CHECK(blocked_loader.wait_for(scaled(20ms)) == std::future_status::timeout);
-
-    first.reset();
-    REQUIRE(blocked_loader.wait_for(scaled(1s)) == std::future_status::ready);
-    CHECK(blocked_loader.get().message.type == MessageType::object_reply);
-    CHECK(
-        client
-            .call(endpoint, MessageType::have_object, request.data(), FrameType::speculative, 500ms)
-            .message.type == MessageType::bool_reply);
-
-    const auto stats = node.resources.data.stats();
-    CHECK(stats.viewer_admissions >= 1);
-    CHECK(stats.loader_waits >= 1);
-    CHECK(stats.peak_used_bytes == config.data_inflight_bytes);
-
-    client.stop();
-}
-
 MACHA_TEST("rpc_cluster", test_joiner_cannot_form_genesis) {
     TestService fixture("joiner");
     auto& config = fixture.config();
@@ -1472,8 +364,8 @@ MACHA_TEST("rpc_cluster", test_bootstrap_joiner_requires_complete_checkpoint_sur
     REQUIRE(wait_until([&] { return active_on(node, phantom.id); }, 15s));
     REQUIRE(node.wait_local_state_ready(10s));
 
-    auto metadata_store = macha::test_support::distributed_store_for(node);
-    MetadataManager metadata(node, node.local_state(), node.metadata_server(), *metadata_store);
+    MetadataManager metadata(node, node.local_state(), node.metadata_server(),
+                             node.store_context());
     bool rejected = false;
     try {
         (void)metadata.snapshot_view();
@@ -1574,7 +466,10 @@ MACHA_TEST("rpc_cluster", test_two_node_mutual_bootstrap_metadata_write_floor) {
         while (!go.load(std::memory_order_acquire))
             std::this_thread::yield();
         try {
-            s1.filesystem().mkdir("/from-node-1", 0755, getuid(), getgid());
+            // A forming set refuses with MetadataNotReady; callers retry it.
+            if (!retry_while_not_ready(
+                    [&] { s1.filesystem().mkdir("/from-node-1", 0755, getuid(), getgid()); }))
+                throw std::runtime_error("node 1's first write never left formation");
         } catch (...) {
             first_error = std::current_exception();
         }
@@ -1584,7 +479,9 @@ MACHA_TEST("rpc_cluster", test_two_node_mutual_bootstrap_metadata_write_floor) {
         while (!go.load(std::memory_order_acquire))
             std::this_thread::yield();
         try {
-            s2.filesystem().mkdir("/from-node-2", 0755, getuid(), getgid());
+            if (!retry_while_not_ready(
+                    [&] { s2.filesystem().mkdir("/from-node-2", 0755, getuid(), getgid()); }))
+                throw std::runtime_error("node 2's first write never left formation");
         } catch (...) {
             second_error = std::current_exception();
         }
@@ -1629,15 +526,17 @@ MACHA_TEST("rpc_cluster", test_two_node_mutual_bootstrap_metadata_write_floor) {
         }
     }));
 
-    MetadataManager m1(s1.node(), s1.local_state(), s1.metadata_server(), s1.store());
+    MetadataManager m1(s1.node(), s1.local_state(), s1.metadata_server(), s1.store_context());
     auto snapshot = m1.snapshot();
     CHECK(snapshot.metadata_voters.empty());
     CHECK(snapshot.data_replication == 2);
 
     auto entry = s1.filesystem().getattr("/media/two-replicas.bin");
     REQUIRE(entry.extents.size() == 1);
-    CHECK(s1.local_state().data().has(entry.extents.front().id));
-    CHECK(s2.local_state().data().has(entry.extents.front().id));
+    CHECK(s1.store_node().data().has(entry.extents.front().id));
+    // The write is answered at `persisted`, one disk; the second copy follows by prompt
+    // replication.
+    CHECK(wait_until([&] { return s2.store_node().data().has(entry.extents.front().id); }, 20s));
 
     s2.stop();
     s1.stop();
@@ -1716,8 +615,8 @@ MACHA_TEST("rpc_cluster", test_service_metadata_repair_coalesces_real_generation
     const auto claimed = s1.metadata_convergence_diagnostics();
     CHECK(claimed.runs_scheduled >= before.runs_scheduled + 1);
     const auto metadata_events = [&] {
-        return s1.resources().events.count(NodeEvent::metadata) +
-               s1.resources().events.count(NodeEvent::topology);
+        return s1.resources().events.count(node_event::metadata) +
+               s1.resources().events.count(node_event::membership);
     };
     const auto events_claimed = metadata_events();
 
@@ -2071,8 +970,8 @@ MACHA_TEST("rpc_cluster", test_service_same_generation_sibling_notice_triggers_r
         entry.gid = getgid();
         MetadataDelta delta;
         delta.upsert_entries[path] = entry;
-        auto snapshot = macha::test_support::with_namespace_delta(
-            decode_snapshot(base.payload), service.local_state().control(), service.store(), delta);
+        auto snapshot = macha::test_support::with_namespace_delta(decode_snapshot(base.payload),
+                                                                  service.store_context(), delta);
         ++snapshot.mutation_sequences[service.node().node_id()];
 
         MetadataRecord sibling;
@@ -2103,8 +1002,8 @@ MACHA_TEST("rpc_cluster", test_service_same_generation_sibling_notice_triggers_r
     // The node counts a changed accepted head as an event; the held pass turns
     // it into convergence demand once released.
     const auto convergence_events = [](Service& service) {
-        return service.resources().events.count(NodeEvent::metadata) +
-               service.resources().events.count(NodeEvent::topology);
+        return service.resources().events.count(node_event::metadata) +
+               service.resources().events.count(node_event::membership);
     };
     const auto before_sibling_notice = convergence_events(s1);
 
@@ -2116,7 +1015,7 @@ MACHA_TEST("rpc_cluster", test_service_same_generation_sibling_notice_triggers_r
     // Identical acceptance evidence produces no local event and no rebroadcast.
     std::this_thread::sleep_for(100ms);
     const auto metadata_only = [](Service& service) {
-        return service.resources().events.count(NodeEvent::metadata);
+        return service.resources().events.count(node_event::metadata);
     };
     const auto before_metadata1 = metadata_only(s1);
     const auto before_metadata2 = metadata_only(s2);
@@ -2196,8 +1095,8 @@ MACHA_TEST("rpc_cluster", test_a_head_from_an_unknown_history_is_merged) {
     node.start();
     REQUIRE(node.wait_local_state_ready(10s));
 
-    auto metadata_store = macha::test_support::distributed_store_for(node);
-    MetadataManager metadata(node, node.local_state(), node.metadata_server(), *metadata_store);
+    MetadataManager metadata(node, node.local_state(), node.metadata_server(),
+                             node.store_context());
     const auto directory = [] {
         FsEntry entry;
         entry.type = EntryType::directory;
@@ -2221,8 +1120,7 @@ MACHA_TEST("rpc_cluster", test_a_head_from_an_unknown_history_is_merged) {
     foreign_delta.erase_entries.push_back("/mine");
     foreign_delta.upsert_entries["/theirs"] = made;
     auto foreign_snapshot = macha::test_support::with_namespace_delta(
-        decode_snapshot(mine.payload), node.local_state().control(), *metadata_store,
-        foreign_delta);
+        decode_snapshot(mine.payload), node.store_context(), foreign_delta);
     foreign_snapshot.mutation_sequences.clear();
     foreign_snapshot.legacy_clock.emplace();
     foreign_snapshot.mutation_sequences[theirs.author] = theirs.sequence;
@@ -2241,8 +1139,7 @@ MACHA_TEST("rpc_cluster", test_a_head_from_an_unknown_history_is_merged) {
     REQUIRE(node.metadata_replica().accepted_heads().size() == 2);
 
     const auto holds = [&](const MetadataSnapshot& snapshot, std::string_view path) {
-        return macha::test_support::namespace_holds(snapshot, node.local_state().control(),
-                                                    *metadata_store, path);
+        return macha::test_support::namespace_holds(snapshot, node.store_context(), path);
     };
     const auto merged = metadata.snapshot();
     CHECK(holds(merged, "/mine"));
@@ -2347,8 +1244,7 @@ MACHA_TEST("rpc_cluster", test_concurrent_reads_during_divergence_produce_one_re
         },
         10s));
 
-    auto metadata1_store = macha::test_support::distributed_store_for(n1);
-    MetadataManager metadata1(n1, n1.local_state(), n1.metadata_server(), *metadata1_store);
+    MetadataManager metadata1(n1, n1.local_state(), n1.metadata_server(), n1.store_context());
     // One mutation, so the siblings fork from a real post-genesis record.
     REQUIRE(macha::test_support::retry_while_not_ready([&] {
         metadata1.mutate_delta([](MetadataSnapshot&, MetadataDelta& delta) {
@@ -2372,8 +1268,8 @@ MACHA_TEST("rpc_cluster", test_concurrent_reads_during_divergence_produce_one_re
         entry.gid = getgid();
         MetadataDelta delta;
         delta.upsert_entries[path] = entry;
-        auto snapshot = macha::test_support::with_namespace_delta(
-            decode_snapshot(base.payload), node.local_state().control(), *metadata1_store, delta);
+        auto snapshot = macha::test_support::with_namespace_delta(decode_snapshot(base.payload),
+                                                                  node.store_context(), delta);
         ++snapshot.mutation_sequences[node.node_id()];
 
         MetadataRecord sibling;
@@ -2732,17 +1628,17 @@ MACHA_HEAVY_TEST("rpc_cluster", test_a_file_touch_commits_while_a_holder_is_away
     REQUIRE(entry.extents.size() == 1);
     const auto extent = entry.extents.front().id;
     REQUIRE(wait_until([&] {
-        return s1.local_state().data().valid(extent) && s2.local_state().data().valid(extent) &&
-               s3->local_state().data().valid(extent);
+        return s1.store_node().data().valid(extent) && s2.store_node().data().valid(extent) &&
+               s3->store_node().data().valid(extent);
     }));
     // The accepted file reference installed a DATA claim here at once, and
     // on the holders present once the commit reached them.
-    CHECK(s1.local_state().retention().retained(RetentionClass::data, extent));
+    CHECK(s1.store_node().claims().retained(RetentionClass::data, extent));
     REQUIRE(s1.metadata_manager().wait_replicated(20s));
     CHECK(wait_until(
-        [&] { return s2.local_state().retention().retained(RetentionClass::data, extent); }, 20s));
+        [&] { return s2.store_node().claims().retained(RetentionClass::data, extent); }, 20s));
     CHECK(wait_until(
-        [&] { return s3->local_state().retention().retained(RetentionClass::data, extent); }, 20s));
+        [&] { return s3->store_node().claims().retained(RetentionClass::data, extent); }, 20s));
 
     const auto before = s1.local_state().replica().committed();
     s3->stop();
@@ -2758,7 +1654,7 @@ MACHA_HEAVY_TEST("rpc_cluster", test_a_file_touch_commits_while_a_holder_is_away
     CHECK((s1.filesystem().getattr("/retained.bin").mode & 0777U) == 0600U);
     CHECK(s1.local_state().replica().committed().hash != before.hash);
     const auto dot = [&](Service& service) {
-        const auto claims = service.local_state().retention().claims(RetentionClass::data, extent);
+        const auto claims = service.store_node().claims().claims(RetentionClass::data, extent);
         const auto found = claims.adds.find(s1.node().node_id());
         return found == claims.adds.end() ? uint64_t{0} : found->second;
     };
@@ -2844,6 +1740,7 @@ MACHA_TEST("rpc_cluster", test_a_delete_is_reclaimed_while_a_node_is_away) {
         config->maintenance.foreground_quiet = 10ms;
         config->maintenance.no_progress_backoff = 500ms;
         config->maintenance.garbage_grace = 0ms;
+        config->maintenance.collect_garbage = true;
     }
 
     Service s1(c1, keys, test_durability_window);
@@ -2891,9 +1788,9 @@ MACHA_TEST("rpc_cluster", test_a_delete_is_reclaimed_while_a_node_is_away) {
     s1.filesystem().unlink("/partition-retain.bin");
     REQUIRE(wait_until(
         [&] {
-            return !s1.local_state().retention().retained(RetentionClass::data, extent) &&
-                   !s2.local_state().retention().retained(RetentionClass::data, extent) &&
-                   !s1.local_state().data().valid(extent) && !s2.local_state().data().valid(extent);
+            return !s1.store_node().claims().retained(RetentionClass::data, extent) &&
+                   !s2.store_node().claims().retained(RetentionClass::data, extent) &&
+                   !s1.store_node().data().valid(extent) && !s2.store_node().data().valid(extent);
         },
         20s));
 
@@ -2913,150 +1810,14 @@ MACHA_TEST("rpc_cluster", test_a_delete_is_reclaimed_while_a_node_is_away) {
         10s));
     REQUIRE(wait_until(
         [&] {
-            return !s3->local_state().retention().retained(RetentionClass::data, extent) &&
-                   !s3->local_state().data().valid(extent);
+            return !s3->store_node().claims().retained(RetentionClass::data, extent) &&
+                   !s3->store_node().data().valid(extent);
         },
         20s));
 
     s3->stop();
     s2.stop();
     s1.stop();
-}
-
-MACHA_TEST("rpc_cluster", test_retained_missing_copy_repairs_without_namespace_reachability) {
-    TestCluster cluster;
-    const auto& keys = cluster.keys();
-    const auto p1 = free_port();
-    const auto p2 = free_port();
-    const auto p3 = free_port();
-
-    auto peers = [&](uint16_t self) {
-        std::vector<Endpoint> out;
-        for (auto port : {p1, p2, p3})
-            if (port != self)
-                out.push_back({"127.0.0.1", port});
-        return out;
-    };
-    auto c1 = config_for(cluster.path() / "n1", cluster.keyfile(), p1, peers(p1));
-    auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, peers(p2));
-    auto c3 = config_for(cluster.path() / "n3", cluster.keyfile(), p3, peers(p3));
-    for (auto* config : {&c1, &c2, &c3}) {
-        config->replication = 1;
-        config->write_copies = 1;
-        config->metadata_write_copies = 2;
-        config->heartbeat = 50ms;
-        config->dead_after = 200ms;
-        config->maintenance.interval = 50ms;
-        config->maintenance.foreground_quiet = 10ms;
-        config->maintenance.no_progress_backoff = 500ms;
-    }
-
-    Service s1(c1, keys, test_durability_window);
-    Service s2(c2, keys, test_durability_window);
-    auto s3 = std::make_unique<Service>(c3, keys, test_durability_window);
-    s1.start();
-    s2.start();
-    s3->start();
-    REQUIRE(wait_until([&] {
-        return s1.node().membership().active().size() == 3 &&
-               s2.node().membership().active().size() == 3 &&
-               s3->node().membership().active().size() == 3;
-    }));
-    // An accepted branch first, so maintenance runs against valid metadata.
-    REQUIRE(
-        retry_while_not_ready([&] { s1.filesystem().mkdir("/base", 0755, getuid(), getgid()); }));
-    REQUIRE(wait_until([&] {
-        try {
-            return s2.filesystem().getattr("/base").type == EntryType::directory;
-        } catch (...) {
-            return false;
-        }
-    }));
-
-    const auto bytes = pattern(96 * 1024 + 13);
-    const auto id = object_id(bytes);
-    REQUIRE(s1.local_state().data().put(id, bytes));
-    REQUIRE(s2.local_state().data().put(id, bytes));
-    const RetentionDot claim{s1.node().node_id(), 0xf00d};
-    s1.local_state().retention().retain(RetentionClass::data, id, claim);
-    s2.local_state().retention().retain(RetentionClass::data, id, claim);
-
-    // With a replica offline, install a claim dot the branch clock does not
-    // dominate: unreachable from the namespace, it must still not be erased.
-    s3->stop();
-    s3.reset();
-    REQUIRE(wait_until([&] {
-        return s1.node().membership().active().size() == 2 &&
-               s2.node().membership().active().size() == 2;
-    }));
-
-    REQUIRE(s2.local_state().data().remove(id));
-    CHECK(s2.local_state().retention().retained(RetentionClass::data, id));
-    CHECK(!s2.local_state().data().valid(id));
-    // A detector outside the storage wrappers must publish the mutation event;
-    // heartbeats do not trigger maintenance.
-    s2.resources().events.notify(NodeEvent::storage);
-
-    // `id` is unreachable from namespace and catalogue; only its retention
-    // claim tells maintenance to restore it.
-    REQUIRE(wait_until([&] { return s2.local_state().data().valid(id); }, 5s));
-    auto restored = s2.local_state().data().get(id);
-    REQUIRE(restored.has_value());
-    CHECK(*restored == bytes);
-    CHECK(s2.local_state().retention().retained(RetentionClass::data, id));
-
-    s2.stop();
-    s1.stop();
-}
-
-MACHA_TEST("rpc_cluster", test_held_retention_claims_cost_repair_no_credit) {
-    // Claims already held cost no credit: with credit at one extent a second
-    // and 64 claimed objects held, the one it lacks comes back promptly.
-    TestCluster cluster;
-    const auto& keys = cluster.keys();
-    const auto p1 = free_port();
-    const auto p2 = free_port();
-    auto c1 = config_for(cluster.path() / "n1", cluster.keyfile(), p1, {{"127.0.0.1", p2}});
-    auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
-    for (auto* config : {&c1, &c2}) {
-        config->replication = 1;
-        config->write_copies = 1;
-        config->metadata_write_copies = 1;
-        config->maintenance.interval = 50ms;
-        config->maintenance.foreground_quiet = 10ms;
-        config->maintenance.no_progress_backoff = 500ms;
-        config->maintenance.idle_bandwidth_fraction = 1.0;
-        config->maintenance.cpu_target = 1.0;
-        config->maintenance.max_bandwidth = config->extent_size;
-    }
-
-    Service s1(c1, keys, test_durability_window);
-    Service s2(c2, keys, test_durability_window);
-    s1.start();
-    s2.start();
-    REQUIRE(wait_until([&] {
-        return s1.node().membership().active().size() == 2 &&
-               s2.node().membership().active().size() == 2;
-    }));
-    REQUIRE(s1.node().wait_local_state_ready(std::chrono::seconds{10}));
-    REQUIRE(s2.node().wait_local_state_ready(std::chrono::seconds{10}));
-
-    const RetentionDot claim{s2.node().node_id(), 0xc0de};
-    for (int i = 0; i < 64; ++i) {
-        const auto held_bytes = pattern(16 * 1024, 500 + i);
-        const auto held = object_id(held_bytes);
-        REQUIRE(s2.local_state().data().put(held, held_bytes));
-        s2.local_state().retention().retain(RetentionClass::data, held, claim);
-    }
-    const auto bytes = pattern(96 * 1024 + 7);
-    const auto id = object_id(bytes);
-    REQUIRE(s1.local_state().data().put(id, bytes));
-    s2.local_state().retention().retain(RetentionClass::data, id, claim);
-    REQUIRE(!s2.local_state().data().valid(id));
-    s2.resources().events.notify(NodeEvent::storage);
-
-    REQUIRE(wait_until([&] { return s2.local_state().data().valid(id); }, 5s));
-    CHECK(*s2.local_state().data().get(id) == bytes);
 }
 
 MACHA_HEAVY_TEST("rpc_cluster", test_disjoint_metadata_pairs_branch_and_reconcile) {
@@ -3110,7 +1871,7 @@ MACHA_HEAVY_TEST("rpc_cluster", test_disjoint_metadata_pairs_branch_and_reconcil
         REQUIRE(retry_while_not_ready(
             [&] { s1.filesystem().mkdir("/base", 0755, getuid(), getgid()); }));
         MetadataManager initial_repair(s1.node(), s1.local_state(), s1.metadata_server(),
-                                       s1.store());
+                                       s1.store_context());
         // A round in which a reachable peer did not take the head says so and
         // is run again.
         REQUIRE(retry_while_not_ready([&] { initial_repair.repair_once(); }));
@@ -3190,7 +1951,8 @@ MACHA_HEAVY_TEST("rpc_cluster", test_disjoint_metadata_pairs_branch_and_reconcil
             return active2.size() == 2 && active3.size() == 2;
         }));
 
-        MetadataManager reconcile(s2.node(), s2.local_state(), s2.metadata_server(), s2.store());
+        MetadataManager reconcile(s2.node(), s2.local_state(), s2.metadata_server(),
+                                  s2.store_context());
         REQUIRE(wait_until(
             [&] {
                 try {
@@ -3236,6 +1998,12 @@ MACHA_TEST("rpc_cluster", test_replication_policy_change_on_restart) {
     auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
     c1.replication = c2.replication = 1;
     c1.metadata_write_copies = c2.metadata_write_copies = 1;
+    // Repair is Macha's maintenance loop's to drive, at a test's cadence.
+    for (auto* config : {&c1, &c2}) {
+        config->maintenance.interval = 50ms;
+        config->maintenance.foreground_quiet = 10ms;
+        config->maintenance.no_progress_backoff = 500ms;
+    }
 
     ObjectId object;
     Bytes input = pattern(128 * 1024);
@@ -3284,7 +2052,7 @@ MACHA_TEST("rpc_cluster", test_replication_policy_change_on_restart) {
 
         REQUIRE(wait_metadata_writable(s1));
         s1.filesystem().mkdir("/after-grow", 0755, getuid(), getgid());
-        MetadataManager m1(s1.node(), s1.local_state(), s1.metadata_server(), s1.store());
+        MetadataManager m1(s1.node(), s1.local_state(), s1.metadata_server(), s1.store_context());
         auto snapshot = m1.snapshot();
         CHECK(snapshot.metadata_voters.empty());
         CHECK(snapshot.data_replication == 2);
@@ -3298,15 +2066,11 @@ MACHA_TEST("rpc_cluster", test_replication_policy_change_on_restart) {
             },
             20s));
 
-        DistributedStore r1(s1.node(), s1.local_state(), s1.resources().activity,
-                            s1.resources().data, s1.resources().memory, s1.resources().events);
-        DistributedStore r2(s2.node(), s2.local_state(), s2.resources().activity,
-                            s2.resources().data, s2.resources().memory, s2.resources().events);
-        REQUIRE(wait_until([&] {
-            r1.repair_once(1024 * 1024);
-            r2.repair_once(1024 * 1024);
-            return s1.local_state().data().has(object) && s2.local_state().data().has(object);
-        }));
+        REQUIRE(wait_until(
+            [&] {
+                return s1.store_node().data().has(object) && s2.store_node().data().has(object);
+            },
+            30s));
 
         s2.stop();
         s1.stop();
@@ -3326,7 +2090,7 @@ MACHA_TEST("rpc_cluster", test_replication_policy_change_on_restart) {
 
         REQUIRE(retry_while_not_ready(
             [&] { s2.filesystem().mkdir("/after-shrink", 0755, getuid(), getgid()); }));
-        MetadataManager m2(s2.node(), s2.local_state(), s2.metadata_server(), s2.store());
+        MetadataManager m2(s2.node(), s2.local_state(), s2.metadata_server(), s2.store_context());
         auto snapshot = m2.snapshot();
         CHECK(snapshot.metadata_voters.empty());
         CHECK(snapshot.data_replication == 1);
@@ -3361,6 +2125,12 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
     auto c2 = config_for(cluster.path() / "n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
     c1.replication = c2.replication = 2;
     c1.metadata_write_copies = c2.metadata_write_copies = 1;
+    // Repair is Macha's maintenance loop's to drive, at a test's cadence.
+    for (auto* config : {&c1, &c2}) {
+        config->maintenance.interval = 50ms;
+        config->maintenance.foreground_quiet = 10ms;
+        config->maintenance.no_progress_backoff = 500ms;
+    }
 
     std::vector<ObjectId> objects;
     Bytes input = pattern(2 * 1024 * 1024 + 12345);
@@ -3395,20 +2165,17 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
             return false;
         }
     }));
-    // R=2 is convergence, W=1 the floor; drive repair directly rather than
-    // waiting on the maintenance scheduler.
-    DistributedStore initial_convergence(s2->node(), s2->local_state(), s2->resources().activity,
-                                         s2->resources().data, s2->resources().memory,
-                                         s2->resources().events);
-    REQUIRE(wait_until([&] {
-        initial_convergence.repair_once(16ULL * 1024 * 1024, objects);
-        return std::all_of(objects.begin(), objects.end(),
-                           [&](const auto& id) { return s2->local_state().data().has(id); });
-    }));
+    // R=2 is convergence, W=1 the floor: the maintenance loop's repair brings node 2 up.
+    REQUIRE(wait_until(
+        [&] {
+            return std::all_of(objects.begin(), objects.end(),
+                               [&](const auto& id) { return s2->store_node().data().has(id); });
+        },
+        30s));
 
     // One metadata pass makes node 2 a durable checkpoint witness first.
     MetadataManager witness_repair(s2->node(), s2->local_state(), s2->metadata_server(),
-                                   s2->store());
+                                   s2->store_context());
     witness_repair.repair_once();
     CHECK(s2->local_state().replica().committed().generation > 1);
 
@@ -3427,6 +2194,8 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
     // A wiped node needs a bootstrap route to find the survivor.
     auto replacement_config = c1;
     replacement_config.bootstrap = {{"127.0.0.1", p2}};
+    // A new node, given its own custody as an operator gives one.
+    give_custody(replacement_config);
     auto replacement = std::make_unique<Service>(replacement_config, keys, test_durability_window);
     replacement->start();
     CHECK(replacement->node().node_id() != old_n1);
@@ -3457,18 +2226,13 @@ MACHA_HEAVY_TEST("rpc_cluster", test_replacement_node_recovers_namespace_and_rep
         10s));
 
     // With the namespace recovered, repair repopulates the replacement from the survivor.
-    DistributedStore replacement_convergence(
-        replacement->node(), replacement->local_state(), replacement->resources().activity,
-        replacement->resources().data, replacement->resources().memory,
-        replacement->resources().events);
     REQUIRE(wait_until(
         [&] {
-            replacement_convergence.repair_once(16ULL * 1024 * 1024, objects);
             return std::all_of(objects.begin(), objects.end(), [&](const auto& id) {
-                return replacement->local_state().data().has(id);
+                return replacement->store_node().data().has(id);
             });
         },
-        10s));
+        30s));
 
     Bytes output(input.size());
     auto reader = replacement->filesystem().open_read("/media/recovery.bin");
@@ -3762,7 +2526,7 @@ MACHA_HEAVY_TEST("rpc_cluster", test_a_joining_node_pulls_its_objects_through_ma
 
     const auto holds_all = [&] {
         return std::all_of(ids.begin(), ids.end(),
-                           [&](const ObjectId& id) { return n3.local_state().data().has(id); });
+                           [&](const ObjectId& id) { return n3.store_node().data().has(id); });
     };
     // Each step settles the pass, then moves its clock a second; bounded in steps.
     int steps = 0;
@@ -3804,7 +2568,7 @@ class StalledCalls {
                     }
                 }
             };
-            return AsyncRpc(promise->get_future(), fail, fail, {}, [started] {
+            return AsyncRpc(promise->get_future(), fail, [started] {
                 return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() -
                                                                              started);
             });
@@ -3904,66 +2668,6 @@ MACHA_TEST("rpc_cluster",
     } catch (const std::exception&) {
     }
     CHECK(converged);
-
-    s2.stop();
-    s1.stop();
-}
-
-// The claims barrier before a commit: the commit's control objects are
-// claimed on this node and on the peer when it answers. A peer that never
-// answers the claim does not hold the commit back; once it answers, a later
-// commit's claim lands on both.
-MACHA_TEST("rpc_cluster", test_a_commit_is_claimed_here_when_the_peer_never_answers_the_claim) {
-    TestCluster cluster;
-    const auto& keys = cluster.keys();
-    const auto p1 = free_port();
-    const auto p2 = free_port();
-    auto c1 = config_for(cluster.path() / "claims-n1", cluster.keyfile(), p1, {{"127.0.0.1", p2}});
-    auto c2 = config_for(cluster.path() / "claims-n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
-    c1.replication = c2.replication = 2;
-
-    auto links = std::make_shared<StalledCalls>();
-    ServiceInstruments instruments;
-    instruments.call_fault = links->fault();
-    Service s1(c1, keys, test_durability_window, {}, {}, {}, instruments);
-    Service s2(c2, keys, test_durability_window);
-    s1.start();
-    s2.start();
-    (void)s1.filesystem();
-    (void)s2.filesystem();
-    REQUIRE(wait_metadata_writable(s1));
-    REQUIRE(wait_metadata_writable(s2));
-    REQUIRE(retry_while_not_ready(
-        [&] { s1.filesystem().mkdir("/established", 0755, getuid(), getgid()); }));
-
-    CatalogueItem item;
-    item.id = "movie:claimed";
-    item.kind = CatalogueKind::movie;
-    item.title = "Claimed";
-
-    const auto peer = s2.node().node_id();
-    links->stall(peer, MessageType::retain_objects);
-    (void)s1.catalogue().upsert(item);
-    // The commit is claimed here before the caller is answered; the peer's
-    // claim is the replicator's, and it gives up on a peer that never answers.
-    const auto alone = s1.metadata_manager().snapshot().catalogue_root;
-    REQUIRE(alone.has_value());
-    CHECK(s1.local_state().retention().retained(RetentionClass::control, *alone));
-    REQUIRE(s1.metadata_manager().wait_replicated(30s));
-    CHECK(wait_until([&] { return links->stalled_calls() >= 1; }, 10s));
-    CHECK(!s2.local_state().retention().retained(RetentionClass::control, *alone));
-
-    links->release(peer);
-    item.title = "Claimed twice";
-    (void)s1.catalogue().upsert(item);
-    const auto root = s1.metadata_manager().snapshot().catalogue_root;
-    REQUIRE(root.has_value());
-    CHECK(*root != *alone);
-    CHECK(s1.local_state().retention().retained(RetentionClass::control, *root));
-    REQUIRE(s1.metadata_manager().wait_replicated(30s));
-    CHECK(wait_until(
-        [&] { return s2.local_state().retention().retained(RetentionClass::control, *root); },
-        30s));
 
     s2.stop();
     s1.stop();
@@ -4228,6 +2932,10 @@ MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_node_runs_there) {
 
     // Pinned to node 1 through node 2: the job is node 1's.
     const auto accepted = submit(s2, "{" + path_field + ",\"node_id\":\"" + node1 + "\"}");
+    // Failed once under a full suite, never alone: say what came back.
+    if (accepted.status != 202)
+        std::cout << "pinned submit answered " << accepted.status << ": "
+                  << std::string(accepted.body.begin(), accepted.body.end()) << "\n";
     REQUIRE(accepted.status == 202);
     const auto parsed = body_json(accepted);
     CHECK(parsed.find("node_id")->asString() == node1);
@@ -4602,6 +3310,154 @@ MACHA_TEST("rpc_cluster", test_ingest_torrent_jobs_visible_and_actionable_from_n
 }
 #endif // MACHA_TEST_PLUGIN_DIR
 
+// A file action on a job another node owns is relayed to that node and
+// answered with its result: applied, refused as invalid, or no such file.
+// Once the owner cannot be reached, the node that took the request says so
+// instead of guessing, while a job no node has heard of is still not found.
+MACHA_TEST("rpc_cluster", test_a_file_action_on_a_peers_ingest_job_is_the_owners_answer) {
+    TestCluster cluster;
+    const auto& keys = cluster.keys();
+    const auto p1 = free_port();
+    const auto p2 = free_port();
+    auto c1 =
+        config_for(cluster.path() / "file-action-n1", cluster.keyfile(), p1, {{"127.0.0.1", p2}});
+    auto c2 =
+        config_for(cluster.path() / "file-action-n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
+    for (auto* config : {&c1, &c2}) {
+        config->replication = 1;
+        config->write_copies = 1;
+        config->metadata_write_copies = 1;
+        config->catalogue.scanner.enabled = true;
+        config->catalogue.scanner.movies.enabled = false;
+        config->catalogue.scanner.tv.enabled = false;
+        config->catalogue.api.enabled = false;
+        config->ingest.enabled = true;
+    }
+
+    // Node 2 owns a paused job of two files: the first still to copy, the
+    // second copied. Paused, it stays as it is while node 2 runs.
+    const std::string job_id = "peer-file-actions";
+    {
+        const auto file = [](const std::string& name, bool completed) {
+            Json::Object out;
+            out["source_path"] = "/import/" + name;
+            out["destination_path"] = "/Movies/" + name;
+            out["temporary_path"] = std::string();
+            out["size"] = static_cast<uint64_t>(4096);
+            out["copied"] = static_cast<uint64_t>(completed ? 4096 : 0);
+            out["completed"] = completed;
+            out["skipped"] = false;
+            out["catalogue_candidate"] = true;
+            return Json(std::move(out));
+        };
+        Json::Object job;
+        job["id"] = job_id;
+        job["source_type"] = "filesystem";
+        job["display_name"] = "Two Files";
+        job["source_path"] = "/import";
+        job["state"] = "paused";
+        job["bytes_total"] = static_cast<uint64_t>(2 * 4096);
+        job["bytes_completed"] = static_cast<uint64_t>(4096);
+        job["files_total"] = static_cast<uint64_t>(2);
+        job["files_completed"] = static_cast<uint64_t>(1);
+        job["created_unix_ms"] = static_cast<uint64_t>(1);
+        job["updated_unix_ms"] = static_cast<uint64_t>(2);
+        job["files"] =
+            Json::Array{file("Waiting Movie 2002.mkv", false), file("Copied Movie 2001.mkv", true)};
+        Json::Object root;
+        root["version"] = static_cast<uint64_t>(2);
+        root["jobs"] = Json::Array{Json(std::move(job))};
+        const auto state = c2.state_path / "ingest";
+        std::filesystem::create_directories(state);
+        std::ofstream out(state / "jobs.json", std::ios::binary | std::ios::trunc);
+        out << Json(std::move(root)).dump();
+        REQUIRE(out.good());
+    }
+
+    Service s1(c1, keys, test_durability_window);
+    Service s2(c2, keys, test_durability_window);
+    s1.start();
+    s2.start();
+    REQUIRE(wait_until([&] {
+        return s1.node().membership().active().size() == 2 &&
+               s2.node().membership().active().size() == 2;
+    }));
+    REQUIRE(s2.ingest().job(job_id).has_value());
+    CHECK(!s1.ingest().job(job_id).has_value());
+    const auto node2 = to_string(s2.node().node_id());
+    // Node 1 learns of the job from its poll of node 2.
+    s1.cluster_jobs().refresh_now();
+    REQUIRE(s1.cluster_jobs().ingest_job(job_id).has_value());
+
+    const auto post = [&](const std::string& rest) {
+        HttpRequest request;
+        request.method = "POST";
+        request.path = "/api/v1/ingest/jobs/" + rest;
+        return s1.acquisition_api().handle(request);
+    };
+    const auto body_json = [](const HttpResponse& response) {
+        return Json::parse(
+            std::string(reinterpret_cast<const char*>(response.body.data()), response.body.size()));
+    };
+    const auto code_of = [&](const HttpResponse& response) {
+        const auto body = body_json(response);
+        CHECK(body.find("status")->asString() == body.find("error")->find("code")->asString());
+        CHECK(!body.find("error")->find("message")->asString().empty());
+        return body.find("error")->find("code")->asString();
+    };
+    const auto file_state = [&](size_t index) {
+        const auto job = s2.ingest().job(job_id);
+        REQUIRE(job.has_value());
+        return ingest_file_state_name(*job, index);
+    };
+    const auto files = job_id + "/files/";
+
+    // Paused through node 1: node 2 applies it and answers with its job.
+    {
+        const auto paused = post(files + "0/pause");
+        REQUIRE(paused.status == 200);
+        const auto body = body_json(paused);
+        CHECK(body.find("id")->asString() == job_id);
+        CHECK(body.find("node_id")->asString() == node2);
+        CHECK(body.find("state")->asString() == "paused");
+        CHECK(file_state(0) == "paused");
+    }
+    // Node 2's refusals come back as they are.
+    {
+        const auto again = post(files + "0/pause");
+        CHECK(again.status == 409);
+        CHECK(code_of(again) == "invalid_state");
+        const auto copied = post(files + "1/cancel");
+        CHECK(copied.status == 409);
+        CHECK(code_of(copied) == "invalid_state");
+        const auto missing = post(files + "5/pause");
+        CHECK(missing.status == 404);
+        CHECK(code_of(missing) == "not_found");
+    }
+    // Resumed through node 1.
+    REQUIRE(post(files + "0/resume").status == 200);
+    CHECK(file_state(0) == "queued");
+    CHECK(file_state(1) == "completed");
+
+    // Node 2 stops. Node 1 still lists the job from its last poll, and every
+    // action on it, a file's or the job's own, is refused as unreachable.
+    s2.stop();
+    s1.cluster_jobs().refresh_now();
+    REQUIRE(s1.cluster_jobs().ingest_job(job_id).has_value());
+    for (const auto& rest : {files + "0/pause", files + "0/cancel", job_id + "/cancel"}) {
+        const auto refused = post(rest);
+        CHECK(refused.status == 503);
+        CHECK(code_of(refused) == "node_unreachable");
+    }
+    // A job no node has heard of is not found, not unreachable.
+    {
+        const auto nowhere = post("no-such-job/files/0/pause");
+        CHECK(nowhere.status == 404);
+        CHECK(code_of(nowhere) == "not_found");
+    }
+    s1.stop();
+}
+
 // A node truncates its own history while its peer is away, and goes on
 // committing. The peer returns holding the head from before the truncation,
 // takes the newer head, and the two serve one namespace.
@@ -4702,8 +3558,8 @@ MACHA_TEST("rpc_cluster", test_history_is_not_truncated_while_two_heads_are_held
     node.start();
     REQUIRE(node.wait_local_state_ready(10s));
 
-    auto metadata_store = macha::test_support::distributed_store_for(node);
-    MetadataManager metadata(node, node.local_state(), node.metadata_server(), *metadata_store);
+    MetadataManager metadata(node, node.local_state(), node.metadata_server(),
+                             node.store_context());
     auto& replica = node.metadata_replica();
     const auto directory = [] {
         FsEntry entry;
@@ -4727,8 +3583,7 @@ MACHA_TEST("rpc_cluster", test_history_is_not_truncated_while_two_heads_are_held
     foreign_delta.erase_entries.push_back("/mine");
     foreign_delta.upsert_entries["/theirs"] = made;
     auto foreign_snapshot = macha::test_support::with_namespace_delta(
-        decode_snapshot(mine.payload), node.local_state().control(), *metadata_store,
-        foreign_delta);
+        decode_snapshot(mine.payload), node.store_context(), foreign_delta);
     foreign_snapshot.mutation_sequences.clear();
     foreign_snapshot.legacy_clock.emplace();
     foreign_snapshot.mutation_sequences[theirs.author] = theirs.sequence;
@@ -4753,8 +3608,7 @@ MACHA_TEST("rpc_cluster", test_history_is_not_truncated_while_two_heads_are_held
     CHECK(replica.accepted_heads().size() == 2);
 
     const auto holds = [&](const MetadataSnapshot& snapshot, std::string_view path) {
-        return macha::test_support::namespace_holds(snapshot, node.local_state().control(),
-                                                    *metadata_store, path);
+        return macha::test_support::namespace_holds(snapshot, node.store_context(), path);
     };
     // Reading merges the two; the one head then becomes the root.
     CHECK(holds(metadata.snapshot(), "/theirs"));
@@ -4918,8 +3772,10 @@ MACHA_TEST("rpc_cluster", test_inbound_auto_resolves_from_dial_back_and_survives
     site.stop();
     site.config.advertise_host = "127.0.0.1";
     auto& reachable = site.start();
-    CHECK(!reachable.inbound_capable()); // persisted, until evidence says otherwise
+    // It starts from the persisted answer (checked above); a dial-back may land at once, so
+    // only the flip and its source are certain.
     REQUIRE(wait_until([&] { return reachable.inbound_capable(); }, 20s));
+    CHECK(reachable.inbound_resolution().source.starts_with("probe:"));
     CHECK(reachable.hosts_extents());
     REQUIRE(wait_until([&] { return hub.node->membership().inbound_capable(site_id); }, 10s));
     CHECK(wait_until([&] { return hub.node->membership().hosts_extents(site_id); }, 10s));

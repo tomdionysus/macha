@@ -16,6 +16,7 @@
 #include "catalogue/media_information.hpp"
 #include "cluster/local_services.hpp"
 #include "cluster/node_resources.hpp"
+#include "cluster/store_node.hpp"
 #include "contract/thread_safety.hpp"
 #include "filesystem/filesystem.hpp"
 #include "filesystem/hydration.hpp"
@@ -69,9 +70,7 @@ class Service {
         if (lifecycle_)
             lifecycle_(event);
     }
-    // Held first: no state file is read before this process owns state_path.
-    StorageLock state_lock_;
-    NodeIdentity identity_;
+    // No state file is read before node_'s Dannan node takes state_path's lock, its first act.
     RecoveryProgress progress_;
     // Inbound requests by message type; each part binds what it answers.
     MessageRoutes routes_;
@@ -80,6 +79,13 @@ class Service {
     std::chrono::milliseconds durability_batch_window_;
     NodeBooks books_;
     NodeRuntime node_;
+    // Dagda's node over the Dannan node beneath node_: built here so its message types are
+    // registered before node_ starts, its store opened on the startup thread, stopped after the
+    // services and before node_.
+    std::unique_ptr<dagda::Node> store_node_;
+    // Set once store_node_'s store is open, by the startup thread: its activity clock is
+    // valid from then until store_node_ goes.
+    std::atomic_bool store_open_{};
     // After the node, whose ledger they charge; stopped before it.
     NodeResources resources_;
     // After the node, whose transport carries its gossip; started after the
@@ -122,6 +128,9 @@ class Service {
     std::map<std::string, uint64_t> observation_gauges();
 
     void initialise_services(const std::stop_token&);
+    // How long since a viewer was last present, on the store node's clock; 24 h before its
+    // store is open.
+    std::chrono::milliseconds viewer_idle_for();
     void wait_services_ready();
     std::string describe_readiness_stall() const;
     HttpResponse handle_http(const HttpRequest&);
@@ -167,9 +176,15 @@ class Service {
         wait_services_ready();
         return local_->metadata();
     }
-    DistributedStore& store() {
+    // The store node's own parts, for a test that reads them directly.
+    dagda::Node& store_node() {
         wait_services_ready();
-        return services_->store();
+        return *store_node_;
+    }
+    // The store, through the contract Macha's code calls.
+    dagda::Context& store_context() {
+        wait_services_ready();
+        return store_node_->context();
     }
     MetadataManager& metadata_manager() {
         wait_services_ready();
@@ -245,9 +260,9 @@ class Service {
     ConvergenceDemandDiagnostics metadata_convergence_diagnostics() const noexcept {
         return maintenance_port_.metadata_convergence.diagnostics();
     }
-    DistributedStore::RepairDiagnostics repair_diagnostics() {
+    dagda::store::RepairDiagnostics repair_diagnostics() {
         wait_services_ready();
-        return services_->store().repair_diagnostics();
+        return store_node_->store().repair_diagnostics();
     }
     // Where subsystems publish what they provide. A test driving its own
     // FuseFrontend publishes here, as FuseSubsystem does.

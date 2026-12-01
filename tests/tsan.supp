@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# ThreadSanitizer suppressions for the test suites, for races inside system libraries that are
+# not built with TSan. Their own synchronization (atomics in uninstrumented code) is invisible to
+# TSan, so it reports the accesses on either side as racing. A pattern matches any frame of a
+# report's stacks, so each entry is a library Macha does not build or a single libstdc++ function.
+# Used together with Dannan's installed suppressions (TSan takes one file, so the gate joins them).
+
+# FFmpeg's frame-threaded decoders and the encoders it drives (x264's threads) hand frames
+# between their worker threads through their own atomics.
+race:libavcodec.so
+race:libavutil.so
+race:libavformat.so
+race:libswscale.so
+race:libswresample.so
+race:libx264.so
+
+# libtorrent's disk thread and its session share state through libtorrent's own synchronization.
+race:libtorrent-rasterbar.so
+
+# std::exception_ptr's reference count is updated in the system libstdc++ (not instrumented):
+# the thread that drops the last reference frees the exception another thread has finished
+# reading, for example a std::future's stored exception.
+race:std::__exception_ptr::exception_ptr::_M_release
+
+# std::runtime_error keeps its message in a reference-counted buffer that copies share, counted
+# in the system libstdc++: the last owner's destructor frees it after another thread's what().
+race:std::runtime_error::~runtime_error

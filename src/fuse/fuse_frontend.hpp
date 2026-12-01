@@ -502,6 +502,10 @@ struct FuseFrontendDiagnostics {
     uint64_t journal_recovery_quarantined_bytes{};
     uint64_t recovery_dropped_operations{};
     uint64_t publications_abandoned{};
+    // An idle inode holds no extent list: how often one was loaded for use (an
+    // open, a read) and dropped again when the inode went idle.
+    uint64_t extent_lists_loaded{};
+    uint64_t extent_lists_released{};
 };
 
 struct FuseDirtyRange {
@@ -538,7 +542,7 @@ struct ParkedPublication {
 };
 
 // Bounded local frontend for the kernel-facing filesystem. FUSE callbacks enter
-// here, never MetadataManager/DistributedStore directly; distributed namespace
+// here, never MetadataManager or the store directly; distributed namespace
 // and data publication queue behind the local inode/namespace state.
 //
 // FUSE traffic is loader traffic: mount reads use FrameType::loader and never
@@ -556,10 +560,19 @@ class FuseFrontend final : public HydrationHintProvider {
     size_t read_impl(uint64_t inode, const std::shared_ptr<FuseReadSession>&, uint64_t offset,
                      std::span<uint8_t>);
 
+    // What dispatch passes an operation for its cancellation: the request's shared flag
+    // when the operation takes it co-owned (it hands it to the store), else a reference.
     template <class Fn>
-    auto dispatch(FuseOperationClass operation, Fn&& fn)
-        -> std::invoke_result_t<Fn, Clock::time_point, std::atomic_bool&> {
-        using Result = std::invoke_result_t<Fn, Clock::time_point, std::atomic_bool&>;
+    static constexpr bool TakesToken =
+        std::is_invocable_v<Fn, Clock::time_point, const std::shared_ptr<std::atomic_bool>&>;
+    template <class Fn>
+    using DispatchResult = typename std::conditional_t<
+        TakesToken<Fn>,
+        std::invoke_result<Fn, Clock::time_point, const std::shared_ptr<std::atomic_bool>&>,
+        std::invoke_result<Fn, Clock::time_point, std::atomic_bool&>>::type;
+
+    template <class Fn> auto dispatch(FuseOperationClass operation, Fn&& fn) -> DispatchResult<Fn> {
+        using Result = DispatchResult<Fn>;
         const auto timeout = std::min(timeout_for(operation), absolute_timeout());
         const auto deadline = Clock::now() + timeout;
         const bool complete_once_started =
@@ -599,12 +612,20 @@ class FuseFrontend final : public HydrationHintProvider {
             try {
                 const auto effective_deadline =
                     complete_once_started ? Clock::time_point::max() : task_deadline;
+                // An operation that hands the request's cancellation to the store takes it
+                // co-owned: the broker's flag is this same shared one.
+                const auto run = [&]() -> decltype(auto) {
+                    if constexpr (TakesToken<Fn>)
+                        return fn(effective_deadline, cancelled);
+                    else
+                        return fn(effective_deadline, task_cancelled);
+                };
                 if constexpr (std::is_void_v<Result>) {
-                    fn(effective_deadline, task_cancelled);
+                    run();
                     request_state->store(FuseRequestState::complete, std::memory_order_release);
                     promise->set_value();
                 } else {
-                    auto result = fn(effective_deadline, task_cancelled);
+                    auto result = run();
                     request_state->store(FuseRequestState::complete, std::memory_order_release);
                     promise->set_value(std::move(result));
                 }
@@ -665,6 +686,15 @@ class FuseFrontend final : public HydrationHintProvider {
     }
     std::vector<HydrationHint> hints() override;
     void set_wake_callback(std::function<void()> callback) override;
+    // Called by a namespace refresh after it takes its metadata view and before
+    // it confirms or adopts it, on the refreshing thread: a test holds a refresh
+    // there. Unset by default.
+    void set_refresh_view_taken(std::function<void()> stage);
+    // Called by a data publication after its metadata commit returns and before
+    // the inode takes the committed entry as its base, on the publishing
+    // thread, with the inode's id: a test holds a publication there. Unset by
+    // default.
+    void set_publication_committed(std::function<void(uint64_t inode)> stage);
 
     std::chrono::milliseconds absolute_timeout() const;
     const FuseConfig& config() const;

@@ -4,8 +4,6 @@
 #include "test_support.hpp"
 
 #include "cluster/cluster_node.hpp"
-#include "cluster/distributed_store.hpp"
-#include "cluster/local_state.hpp"
 #include "cluster/node_identity.hpp"
 #include "cluster/node_resources.hpp"
 
@@ -22,9 +20,9 @@ namespace macha::test_support {
 // A ClusterNode with no transport. The roster is what the test adds, and a
 // call to a peer runs that peer's handler in this process: call() on the
 // caller's thread, call_async() on a thread of its own, so a handler may
-// block (on a TestGate) without holding the caller. A cancelled or aborted
-// call fails at once, as a closed route fails it; its handler still runs to
-// the end. Every call is recorded.
+// block (on a TestGate) without holding the caller. A cancelled call fails
+// at once, as a closed route fails it; its handler still runs to the end.
+// Every call is recorded.
 class FakeClusterNode final : public ClusterNode {
   public:
     using Handler = std::function<RpcMessage(MessageType, const Bytes& payload, FrameType)>;
@@ -35,8 +33,8 @@ class FakeClusterNode final : public ClusterNode {
         size_t bytes{};
     };
 
-    FakeClusterNode(Config config, NodeInfo self, NodeId epoch)
-        : config_(std::move(config)), self_id_(self.id), epoch_(epoch),
+    FakeClusterNode(Config config, NodeInfo self)
+        : config_(std::move(config)), self_id_(self.id),
           members_(std::move(self), std::chrono::hours(1)) {}
 
     ~FakeClusterNode() override {
@@ -80,9 +78,6 @@ class FakeClusterNode final : public ClusterNode {
     NodeId node_id() const override {
         return self_id_;
     }
-    NodeId durability_epoch() const override {
-        return epoch_;
-    }
     Membership& membership() override {
         return members_;
     }
@@ -92,10 +87,6 @@ class FakeClusterNode final : public ClusterNode {
     std::optional<std::chrono::milliseconds> peer_latency(const NodeId&) const override {
         return std::nullopt;
     }
-    void advertise_storage(uint64_t used, uint64_t capacity) override {
-        members_.storage(used, capacity);
-    }
-
     RpcReply call(const NodeInfo& peer, MessageType type, std::span<const uint8_t> payload,
                   FrameType frame_type, std::chrono::milliseconds) override {
         auto handler = place(peer, type, payload, frame_type);
@@ -129,7 +120,7 @@ class FakeClusterNode final : public ClusterNode {
                 }
             }
         });
-        return AsyncRpc(std::move(future), fail, fail, {}, [started] {
+        return AsyncRpc(std::move(future), fail, [started] {
             return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
         });
     }
@@ -156,95 +147,12 @@ class FakeClusterNode final : public ClusterNode {
 
     const Config config_;
     const NodeId self_id_;
-    const NodeId epoch_;
     Membership members_;
     mutable std::mutex mutex_;
     std::map<NodeId, Handler> handlers_;
     std::set<NodeId> refused_;
     std::vector<Call> calls_;
     std::vector<std::jthread> threads_;
-};
-
-// One node's object storage with no transport: a FakeClusterNode, the
-// node-wide resources and recovered local stores, built as the root builds
-// them. `tune` adjusts the configuration first.
-class StoreBench {
-  public:
-    explicit StoreBench(const std::function<void(Config&)>& tune = {})
-        : config_(configure(cluster_, tune)), state_lock_(config_.state_path), books_(config_),
-          memory_(standalone_memory(config_)), resources(config_, books_, *memory_),
-          identity_(config_.state_path, cluster_.keys()),
-          node(config_, self_info(config_, identity_.id), identity_.durability_epoch),
-          local(config_, identity_, node, progress_, {}, std::stop_token{},
-                test_durability_window) {
-        node.advertise_storage(local.data().used(), local.data().limit());
-    }
-    ~StoreBench() {
-        resources.stop();
-    }
-
-    const Config& config() const {
-        return config_;
-    }
-    const ClusterKeys& keys() const {
-        return cluster_.keys();
-    }
-    // A DistributedStore over this node, as the root builds one.
-    std::unique_ptr<DistributedStore> store(DistributedStoreOptions options = {}) {
-        return std::make_unique<DistributedStore>(node, local, resources.activity, resources.data,
-                                                  resources.memory, resources.events,
-                                                  std::move(options));
-    }
-    // A peer with `capacity` bytes, `used` of them, in a failure domain of its own.
-    static NodeInfo peer(uint64_t capacity = 64ULL * 1024 * 1024 * 1024, uint64_t used = 0) {
-        NodeInfo info;
-        info.id = random_node_id();
-        info.host = "peer-" + to_string(info.id).substr(0, 8);
-        info.failure_domain = info.host;
-        info.port = 9;
-        info.capacity = capacity;
-        info.used = used;
-        info.seen_unix_ms = unix_ms();
-        return info;
-    }
-
-  private:
-    static Config configure(const TestCluster& cluster, const std::function<void(Config&)>& tune) {
-        auto config = config_for(cluster.path() / "node", cluster.keyfile(), 1);
-        config.replication = 1;
-        config.write_copies = 1;
-        config.metadata_write_copies = 1;
-        if (tune)
-            tune(config);
-        return normalize_config(std::move(config));
-    }
-    static NodeInfo self_info(const Config& config, const NodeId& id) {
-        NodeInfo self;
-        self.id = id;
-        self.host = config.advertise_host;
-        self.port = config.port;
-        self.failure_domain = "local";
-        self.seen_unix_ms = unix_ms();
-        return self;
-    }
-
-    TestCluster cluster_;
-    Config config_;
-    StorageLock state_lock_;
-    NodeBooks books_;
-    // No node: a ledger of the bench's own.
-    std::unique_ptr<dannan::sched::RetainedMemoryLedger> memory_;
-
-  public:
-    NodeResources resources;
-
-  private:
-    NodeIdentity identity_;
-    RecoveryProgress progress_;
-
-  public:
-    FakeClusterNode node;
-    LocalState local;
 };
 
 // The reply a peer gives to have_valid_objects: `holds` for every id asked.

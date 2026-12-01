@@ -7,6 +7,8 @@
 #include "test_framework.hpp"
 #include "test_support.hpp"
 
+#include <dagda/store/placement.h>
+
 #include <dannan/identity/cluster_key.h>
 #include <dannan/membership/node_record.h>
 #include <dannan/net/routes.h>
@@ -44,12 +46,15 @@ MACHA_TEST("dannan_bridge", test_every_macha_type_is_registered_once_under_its_n
         REQUIRE(static_cast<uint16_t>(entry.type) >= dannan::net::first_user_type);
         REQUIRE(entry.registration.name == message_type_name(entry.type));
     }
-    // 512 + every number Macha used, less the four retired.
+    // 512 + every number Macha used, less the four retired and the store's, which
+    // Dagda's node registers.
+    const std::set<uint16_t> store{515, 516, 517, 525, 531, 532, 534, 535, 544, 552,
+                                   557, 559, 561, 615, 616, 619, 630, 633, 635, 637};
     for (uint16_t number = 512; number < 640; ++number) {
         const auto type = static_cast<MessageType>(number);
         const bool retired = number == 549 || number == 550 || number == 560 || number == 636;
         const bool named = std::string(message_type_name(type)) != "unknown";
-        REQUIRE(types.contains(type) == (named && !retired));
+        REQUIRE(types.contains(type) == (named && !retired && !store.contains(number)));
     }
 }
 
@@ -75,19 +80,17 @@ MACHA_TEST("dannan_bridge", test_the_registrations_carry_section_seven_two_rules
         REQUIRE(!rule.no_progress.has_value());
         REQUIRE(!rule.stall_notice.has_value());
     }
-    const std::set<MessageType> want_data{
-        MessageType::get_object, MessageType::put_object, MessageType::put_object_deferred,
-        MessageType::object_durability_barrier, MessageType::object_reply};
+    // The DATA types are the store's, registered by Dagda's node.
+    const std::set<MessageType> want_data{};
     const std::set<MessageType> want_ordered{MessageType::put_metadata_history_entry,
                                              MessageType::put_metadata_commit,
                                              MessageType::accept_metadata_commit};
     const std::set<MessageType> want_notifications{
         MessageType::metadata_notice, MessageType::session_sync, MessageType::user_sync};
     const std::set<MessageType> want_control_only{
-        MessageType::metadata_notice,      MessageType::get_committed_metadata,
-        MessageType::session_sync,         MessageType::user_sync,
-        MessageType::have_control_objects, MessageType::session_sync_reply,
-        MessageType::user_sync_reply,      MessageType::have_control_objects_reply};
+        MessageType::metadata_notice,    MessageType::get_committed_metadata,
+        MessageType::session_sync,       MessageType::user_sync,
+        MessageType::session_sync_reply, MessageType::user_sync_reply};
     REQUIRE(data == want_data);
     REQUIRE(ordered == want_ordered);
     REQUIRE(notifications == want_notifications);
@@ -102,6 +105,39 @@ MACHA_TEST("dannan_bridge", test_the_registrations_carry_section_seven_two_rules
             REQUIRE(!entry.registration.on_session);
             REQUIRE(!entry.registration.fast_control);
         }
+}
+
+// Status's message timings keep 0.94.2's keys: every number Macha knew reads as before,
+// and each of Dagda's own types is counted under the type whose work it took over, its
+// timings added to that type's, never overwriting them.
+MACHA_TEST("dannan_bridge", test_message_timings_keep_0942_keys_and_add_dagda_types_in) {
+    REQUIRE(status_message_type(dannan_type(MessageType::get_metadata)) ==
+            MessageType::get_metadata);
+    REQUIRE(status_message_type(dannan_type(MessageType::get_object)) == MessageType::get_object);
+    REQUIRE(status_message_type(dannan::net::MessageType{768}) ==
+            MessageType::object_durability_barrier);
+    REQUIRE(status_message_type(dannan::net::MessageType{769}) == MessageType::delete_object);
+    REQUIRE(status_message_type(dannan::net::MessageType{771}) == MessageType::have_objects);
+    REQUIRE(status_message_type(dannan::net::MessageType{773}) == MessageType::get_object);
+
+    dannan::net::WorkStats stats;
+    const auto timing = [](uint64_t requests, uint64_t handler_max) {
+        dannan::net::Timing out;
+        out.requests = requests;
+        out.handler_us_total = requests * 10;
+        out.handler_us_max = handler_max;
+        return out;
+    };
+    stats.message_timings[dannan_type(MessageType::get_object)] = timing(5, 70);
+    stats.message_timings[dannan::net::MessageType{773}] = timing(3, 90);
+    stats.message_timings[dannan::net::MessageType{769}] = timing(2, 10);
+    const auto out = macha_work_stats(stats);
+    REQUIRE(out.message_timings.size() == 2);
+    const auto& get = out.message_timings.at(MessageType::get_object);
+    REQUIRE(get.requests == 8);
+    REQUIRE(get.handler_us_total == 80);
+    REQUIRE(get.handler_us_max == 90);
+    REQUIRE(out.message_timings.at(MessageType::delete_object).requests == 2);
 }
 
 // The whole table goes into Dannan's route table, and the retired numbers are refused
@@ -161,8 +197,11 @@ MACHA_TEST("dannan_bridge", test_a_node_record_reads_as_node_info) {
     REQUIRE(node_inbound_capable(bare));
     REQUIRE(!node_hosts_extents(bare));
 
-    record.adverts[advert::capacity] = dannan::membership::u64_advert(9895604649984ULL);
-    record.adverts[advert::used] = dannan::membership::u64_advert(1835376108947ULL);
+    record.adverts[dagda::store::capacity_advert] =
+        dannan::membership::u64_advert(9895604649984ULL);
+    dagda::store::StoreFigures figures;
+    figures.used = 1835376108947ULL;
+    record.adverts[dagda::store::figures_advert] = dagda::store::encode_figures(figures);
     record.adverts[advert::metadata_generation] = dannan::membership::u64_advert(168518);
     record.adverts[advert::metadata_write_replicas] = dannan::membership::u64_advert(1);
     record.adverts[advert::hosts_extents] = dannan::membership::u64_advert(1);
@@ -176,7 +215,7 @@ MACHA_TEST("dannan_bridge", test_a_node_record_reads_as_node_info) {
     REQUIRE(node_hosts_extents(full));
 
     // An advert of another width is absent.
-    record.adverts[advert::capacity] = {1, 2, 3};
+    record.adverts[dagda::store::capacity_advert] = {1, 2, 3};
     REQUIRE(node_info_from(record).capacity == 0);
 }
 
@@ -278,9 +317,9 @@ MACHA_TEST("dannan_bridge", test_the_node_config_is_macha_config_key_by_key) {
 // writes them, hosted fields 1024 to 1045 in their order, nothing written for a zero, at
 // most 256 transcode rates, and one unreadable field drops that record alone.
 MACHA_TEST("dannan_bridge", test_telemetry_goes_into_the_record_and_back) {
-    REQUIRE(hosted_telemetry_layout().size() == 22);
+    REQUIRE(hosted_telemetry_layout().size() == 26);
     REQUIRE(hosted_telemetry_layout().front() == 1024);
-    REQUIRE(hosted_telemetry_layout().back() == 1045);
+    REQUIRE(hosted_telemetry_layout().back() == 1049);
 
     dannan::status::Telemetry record;
     dannan::identity::NodeId id;
@@ -301,6 +340,10 @@ MACHA_TEST("dannan_bridge", test_telemetry_goes_into_the_record_and_back) {
     hosted.metadata_generation = 168518;
     hosted.storage_backends_online = 1;
     hosted.api_endpoint = "http://192.0.2.50:7438";
+    hosted.dannan_version = "0.9.2";
+    hosted.dagda_version = "0.3.3";
+    hosted.control_storage_capacity = 8ULL << 30;
+    hosted.control_storage_used = 4764729344ULL;
     hosted.playback.startup_timeout_ms = 30000;
     hosted.playback.max_transcodes_per_account = 2;
     hosted.playback.start_failed_retention_ms = 60000;
@@ -334,6 +377,10 @@ MACHA_TEST("dannan_bridge", test_telemetry_goes_into_the_record_and_back) {
     REQUIRE(back->metadata_generation == 168518);
     REQUIRE(back->storage_backends_online == 1);
     REQUIRE(back->api_endpoint == "http://192.0.2.50:7438");
+    REQUIRE(back->dannan_version == "0.9.2");
+    REQUIRE(back->dagda_version == "0.3.3");
+    REQUIRE(back->control_storage_capacity == 8ULL << 30);
+    REQUIRE(back->control_storage_used == 4764729344ULL);
     REQUIRE(back->playback_startup_timeout_ms == 30000);
     REQUIRE(back->playback_max_transcodes_per_account == 2);
     REQUIRE(back->playback_start_failed_retention_ms == 60000);
@@ -363,14 +410,8 @@ MACHA_TEST("dannan_bridge", test_telemetry_goes_into_the_record_and_back) {
     REQUIRE(node_telemetry_from(record).has_value());
 }
 
-// Every frame class, id and message survives the trip both ways.
-MACHA_TEST("dannan_bridge", test_frames_ids_and_messages_convert_both_ways) {
-    for (const auto frame : {FrameType::control, FrameType::foreground, FrameType::read_ahead,
-                             FrameType::speculative, FrameType::loader})
-        REQUIRE(macha_frame(dannan_frame(frame)) == frame);
-    REQUIRE(work_class(FrameType::foreground) == WorkClass::viewer);
-    REQUIRE(dannan::sched::work_class(dannan_frame(FrameType::foreground)) ==
-            dannan::sched::WorkClass::foreground);
+// Every id and message survives the trip both ways.
+MACHA_TEST("dannan_bridge", test_ids_and_messages_convert_both_ways) {
     NodeId id;
     for (size_t i = 0; i < id.bytes.size(); ++i)
         id.bytes[i] = static_cast<uint8_t>(i * 17);

@@ -32,6 +32,7 @@
 #include <thread>
 #include <unistd.h>
 #include <utility>
+#include <variant>
 
 #if defined(__linux__)
 #include <malloc.h>
@@ -119,9 +120,9 @@ class PlaybackChoiceError final : public std::invalid_argument {
     Json::Array choices_;
 };
 
-// An account cap is identical on every node, so unlike node limits a client
-// must not walk the cluster on it. It carries its own code, the limit and the
-// current count rather than the generic resource_limit envelope.
+// An account's cap on this node: each node counts the sessions it holds for the
+// account. It carries its own code, the limit and the current count rather than
+// the generic resource_limit envelope.
 class AccountSessionLimitError final : public std::runtime_error {
   public:
     AccountSessionLimitError(size_t held, size_t limit)
@@ -232,6 +233,35 @@ class PlaybackStageError final : public std::runtime_error {
     }
 };
 
+// An idempotent creation's failure is answered to every request waiting on it. Each throws its
+// own copy, of the type handle() answers by, made while the caller's reference to the creation
+// keeps the stored one alive, so requests on different threads never share one exception object.
+[[noreturn]] void rethrow_copy(const std::exception_ptr& error) {
+    try {
+        std::rethrow_exception(error);
+    } catch (const JsonError& e) {
+        throw JsonError(e);
+    } catch (const PlaybackChoiceError& e) {
+        throw PlaybackChoiceError(e);
+    } catch (const PlaybackCapabilityError& e) {
+        throw PlaybackCapabilityError(e);
+    } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument(e.what());
+    } catch (const std::out_of_range& e) {
+        throw std::out_of_range(e.what());
+    } catch (const AccountSessionLimitError& e) {
+        throw AccountSessionLimitError(e);
+    } catch (const AccountTranscodeLimitError& e) {
+        throw AccountTranscodeLimitError(e);
+    } catch (const ResourceLimitError& e) {
+        throw ResourceLimitError(e);
+    } catch (const PlaybackStageError& e) {
+        throw PlaybackStageError(e);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(e.what());
+    }
+}
+
 PlaybackStageError stage_error(std::string trace, std::string stage, const std::exception& error) {
     if (const auto* media = dynamic_cast<const MediaError*>(&error))
         return PlaybackStageError(std::move(trace), std::move(stage), media->what(),
@@ -250,7 +280,7 @@ class LogicalMediaInput final : public MediaInput {
         return size_;
     }
     size_t read(uint64_t offset, std::span<uint8_t> destination, Clock::time_point deadline,
-                std::atomic_bool* cancelled) override {
+                std::shared_ptr<std::atomic_bool> cancelled) override {
         if (offset >= size_)
             return 0;
         auto wanted = static_cast<size_t>(std::min<uint64_t>(destination.size(), size_ - offset));
@@ -786,6 +816,14 @@ struct PlaybackManager::Impl {
         std::filesystem::path generation_dir;
         mutable Mutex pipeline_mutex;
         std::shared_ptr<MediaEngineSession> engine_session MACHA_GUARDED_BY(pipeline_mutex);
+        // What an idle-reclaimed pipeline leaves for resuming its generation:
+        // the shift its timeline was given and the furthest fragment its client
+        // asked for.
+        std::optional<MediaTimeline> timeline MACHA_GUARDED_BY(pipeline_mutex);
+        std::optional<Bytes> resume_init MACHA_GUARDED_BY(pipeline_mutex);
+        uint64_t furthest_requested MACHA_GUARDED_BY(pipeline_mutex){};
+        // One resume at a time; the others find it done.
+        Mutex resume_mutex;
         std::string stream_url;
         struct SubtitleCache {
             // Held across WebVTT extraction from the source (media reads that
@@ -952,6 +990,7 @@ struct PlaybackManager::Impl {
     // was taken at.
     std::atomic<uint32_t> running_transcodes{};
     uint64_t idle_pipelines_reclaimed MACHA_GUARDED_BY(mutex){};
+    uint64_t pipelines_resumed MACHA_GUARDED_BY(mutex){};
     uint64_t unused_sessions_reclaimed MACHA_GUARDED_BY(mutex){};
     bool heap_reclaim_pending MACHA_GUARDED_BY(mutex){};
     uint64_t heap_reclaim_requests MACHA_GUARDED_BY(mutex){};
@@ -1545,8 +1584,11 @@ struct PlaybackManager::Impl {
 
     void erase_idempotency_for_session_locked(std::string_view session_id) MACHA_REQUIRES(mutex) {
         for (auto it = idempotent_creations.begin(); it != idempotent_creations.end();) {
-            Lock creation_lock(it->second->mutex);
-            if (it->second->complete && it->second->session_id == session_id)
+            // Held by value, before the lock: the erase may drop the last other owner, and
+            // the lock must be released before the creation and its mutex go.
+            const auto creation = it->second;
+            Lock creation_lock(creation->mutex);
+            if (creation->complete && creation->session_id == session_id)
                 it = idempotent_creations.erase(it);
             else
                 ++it;
@@ -2408,6 +2450,102 @@ struct PlaybackManager::Impl {
                                    "/manifest.json";
     }
 
+    // Restarts a generation's pipeline after an idle reclaim, at `index`, or for
+    // init.mp4 at the fragment after the furthest its client asked for. The
+    // generation keeps its number, plan and timeline; the request that needed
+    // it waits in the normal hold. Answers the engine, or why it is refused.
+    std::variant<std::shared_ptr<MediaEngineSession>, HttpResponse>
+    resume_pipeline(Session& session, std::optional<uint64_t> index) MACHA_EXCLUDES(mutex) {
+        Lock resume_lock(session.resume_mutex);
+        auto active = active_engine(session);
+        // Another request resumed it first, at or before this fragment.
+        if (active && (!index || *index >= active->segments()->first_segment()))
+            return active;
+        const auto& vod_plan = session.vod_plan;
+        if (!vod_plan)
+            throw std::logic_error("a pipeline resumes only for a session with a VOD plan");
+        const auto& plan = *vod_plan;
+        std::optional<MediaTimeline> timeline;
+        std::optional<Bytes> init;
+        size_t from = 0;
+        {
+            Lock lock(session.pipeline_mutex);
+            timeline = session.timeline;
+            init = session.resume_init;
+            from = index ? static_cast<size_t>(*index)
+                         : static_cast<size_t>(session.furthest_requested) + 1;
+        }
+        from = std::min(from, plan.segment_durations.size() - 1);
+        // A pipeline reclaimed before its timeline was fixed produced nothing:
+        // the generation starts again from its beginning.
+        if (!timeline)
+            from = 0;
+
+        ResourceReservation reservation;
+        try {
+            reservation = reserve_resources(session);
+        } catch (const AccountTranscodeLimitError& e) {
+            Json::Object error{{"code", std::string("account_transcode_limit")},
+                               {"message", std::string(e.what())},
+                               {"scope", std::string("request")},
+                               {"node_healthy", true},
+                               {"alternative_may_succeed", true},
+                               {"transcodes", static_cast<uint64_t>(e.held())},
+                               {"max_transcodes", static_cast<uint64_t>(e.limit())}};
+            Json::Object root;
+            root["error"] = std::move(error);
+            return http_json(429, Json(std::move(root)).dump());
+        } catch (const ResourceLimitError& e) {
+            FailureAxes axes;
+            axes.scope = FailureScope::request;
+            axes.node_healthy = true;
+            axes.alternative_may_succeed = true;
+            return http_error(429, "resource_limit", e.what(), {}, axes);
+        }
+        HlsVodPlan resumed = plan;
+        resumed.resume_segment = from;
+        resumed.resume_timeline = timeline.value_or(MediaTimeline{});
+        if (from > 0)
+            resumed.resume_init = std::move(init);
+        const auto settings = current_config();
+        std::shared_ptr<MediaEngineSession> started;
+        try {
+            if (active)
+                stop_pipeline(session);
+            auto launched = engine->start_hls(
+                session.source, resumed, settings.segment_duration, settings.max_ahead_segments,
+                settings.segment_memory_bytes, session.generation_dir);
+            auto store = launched->segments();
+            if (!store || !store->attach_memory_ledger(retained_memory)) {
+                launched->stop();
+                throw std::runtime_error("viewer fragment memory admission unavailable");
+            }
+            started = std::shared_ptr<MediaEngineSession>(std::move(launched));
+        } catch (const std::exception& e) {
+            rollback_resources(session, reservation);
+            Log::warn("playback pipeline resume failed session=" + session.id +
+                      " generation=" + std::to_string(session.generation) +
+                      " segment=" + std::to_string(from) + ": " + e.what());
+            return stream_failed(e.what());
+        }
+        {
+            Lock lock(session.pipeline_mutex);
+            session.engine_session = started;
+        }
+        if (transcoding(session.plan))
+            ++running_transcodes;
+        {
+            Lock lock(mutex);
+            commit_resources_locked(reservation);
+            ++pipelines_resumed;
+            session.stream_touched = time.now();
+            signal_cleanup_locked();
+        }
+        Log::info("playback pipeline resumed session=" + session.id + " generation=" +
+                  std::to_string(session.generation) + " segment=" + std::to_string(from));
+        return started;
+    }
+
     // Playback is by media_id only: the client chooses the file, mode and
     // codecs from GET /api/v1/playback/media?item_id= and names them here.
     std::shared_ptr<Session> resolve_session(const std::string& media_id,
@@ -2961,9 +3099,39 @@ struct PlaybackManager::Impl {
         if (name.find('/') != std::string::npos)
             return http_error(400, "bad_path", "invalid stream object");
         auto active = active_engine(*session);
-        if (!active)
+        // A fragment (or fMP4 init) of this generation with no pipeline to make
+        // it, reclaimed while idle, or one before where a resumed pipeline began:
+        // the pipeline resumes there and the request waits in the hold.
+        const auto& vod_plan = session->vod_plan;
+        if (vod_plan && session->plan.mode != PlaybackMode::direct) {
+            const auto& vod = *vod_plan;
+            const auto wanted = segment_index(name);
+            const bool init =
+                name == "init.mp4" && session->plan.container != MediaContainer::mpegts;
+            const bool planned = wanted && *wanted < vod.segment_durations.size();
+            const bool needed =
+                (init && !active) ||
+                (planned && (!active || *wanted < active->segments()->first_segment()));
+            if (needed) {
+                auto resumed = resume_pipeline(*session, wanted);
+                if (auto* refused = std::get_if<HttpResponse>(&resumed))
+                    return std::move(*refused);
+                active = std::get<std::shared_ptr<MediaEngineSession>>(std::move(resumed));
+            }
+        }
+        if (!active && name == "media.m3u8" && vod_plan) {
+            // The plan is the playlist, with or without a pipeline.
+            const auto& vod = *vod_plan;
+            auto playlist = hls_vod_playlist(vod.segment_durations, vod.playback.container);
+            Bytes bytes(playlist.begin(), playlist.end());
+            auto response =
+                bytes_response(request, std::move(bytes), "application/vnd.apple.mpegurl");
+            response.headers["Cache-Control"] = "no-store";
+            return response;
+        }
+        if (!active && (name != "master.m3u8" || !session->vod_plan))
             return http_error(404, "not_found", "transformed stream is not active");
-        auto store = active->segments();
+        auto store = active ? active->segments() : std::shared_ptr<MediaSegmentStore>{};
         if (name == "master.m3u8") {
             // A real master playlist carrying CODECS, so players need not infer
             // source-buffer codecs from the init segment.
@@ -3174,9 +3342,11 @@ struct PlaybackManager::Impl {
                 }
             }
             if (!idempotent_owner) {
+                // Before the creation's lock: tear_down_session() holds `mutex` while it
+                // takes creation locks, so the two are never taken in the other order.
+                const auto settings = current_config();
                 Lock lock(idempotent->mutex);
                 if (!idempotent->complete) {
-                    const auto settings = current_config();
                     const auto deadline =
                         Clock::now() + settings.probe_timeout + settings.startup_timeout;
                     if (!idempotent->cv.wait_until(lock.native(), deadline,
@@ -3187,7 +3357,7 @@ struct PlaybackManager::Impl {
                                           "matching session creation is still in progress");
                 }
                 if (idempotent->error)
-                    std::rethrow_exception(idempotent->error);
+                    rethrow_copy(idempotent->error);
                 auto existing_id = idempotent->session_id;
                 lock.unlock();
                 if (existing_id.empty())
@@ -3762,6 +3932,7 @@ struct PlaybackManager::Impl {
         uint64_t segment_store_descriptor_bytes = 0, segment_store_segments = 0;
         uint64_t segment_store_planned_segments = 0;
         uint64_t reclaimed = 0;
+        uint64_t resumed = 0;
         bool heap_pending = false;
         uint64_t heap_requests = 0, heap_runs = 0, heap_successes = 0;
         std::chrono::milliseconds pipeline_idle{};
@@ -3778,6 +3949,7 @@ struct PlaybackManager::Impl {
             running_video_transcode_pipelines = running_video_transcode_pipelines_locked();
             running_audio_transcode_pipelines = running_audio_transcode_pipelines_locked();
             reclaimed = idle_pipelines_reclaimed;
+            resumed = pipelines_resumed;
             unused_reclaimed = unused_sessions_reclaimed;
             heap_pending = heap_reclaim_pending;
             heap_requests = heap_reclaim_requests;
@@ -3830,6 +4002,7 @@ struct PlaybackManager::Impl {
             {"video_decoder_threads", static_cast<uint64_t>(settings.video_decoder_threads)},
             {"pipeline_idle_ms", static_cast<uint64_t>(pipeline_idle.count())},
             {"idle_pipelines_reclaimed", reclaimed},
+            {"pipelines_resumed", resumed},
             {"session_unused_idle_ms", static_cast<uint64_t>(session_unused_idle.count())},
             {"unused_sessions_reclaimed", unused_reclaimed},
             {"heap_reclaim_pending", heap_pending},
@@ -4060,8 +4233,17 @@ struct PlaybackManager::Impl {
                             if (!it->second->active_stream_requests && it->second->engine_session &&
                                 it->second->engine_session->running()) {
                                 if (now >= pipeline_expires) {
-                                    idle_pipelines.emplace_back(
-                                        it->second, std::move(it->second->engine_session));
+                                    auto& engine_session = it->second->engine_session;
+                                    if (auto timeline = engine_session->timeline())
+                                        it->second->timeline = std::move(timeline);
+                                    if (auto store = engine_session->segments()) {
+                                        it->second->furthest_requested =
+                                            store->snapshot().highest_requested;
+                                        if (auto init = store->object("init.mp4"))
+                                            it->second->resume_init = std::move(init);
+                                    }
+                                    idle_pipelines.emplace_back(it->second,
+                                                                std::move(engine_session));
                                     ++idle_pipelines_reclaimed;
                                 } else if (!next_expiry || pipeline_expires < *next_expiry) {
                                     next_expiry = pipeline_expires;
@@ -4308,25 +4490,26 @@ HttpResponse PlaybackManager::handle(const HttpRequest& request) {
     } catch (const std::out_of_range& e) {
         return http_error(404, "not_found", e.what());
     } catch (const AccountSessionLimitError& e) {
-        // Not resource_limit: an account cap is identical on every node, so
-        // scope=request tells the client not to walk. The remedy is the
-        // caller's, not another node's.
+        // Not resource_limit: its own code and counts. The cap is per node (each node
+        // counts the account's sessions it holds), so a create may walk: scope=node.
+        const bool updating = request.method == "PATCH";
         Json::Object error{{"code", std::string("account_session_limit")},
                            {"message", std::string(e.what())},
-                           {"scope", std::string("request")},
+                           {"scope", std::string(updating ? "request" : "node")},
                            {"node_healthy", true},
-                           {"alternative_may_succeed", false},
+                           {"alternative_may_succeed", !updating},
                            {"sessions", static_cast<uint64_t>(e.held())},
                            {"max_sessions", static_cast<uint64_t>(e.limit())}};
         Json::Object root;
         root["error"] = std::move(error);
         return http_json(429, Json(std::move(root)).dump());
     } catch (const AccountTranscodeLimitError& e) {
-        // Same on every node: scope=request. Remux or direct needs no
-        // entitlement and may succeed here.
+        // Per node, like the session cap: a create may walk (scope=node); an update's
+        // session lives here, so its remedy is remux or direct here (scope=request).
+        const bool updating = request.method == "PATCH";
         Json::Object error{{"code", std::string("account_transcode_limit")},
                            {"message", std::string(e.what())},
-                           {"scope", std::string("request")},
+                           {"scope", std::string(updating ? "request" : "node")},
                            {"node_healthy", true},
                            {"alternative_may_succeed", true},
                            {"transcodes", static_cast<uint64_t>(e.held())},

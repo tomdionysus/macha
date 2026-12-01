@@ -27,6 +27,10 @@ class AcquisitionApi {
     TorrentCoordinator& torrents_;
 
     std::map<NodeId, uint64_t> live_ages() const;
+    // The failed files a torrent clear would delete the payload of, from its
+    // linked import as the owner shows it. Empty when there are none, or when
+    // the owner cannot say (it then keeps the payload).
+    std::vector<IngestFailedFile> linked_failed_files(std::string_view torrent_id);
     Json request_json(const TorrentRequest&, const std::map<NodeId, uint64_t>& live_ages) const;
 
   public:

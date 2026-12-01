@@ -118,7 +118,6 @@ SubsystemContext context_for(Config& config, Service& service, SubsystemRegistry
     SubsystemContext context;
     context.config = &config;
     context.node = &service.node();
-    context.data_resources = &service.resources().data;
     context.retained_memory = &service.resources().memory;
     context.registry = &registry;
     context.filesystem = &service.filesystem();
@@ -299,10 +298,10 @@ MACHA_TEST("fuse_subsystem",
     CHECK(!service.retry_parked_publication(1));
     CHECK(!service.abandon_parked_publication(1));
 
-    // Once the cause is fixed the next attempt succeeds, with nothing else restarted.
+    // Once the cause is fixed on disk the next attempt succeeds, with nothing else restarted.
+    // The configuration stays as it is: the supervisor's restarts read it concurrently.
     std::filesystem::remove(blocker);
-    config.fuse.spool_path = fixture.path() / "spool";
-    config.fuse.operation_journal_path = fixture.path() / "spool" / "operations.log";
+    std::filesystem::create_directory(blocker);
 
     REQUIRE(wait_until(
         [&] {

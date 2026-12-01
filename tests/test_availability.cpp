@@ -4,7 +4,6 @@
 
 #include "api/item_availability.hpp"
 #include "filesystem/filesystem.hpp"
-#include "ledger/availability.hpp"
 #include "metadata/namespace_tree.hpp"
 
 #include <algorithm>
@@ -240,295 +239,6 @@ MACHA_FAST_TEST("availability", test_the_path_table_follows_a_change_to_the_tree
 
         entries = std::move(next);
         root = next_root;
-    }
-}
-
-// --- The survey by trie diff -------------------------------------------------
-
-std::unique_ptr<ObjectTrie> held_trie(const std::filesystem::path& dir,
-                                      const std::set<ObjectId>& ids) {
-    auto trie = std::make_unique<ObjectTrie>(dir, std::array<uint8_t, 32>{}, ObjectTrie::Options{});
-    std::vector<ObjectTrie::Change> changes;
-    for (const auto& id : ids)
-        changes.push_back({id, Bytes{0, 0, 0, 0, 0, 0, 0, 1}});
-    trie->apply(changes);
-    return trie;
-}
-
-ObjectId numbered_id(uint32_t n) {
-    ObjectId id;
-    for (size_t i = 0; i < 4; ++i)
-        id.bytes[i] = static_cast<uint8_t>(n >> (8 * (3 - i)));
-    id.bytes[31] = 1;
-    return id;
-}
-
-// A question and every kind of answer survive the wire, and a malformed one
-// is refused.
-MACHA_FAST_TEST("availability", test_trie_questions_and_answers_survive_the_wire) {
-    TrieQuestion question;
-    question.kind = TrieQuestionKind::children;
-    question.at.bytes.fill(7);
-    for (uint8_t length = 0; length < 5; ++length) {
-        ObjectTrie::Prefix prefix;
-        prefix.length = length;
-        for (uint8_t i = 0; i < length; ++i)
-            prefix.bytes[i] = static_cast<uint8_t>(i * 31 + 1);
-        question.prefixes.push_back(prefix);
-    }
-    CHECK(decode_trie_question(encode_trie_question(question)) == question);
-
-    const ObjectTrie::Summary root{12345, question.at};
-    CHECK(decode_trie_root(encode_trie_root(root)) == root);
-
-    std::vector<ObjectTrie::Children> children(3);
-    children[1][0] = {5, question.at};
-    children[1][255] = {9, Hash256{}};
-    children[2][17] = {1, question.at};
-    CHECK(decode_trie_children(encode_trie_children(children)) == children);
-
-    std::vector<std::vector<ObjectTrie::Record>> records(2);
-    records[1] = {{numbered_id(1), Bytes{1}}, {numbered_id(2), Bytes{}}};
-    CHECK(decode_trie_records(encode_trie_records(records)) == records);
-
-    const auto refused = [](auto decode, Bytes bytes) {
-        try {
-            (void)decode(bytes);
-        } catch (const DecodeError&) {
-            return true;
-        }
-        return false;
-    };
-    auto too_long = encode_trie_question(question);
-    too_long[2 + 32 + 4] = 33; // the first prefix's length
-    CHECK(refused(decode_trie_question, too_long));
-    std::reverse(records[1].begin(), records[1].end());
-    CHECK(refused(decode_trie_records, encode_trie_records(records)));
-    auto whole = question;
-    whole.prefixes = {ObjectTrie::Prefix{{}, 32}};
-    CHECK(refused(decode_trie_question, encode_trie_question(whole)));
-
-    // A records question carries more prefixes than a children question.
-    TrieQuestion many;
-    many.kind = TrieQuestionKind::records;
-    many.prefixes.assign(trie_records_max, ObjectTrie::Prefix{{}, 2});
-    CHECK(decode_trie_question(encode_trie_question(many)) == many);
-    many.kind = TrieQuestionKind::children;
-    bool too_many = false;
-    try {
-        (void)encode_trie_question(many);
-    } catch (const std::invalid_argument&) {
-        too_many = true;
-    }
-    CHECK(too_many);
-}
-
-MACHA_TEST("availability", test_a_survey_a_peer_could_not_finish_keeps_what_was_unavailable) {
-    AvailabilitySurvey last;
-    last.unavailable = {extent_id(1), extent_id(2), extent_id(3)};
-    std::sort(last.unavailable.begin(), last.unavailable.end());
-    AvailabilitySurvey next;
-    next.unavailable = {extent_id(4)};
-    next.unknown = {extent_id(1), extent_id(5)};
-    std::sort(next.unknown.begin(), next.unknown.end());
-    // This node has since gained the second.
-    keep_unavailable(next, last, holds({extent_id(2)}));
-    std::vector<ObjectId> unavailable{extent_id(1), extent_id(3), extent_id(4)};
-    std::sort(unavailable.begin(), unavailable.end());
-    CHECK(next.unavailable == unavailable);
-    CHECK(next.unknown == std::vector<ObjectId>{extent_id(5)});
-}
-
-// One peer's trie as a source that fails after a few questions.
-class FailingSource final : public TrieSource {
-  public:
-    explicit FailingSource(ObjectTrie::Snapshot trie) : inner_(std::move(trie)) {}
-    ObjectTrie::Summary root() override {
-        return inner_.root();
-    }
-    std::vector<ObjectTrie::Children> children(std::span<const ObjectTrie::Prefix> p) override {
-        throw std::runtime_error("peer went away");
-        return inner_.children(p);
-    }
-    std::vector<std::vector<ObjectTrie::Record>>
-    records(std::span<const ObjectTrie::Prefix> p) override {
-        throw std::runtime_error("peer went away");
-        return inner_.records(p);
-    }
-
-  private:
-    SnapshotSource inner_;
-};
-
-// From diffs: what no peer holds of what this node lacks is unavailable, and
-// each peer lacks what this node holds and it does not, within what is
-// referenced, on however many disks either side holds them.
-MACHA_FAST_TEST("availability", test_the_survey_by_diff_finds_what_no_node_holds) {
-    std::set<ObjectId> referenced;
-    for (uint32_t i = 0; i < 3000; ++i)
-        referenced.insert(numbered_id(i * 7919));
-    const auto pick = [&](auto keep) {
-        std::set<ObjectId> out;
-        size_t i = 0;
-        for (const auto& id : referenced)
-            if (keep(i++))
-                out.insert(id);
-        return out;
-    };
-    auto mine = pick([](size_t i) { return i % 3 != 0; });
-    auto first = pick([](size_t i) { return i % 5 != 0; });
-    auto second = pick([](size_t i) { return i % 2 == 0; });
-    // Garbage this node holds that nothing refers to.
-    const auto garbage = numbered_id(0xfffffff0);
-    mine.insert(garbage);
-
-    std::vector<ObjectId> missing_here;
-    for (const auto& id : referenced)
-        if (!mine.contains(id))
-            missing_here.push_back(id);
-    std::vector<ObjectId> unavailable;
-    for (const auto& id : missing_here)
-        if (!first.contains(id) && !second.contains(id))
-            unavailable.push_back(id);
-    const auto lacking = [&](const std::set<ObjectId>& peer) {
-        std::vector<ObjectId> out;
-        for (const auto& id : mine)
-            if (referenced.contains(id) && !peer.contains(id))
-                out.push_back(id);
-        return out;
-    };
-
-    // This node and the first peer each hold on two disks, some ids on both.
-    const auto split = [](const std::set<ObjectId>& ids, size_t part) {
-        std::set<ObjectId> out;
-        size_t i = 0;
-        for (const auto& id : ids)
-            if (i++ % 3 != part)
-                out.insert(id);
-        return out;
-    };
-    TempDir dir;
-    auto here_a = held_trie(dir.path() / "here-a", split(mine, 0));
-    auto here_b = held_trie(dir.path() / "here-b", split(mine, 1));
-    const auto here =
-        std::make_shared<const TrieUnion>(std::vector{here_a->snapshot(), here_b->snapshot()});
-    auto one_a = held_trie(dir.path() / "one-a", split(first, 0));
-    auto one_b = held_trie(dir.path() / "one-b", split(first, 2));
-    auto two = held_trie(dir.path() / "two", second);
-    UnionSource one_source(
-        std::make_shared<const TrieUnion>(std::vector{one_a->snapshot(), one_b->snapshot()}));
-    SnapshotSource two_source(two->snapshot());
-    std::vector<TrieSource*> peers{&one_source, &two_source};
-    const std::vector<ObjectId> referenced_list(referenced.begin(), referenced.end());
-    std::vector<PeerDiff> diffs;
-    const auto survey = survey_by_diff(here, missing_here, IdLookup(referenced_list), peers, diffs);
-    CHECK(survey.unavailable == unavailable);
-    CHECK(survey.unknown.empty());
-    CHECK(survey.peers_asked == 2);
-    CHECK(survey.peers_failed == 0);
-    REQUIRE(diffs.size() == 2);
-    CHECK(diffs[0].answered);
-    CHECK(diffs[0].lacks == lacking(first));
-    CHECK(diffs[1].lacks == lacking(second));
-    CHECK(diffs[1].root == two->snapshot().root_hash());
-
-    // Alone, nothing anyone else holds: everything missing is unavailable.
-    std::vector<TrieSource*> none;
-    CHECK(survey_by_diff(here, missing_here, IdLookup(referenced_list), none, diffs).unavailable ==
-          missing_here);
-
-    // A peer that fails mid-diff: what the other does not hold might be its,
-    // so it is unknown, and the other's lacks still stand.
-    FailingSource failing(two->snapshot());
-    std::vector<TrieSource*> broken{&one_source, &failing};
-    const auto partial =
-        survey_by_diff(here, missing_here, IdLookup(referenced_list), broken, diffs);
-    std::vector<ObjectId> not_first;
-    for (const auto& id : missing_here)
-        if (!first.contains(id))
-            not_first.push_back(id);
-    CHECK(partial.peers_failed == 1);
-    CHECK(partial.unavailable.empty());
-    CHECK(partial.unknown == not_first);
-    CHECK(diffs[0].answered);
-    CHECK(diffs[0].lacks == lacking(first));
-    CHECK(!diffs[1].answered);
-}
-
-// A stop during the diff ends the survey: it is not a peer that failed, whose
-// empty answer would stand as what is unknown.
-MACHA_FAST_TEST("availability", test_a_stop_during_the_diff_is_not_a_failed_peer) {
-    TempDir dir;
-    auto mine = held_trie(dir.path() / "mine", {numbered_id(1), numbered_id(2)});
-    auto theirs = held_trie(dir.path() / "theirs", {numbered_id(2), numbered_id(3)});
-    const auto here = std::make_shared<const TrieUnion>(std::vector{mine->snapshot()});
-    SnapshotSource source(theirs->snapshot());
-    std::vector<TrieSource*> peers{&source, &source};
-    const std::vector<ObjectId> missing{numbered_id(3)};
-    std::vector<ObjectId> referenced{numbered_id(1), numbered_id(2), numbered_id(3)};
-    std::sort(referenced.begin(), referenced.end());
-    std::vector<PeerDiff> diffs;
-    bool stopped = false;
-    try {
-        (void)survey_by_diff(here, missing, IdLookup(referenced), peers, diffs,
-                             [] { throw MaintenanceStopping{}; });
-    } catch (const MaintenanceStopping&) {
-        stopped = true;
-    }
-    CHECK(stopped);
-}
-
-// The ids beside the view are walked as the view is: pausing every 4096.
-MACHA_FAST_TEST("availability", test_what_is_not_held_pauses_over_the_ids_beside_the_view) {
-    std::vector<ObjectId> others;
-    for (uint32_t i = 0; i < 10000; ++i)
-        others.push_back(numbered_id(i));
-    const ReferencedSets sets(ReferencedSets::Views{}, others, {});
-    size_t pauses = 0;
-    const auto missing = sets.not_held(RetentionClass::data,
-                                       std::span<const ObjectTrie::Snapshot>{}, [&] { ++pauses; });
-    CHECK(missing.size() == others.size());
-    CHECK(pauses == 2);
-}
-
-// What this node lacks: the referenced set, a trie and a list beside it, less
-// what any of its disks holds, for none to three disks.
-MACHA_FAST_TEST("availability", test_what_this_node_lacks_is_the_referenced_set_less_every_disk) {
-    std::set<ObjectId> viewed;
-    for (uint32_t i = 0; i < 2000; ++i)
-        viewed.insert(numbered_id(i * 104729));
-    // Beside the view: some ids of its own, one the view has as well.
-    std::vector<ObjectId> others{numbered_id(7), numbered_id(11), *viewed.begin()};
-    std::set<ObjectId> referenced(viewed);
-    referenced.insert(others.begin(), others.end());
-    TempDir dir;
-    auto view = held_trie(dir.path() / "view", viewed);
-    const ReferencedSets sets(ReferencedSets::Views{view->snapshot(), std::nullopt}, others, {});
-    REQUIRE(sets.size(RetentionClass::data) == referenced.size());
-
-    std::vector<std::unique_ptr<ObjectTrie>> disks;
-    std::vector<std::set<ObjectId>> held;
-    for (size_t count = 0; count <= 3; ++count) {
-        std::vector<ObjectTrie::Snapshot> parts;
-        for (const auto& disk : disks)
-            parts.push_back(disk->snapshot());
-        std::vector<ObjectId> expected;
-        for (const auto& id : referenced)
-            if (std::none_of(held.begin(), held.end(),
-                             [&](const std::set<ObjectId>& on) { return on.contains(id); }))
-                expected.push_back(id);
-        CHECK(sets.not_held(RetentionClass::data, parts) == expected);
-        // The next disk holds every few referenced ids, one of the others,
-        // and garbage nothing refers to.
-        std::set<ObjectId> next;
-        size_t i = 0;
-        for (const auto& id : referenced)
-            if (i++ % (count + 2) == count)
-                next.insert(id);
-        next.insert(others[count % 2]);
-        next.insert(numbered_id(0xfffffff0 - static_cast<uint32_t>(count)));
-        disks.push_back(held_trie(dir.path() / ("disk" + std::to_string(count)), next));
-        held.push_back(next);
     }
 }
 
@@ -796,7 +506,7 @@ MACHA_TEST("availability", test_what_only_a_host_out_of_reach_holds_is_unavailab
     REQUIRE(wait_until(
         [&] {
             return std::all_of(ids.begin(), ids.end(), [&](const ObjectId& id) {
-                return second->local_state().data().has(id);
+                return second->store_node().data().has(id);
             });
         },
         20s));
@@ -814,7 +524,7 @@ MACHA_TEST("availability", test_what_only_a_host_out_of_reach_holds_is_unavailab
     second.reset();
     REQUIRE(wait_until([&] { return first.node().membership().active().size() == 1; }, 20s));
     for (const auto& id : ids)
-        REQUIRE(first.local_state().data().remove(id));
+        REQUIRE(first.store_node().data().remove(id));
     REQUIRE(retry_while_not_ready(
         [&] { write_file(first.filesystem(), "/after.bin", pattern(extent, 3)); }));
     const auto kept = [&] {
@@ -829,88 +539,6 @@ MACHA_TEST("availability", test_what_only_a_host_out_of_reach_holds_is_unavailab
     second->start();
     CHECK(wait_until([&] { return kept() == Availability::complete; }, 30s));
     second->stop();
-    first.stop();
-}
-
-// A diff that fails is asked again on the survey's own timer, with nothing
-// else changing: no membership event, no new holdings, no new commit.
-MACHA_TEST("availability", test_a_failed_diff_is_asked_again_on_a_timer) {
-    TestCluster cluster(ConfigProfile::isolated);
-    const auto first_port = free_port();
-    const auto second_port = free_port();
-    auto first_config =
-        cluster.node_config("retry-first", first_port, {{"127.0.0.1", second_port}});
-    auto second_config =
-        cluster.node_config("retry-second", second_port, {{"127.0.0.1", first_port}});
-    for (auto* config : {&first_config, &second_config}) {
-        config->replication = 2;
-        config->write_copies = 2;
-        config->catalogue.scanner.enabled = false;
-        config->ingest.enabled = false;
-        config->torrent.enabled = false;
-    }
-
-    // The second node's trie questions fail at once while refusing is set.
-    auto refusing = std::make_shared<std::atomic_bool>(false);
-    ServiceInstruments instruments;
-    instruments.call_fault = [refusing](const NodeInfo&,
-                                        MessageType type) -> std::optional<AsyncRpc> {
-        if (type != MessageType::trie_diff || !refusing->load())
-            return std::nullopt;
-        std::promise<RpcReply> promise;
-        promise.set_exception(
-            std::make_exception_ptr(std::runtime_error("trie_diff refused by the test")));
-        return AsyncRpc(
-            promise.get_future(), [] {}, [] {}, {}, [] { return std::chrono::milliseconds{}; });
-    };
-    Service first(first_config, cluster.keys(), test_durability_window);
-    Service second(second_config, cluster.keys(), test_durability_window, {}, {}, {}, instruments);
-    first.start();
-    second.start();
-    (void)first.filesystem();
-    (void)second.filesystem();
-    REQUIRE(wait_until(
-        [&] {
-            return first.node().membership().active().size() == 2 &&
-                   second.node().membership().active().size() == 2;
-        },
-        10s));
-    const auto extent = first_config.extent_size;
-    REQUIRE(retry_while_not_ready(
-        [&] { write_file(first.filesystem(), "/kept.bin", pattern(extent * 2, 4)); }));
-    REQUIRE(wait_until(
-        [&] {
-            const auto snapshot = second.availability().snapshot();
-            if (!snapshot)
-                return false;
-            const auto found = snapshot->paths.find("/kept.bin");
-            return found != snapshot->paths.end() && found->second.extents_local == 2;
-        },
-        20s));
-
-    // The second node loses one extent while its questions fail: it cannot
-    // tell whether the first node holds it.
-    refusing->store(true);
-    const auto lost = first.filesystem().getattr("/kept.bin").extents.at(0).id;
-    REQUIRE(second.local_state().data().remove(lost));
-    REQUIRE(wait_until(
-        [&] {
-            const auto snapshot = second.availability().snapshot();
-            return snapshot && snapshot->survey.peers_failed == 1 &&
-                   !snapshot->survey.unknown.empty();
-        },
-        20s));
-
-    // The first node answers again; only the timer brings the next question.
-    refusing->store(false);
-    REQUIRE(wait_until(
-        [&] {
-            const auto snapshot = second.availability().snapshot();
-            return snapshot && snapshot->survey.peers_failed == 0 &&
-                   snapshot->survey.unknown.empty() && snapshot->survey.unavailable.empty();
-        },
-        20s));
-    second.stop();
     first.stop();
 }
 
@@ -972,8 +600,8 @@ MACHA_TEST("availability", test_two_nodes_survey_what_neither_holds) {
     // One extent of one file leaves both nodes; the next commit moves the
     // namespace, and both nodes survey again.
     const auto lost = first.filesystem().getattr("/dir/holed.bin").extents.at(1).id;
-    REQUIRE(first.local_state().data().remove(lost));
-    REQUIRE(second.local_state().data().remove(lost));
+    REQUIRE(first.store_node().data().remove(lost));
+    REQUIRE(second.store_node().data().remove(lost));
     write_file(first.filesystem(), "/later.bin", pattern(extent, 3));
 
     for (auto* service : {&first, &second}) {
@@ -1222,14 +850,14 @@ MACHA_TEST("availability", test_a_disk_coming_back_is_surveyed_without_a_namespa
     auto away = backend;
     away += ".away";
     std::filesystem::rename(backend, away);
-    service.local_state().data().refresh();
-    REQUIRE(service.local_state().data().online_backends() == 0);
+    service.store_node().data().refresh();
+    REQUIRE(service.store_node().data().online_backends() == 0);
     REQUIRE(wait_until([&] { return local() == 0u; }, 20s));
 
     const auto head = service.metadata_manager().snapshot_view().hash;
     std::filesystem::rename(away, backend);
-    service.local_state().data().refresh();
-    REQUIRE(service.local_state().data().online_backends() == 1);
+    service.store_node().data().refresh();
+    REQUIRE(service.store_node().data().online_backends() == 1);
     CHECK(wait_until([&] { return local() == 2u; }, 20s));
     CHECK(service.metadata_manager().snapshot_view().hash == head);
     service.stop();

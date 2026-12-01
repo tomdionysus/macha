@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# macha postinst: the macha system user (in the fuse group); a configuration from before the
+# package moved into config.yaml once; the node's key custody pointed to, never made here
+# (it is sealed by systemd-creds and the operator seals it).
+
+set -e
+
+CONF=/etc/macha
+OLD=$CONF/macha.yaml.pre-package
+
+case "$1" in
+    configure)
+        systemd-sysusers macha.conf
+        if [ -e "$OLD" ]; then
+            mv "$CONF/config.yaml" "$CONF/config.yaml.dpkg-dist"
+            mv "$OLD" "$CONF/config.yaml"
+            echo "macha: $CONF/macha.yaml is now $CONF/config.yaml; the packaged example is $CONF/config.yaml.dpkg-dist."
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+if [ "$1" = "configure" ] && [ -z "${2:-}" ]; then
+    echo "macha is installed and disabled. Set the node up in $CONF/config.yaml, give the macha"
+    echo "user its DATA and ingest paths, seal its key custody (dannan-custody init, see"
+    echo "/usr/share/doc/macha/docs/install-linux.md), then: systemctl enable --now macha"
+fi
+
+exit 0

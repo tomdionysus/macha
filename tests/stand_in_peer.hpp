@@ -11,6 +11,9 @@
 #include "cluster/telemetry_bridge.hpp"
 #include "test_support.hpp"
 
+#include <dagda/store/messages.h>
+#include <dagda/store/placement.h>
+
 #include <dannan/identity/cluster_key.h>
 
 #include <fstream>
@@ -62,6 +65,26 @@ class StandInPeer {
         node.log = macha_log_sink();
         host_ =
             std::make_unique<DannanHost>(std::move(node), routes, 2, DannanHost::MetadataNotice{});
+        // The store's types, registered as a store node registers them, answered by the
+        // handlers the test binds in `routes` (501 for any it does not).
+        auto& node_routes = host_->node().routes();
+        dagda::store::message::register_types(node_routes);
+        namespace m = dagda::store::message;
+        for (const auto type :
+             {m::have_object, m::get_object, m::put_object, m::delete_object, m::get_control_object,
+              m::put_control_object, m::put_object_deferred, m::object_durability_barrier,
+              m::retain_objects, m::have_objects, m::have_control_objects, m::have_valid_objects,
+              m::trie_diff, m::durability_covered, m::remove_objects, m::offer_objects})
+            node_routes.bind(type, [this](const dannan::membership::NodeRecord& peer,
+                                          dannan::sched::FrameType frame,
+                                          const dannan::net::Message& request) {
+                dannan::net::Message copy;
+                copy.type = request.type;
+                copy.payload = request.payload;
+                auto reply =
+                    routes.dispatch(node_info_from(peer), frame, macha_message(std::move(copy)));
+                return dannan::net::Handled::processed(dannan_message(reply));
+            });
         if (options.hosts_extents)
             host_->node().nodes().advertise(advert::hosts_extents, dannan::net::Bytes{1});
     }
@@ -80,11 +103,13 @@ class StandInPeer {
         host_->stop();
     }
 
-    // Its storage figures, as Macha's adverts carry them.
+    // Its storage figures, as the store node's server advertises them.
     void advertise_storage(uint64_t capacity, uint64_t used) {
         auto& nodes = host_->node().nodes();
-        nodes.advertise(advert::capacity, dannan::membership::u64_advert(capacity));
-        nodes.advertise(advert::used, dannan::membership::u64_advert(used));
+        nodes.advertise(dagda::store::capacity_advert, dannan::membership::u64_advert(capacity));
+        dagda::store::StoreFigures figures;
+        figures.used = used;
+        nodes.advertise(dagda::store::figures_advert, dagda::store::encode_figures(figures));
     }
     // Any of Macha's u64 adverts (dannan_bridge.hpp's advert names).
     void advertise(const std::string& key, uint64_t value) {

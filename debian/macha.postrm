@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# macha postrm: remove keeps the configuration; purge deletes /etc/macha, as Debian expects
+# of a purge. State in /var/lib/macha and DATA are the operator's and are never deleted here.
+
+set -e
+
+case "$1" in
+    purge)
+        rm -rf /etc/macha
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

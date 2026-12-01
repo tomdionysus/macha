@@ -4,6 +4,80 @@ Contracts settled with the client sessions (from 2026-09-13), kept here
 because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
+**The next release (told to Core 2026-11-29, which reads each item against the docs; the other clients not yet).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
+audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
+a create that reuses a cached plan, and a seek-only `PATCH`. `seek_ms` is the keyframe at or before the request and
+`seek_offset_ms` the remainder, so the offset can now be non-zero for `mode: transcode` (before, only the first
+session for a media and its preferences behaved so; the rest published the request and offset 0 while the media
+began elsewhere). `seek_ms + seek_offset_ms == seek_requested_ms` holds as documented. The playlist's `EXTINF`s follow
+the source's GOPs, so they vary (as for remux) rather than reading 2 then 4 s. A client that attaches at
+`seek_offset_ms` within the first fragment needs no change; one that assumed offset 0 for `mode: transcode` plays the
+pre-roll from the keyframe. Every fragment now opens on a video sync sample.
+Skip segments, from `feature/skip-segments` (an API addition):
+`GET /api/v1/catalogue/media/{media_id}/segments` answers `{"status": "ok", "media_id", "segments": [{kind,
+start_ms, end_ms, source}]}`: `kind` `intro` | `recap` | `credits` | `preview`, `source` `chapter` for now
+(`fingerprint` and `manual` follow). An empty list when none; media it cannot place answers as `/profile` does,
+`422 segments_not_applicable` for a book. Served `no-cache`. `/profile`'s `schema_version` becomes 4 (it stores
+the container's chapters); profiles of schema 3 regenerate on next playback, as before. Additive.
+Clear asks first (the maintainer's ruling, 2026-11-29; not yet told): `POST /api/v1/ingest/jobs/{id}/clear` and
+`POST /api/v1/torrents/jobs/{id}/clear` answer `409 failed_files_present` with `failed_files: [{index, source_path,
+error_code, error}]` when the clear would delete an owned source (a torrent payload) with files that failed to
+import. The client asks the person and clears again with `{"source": "keep"}` or `{"source": "delete"}`; any other
+`source` is `400 bad_request`. A client that clears without a body sees the 409 only for such jobs.
+**Sent 2026-12-01 to Core and Android TV** (with 0.95.3/0.95.4's node fields to Android TV, and the held envelope
+as notice only); Tizen, web and the phone client were not running, so they are still to be told. **Android TV's
+answer (2026-12-01):** nothing breaks; every call but the `server/info` probe goes through core, which handles the
+joining node's 401 (any node's acceptance wins); it has no clear screens and uses neither segments nor `/profile`.
+It reads no field from an error body, so the envelope now waits only on web and the phone client (and Core's
+parser). It does not show `dannan_version`, `dagda_version` or `control_storage` (the maintainer asked that clients
+show the versions beside `version`). **Core's answer (2026-12-01, core develop = tag 0.23.0):** nothing breaks.
+Clear's 409 arrives as `MachaAcquisitionApiError` (409, `failed_files_present`), but core cannot yet send `source`
+or read `failed_files` (core work, put to the maintainer by Core); segments has no core call yet (also put to the
+maintainer); the joining node's 401 is handled (core `f66e0e2`); the seek path checks the identity for every mode,
+so a non-zero transcode offset already works (one doc comment to correct). Core was told the resume 429 codes:
+`account_transcode_limit` or `resource_limit`, both `scope: request`, no Retry-After. Later the same day, on the
+maintainer's word, core 0.23.0 (tag moved to `179bcc0`, not yet on npm) gained `clearIngest`/`clearTorrent(id,
+{source})`, `clearFailedFiles(error)` and `catalogue.segments(mediaId)`; Core was told `failed_files` sits at the
+409 body's top level, beside `error`. **Core then found (2026-12-01) that the per-account caps are counted per
+node** (`account_transcodes_locked`, `sessions_held_by_locked`), though docs and code called them identical on every
+node; the maintainer chose "per node; fix scope": in 0.97.0 both codes answer `scope: node` and
+`alternative_may_succeed: true` on create, and a `PATCH`'s `account_transcode_limit` stays `scope: request`. Core and
+Android TV told; the rest with the 0.97.0 notice. Android TV reads none of the axes (core walks); after the walk it
+shows its own sentence for `account_session_limit` only, and `account_transcode_limit` falls to "Something went
+wrong" (Android TV raises that with the maintainer; core owns the mapping). Core `7fc2d45` (in core 0.23.0, tag
+now `ad50161`) names `account_transcode_limit` (`isAccountTranscodeLimit`), walks on it and charges no node; core
+decides by code, not by the axes. One
+message to Core and every client with the four items here (clear's 409 `failed_files_present` and `source`; a
+reclaimed pipeline resuming, `pipelines_resumed`; sessions on every node, a new node's brief `401`; the copied-video
+seek and skip-segments items above). The envelope stays out of 0.97.0 unless web, Android TV and the phone client
+are told first.
+A reclaimed pipeline restarts (2026-11-29; Core told, Tizen told): a fragment of the current generation requested
+after `pipeline_idle_ms` reclaimed its pipeline restarts it at that fragment, on the same timeline, and is held,
+instead of `404`. A transcode restart past `transcode_entitlement_idle_ms` may be refused with its code.
+
+**2026-11-29, Core's answer:** Core reads both catalogue error shapes (`parseErrorEnvelope`, a test pinning both;
+in core's working tree, uncommitted, the maintainer's to commit), and no client reads `kind`, `parent_id`,
+`parent_kind`, `reference_id` or `reference_kind` from an error body: the envelope needs nothing more from Core.
+The clients must still be told; Core told the Tizen session, the other three were not running. Core types
+0.95.3's and 0.95.4's node fields (uncommitted) and will check its seek and attach paths against `seek_offset_ms`
+for `mode: transcode` before the next release.
+
+**Held until announced (the maintainer, 2026-11-23: change it, announce first; built as 0.95.7, then taken out
+of 0.95.9 so the fixes could ship).** Every `/api/v1/catalogue` route, and the `404 not_found` for an `/api/v1`
+path no route claims, answers errors in the common envelope `{"status": code, "error": {"code", "message",
+"reason"?}}` in place of `{"error": code, "message", "reason"?}`; further fields a code names (`kind`,
+`parent_id`, `parent_kind`, `reference_id`, `reference_kind`) move inside `error`. Codes and HTTP statuses do not
+change. It returns in a release of its own once Core and every client have been told.
+
+**0.95.3 (told to Core 2026-11-29, live since 2026-11-22; the other clients not yet).** Each `nodes[]` entry in `GET /api/v1/status` gains `dannan_version` and
+`dagda_version`, strings in full x.y.z (`0.9.2`, `0.3.3`), or `null` when that node has sent no telemetry
+or runs a release that does not report them. Additive; nothing else changes. The maintainer's request
+(2026-11-21): the clients show them beside `version`. **0.95.4**, same announcement: each `nodes[]` entry
+also gains `control_storage` (`available`, `capacity_bytes`, `used_bytes`, `free_bytes`, null figures when not
+fresh), and `cluster.conditions` can carry `N node's control storage is nearly full` (health `degraded`).
+0.95.3 went live 2026-11-22 18:18Z and 0.95.4 at 21:32Z, both on the maintainer's word, before Core or a client
+session could be told: announce both when one next runs.
+
 **0.90.87 (announced 2026-10-12 to Core, which checked core and all three
 clients; no conflict).** A torrent job's `catalogue.state` follows the ingest
 rule. `GET /api/v1/ingest/jobs/{id}` for a job another node owns asks the

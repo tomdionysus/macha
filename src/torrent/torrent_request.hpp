@@ -7,6 +7,7 @@
 // write costs seconds. History can branch (docs/metadata.md), so
 // merge_torrent_request() joins deterministically and needs no operator.
 
+#include "acquisition/clear_source.hpp"
 #include "codec.hpp"
 #include "types.hpp"
 
@@ -30,7 +31,6 @@ enum class TorrentPhase : uint8_t {
     cancelled = 5,
 };
 std::string_view torrent_phase_name(TorrentPhase) noexcept;
-std::optional<TorrentPhase> parse_torrent_phase(std::string_view);
 bool torrent_phase_terminal(TorrentPhase) noexcept;
 
 // What the operator asked for. `cancelled` is final.
@@ -90,6 +90,8 @@ struct TorrentRequest {
     // A tombstone, so a branch that missed the removal cannot resurrect the
     // request; erased after its grace period.
     uint64_t removed_unix_ms{};
+    // What the clear that set the tombstone said of the payload.
+    ClearSource clear_source{ClearSource::as_configured};
 
     auto operator<=>(const TorrentRequest&) const = default;
 };

@@ -240,7 +240,7 @@ TorrentActionResult ClusterJobView::torrent_action(std::string_view id, std::str
         else if (action == "cancel")
             result.changed = local->cancel(id);
         else if (action == "clear")
-            result.changed = local->clear(id);
+            result.changed = local->clear(id, ClearSource::as_configured);
         if (auto updated = local->job(id))
             result.updated = ClusterTorrentJob{node_.node_id(), std::move(*updated)};
         return result;
@@ -401,7 +401,7 @@ std::optional<Json> ClusterJobView::ingest_job_detail(std::string_view id) {
 }
 
 IngestActionResult ClusterJobView::ingest_action(std::string_view id, std::string_view action,
-                                                 std::optional<size_t> file) {
+                                                 std::optional<size_t> file, ClearSource source) {
     IngestActionResult result;
     if (ingest_.job(id)) {
         result.exists = true;
@@ -415,8 +415,11 @@ IngestActionResult ClusterJobView::ingest_action(std::string_view id, std::strin
             result.changed = ingest_.resume(id);
         else if (action == "cancel")
             result.changed = ingest_.cancel(id);
-        else if (action == "clear")
-            result.changed = ingest_.clear(id);
+        else if (action == "clear") {
+            auto cleared = ingest_.clear(id, source);
+            result.changed = cleared.cleared;
+            result.failed_files = std::move(cleared.failed_files);
+        }
         if (auto updated = ingest_.job(id))
             result.updated = ClusterIngestJob{node_.node_id(), std::move(*updated),
                                               ingest_.catalogue_summary(id)};
@@ -436,6 +439,8 @@ IngestActionResult ClusterJobView::ingest_action(std::string_view id, std::strin
     request["action"] = std::string(action);
     if (file)
         request["file"] = static_cast<uint64_t>(*file);
+    if (source != ClearSource::as_configured)
+        request["source"] = std::string(clear_source_name(source));
     try {
         // A user's action through the API: viewer work.
         auto reply =
@@ -450,6 +455,8 @@ IngestActionResult ClusterJobView::ingest_action(std::string_view id, std::strin
             result.exists = exists->asBool();
         if (const auto* changed = parsed.find("changed"); changed && changed->isBool())
             result.changed = changed->asBool();
+        if (const auto* failed = parsed.find("failed_files"))
+            result.failed_files = parse_ingest_failed_files(*failed);
         std::optional<IngestJob> updated;
         if (const auto* job = parsed.find("job"); job && !job->isNull())
             updated = parse_ingest_job_wire(*job);

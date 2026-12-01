@@ -1,8 +1,8 @@
 # Issues found, 2026-11-06 to 2026-11-08
 
 Everything found while answering the port question, taking the Pi baselines and reviewing the libraries'
-work. Each item says how it was found (run, or read only), where it stands, and who owns it. Macha's code is
-frozen until the port starts; "after the freeze" means fix it in Macha then, under the operator's rule that a
+work. Each item says how it was found (run, or read only), where it stands, and who owns it. Macha's code was
+frozen for the port, which is now live; "after the freeze" means now, under the operator's rule that a
 genuine Macha defect is fixed in Macha first and the libraries match the fix.
 
 ## Fixed
@@ -19,7 +19,10 @@ genuine Macha defect is fixed in Macha first and the libraries match the fix.
 
 Ordered by what they cost a user.
 
-1. **Heap corruption on live-a** (run, not explained). Four crashes from 17:18Z to 18:11Z on 2026-11-06, all
+1. **Heap corruption on live-a** (run). **Likely explained, 2026-11-23, fixed in 0.95.5:** reclaiming a FUSE inode
+   after a removal unlocked the inode's mutex after erasing its last owner (a write to freed memory), found by TSan
+   and reproduced as the burst-rmdir crash under load; three of the four crashes below came seconds after a
+   recursive delete through the mount. Confirm by its absence on the live nodes once 0.95.5 runs there. Four crashes from 17:18Z to 18:11Z on 2026-11-06, all
    inside `malloc`: two SIGSEGV at one libc instruction, two SIGABRT with `corrupted double-linked list (not
    small)`. Three of four came seconds after a recursive delete through the FUSE mount; three of four stacks
    were building the large ingest-job or catalogue-hint JSON, which only live-a holds. live-b ran the same
@@ -27,9 +30,28 @@ Ordered by what they cost a user.
    on the operator's word, 2026-11-08; their stacks had been read; capture stays on. **Operator: left until after the port**, and
    attributed to undervoltage or to the FUSE crashes. The reproducer to try then: 200 small files written and
    deleted through live-a's mount, repeated, under an ASan build.
-2. **`rm` in the FUSE mount with a filter can crash macha** (operator's report, 2026-11-06). Not reproduced
-   here; may be item 1.
-3. **A full control store is silent and costly** (run). live-a's `metadata-objects` reached its 4G limit at
+   **2026-11-13: reproduced on live-b under 0.94.2** (the first optimised build): SIGSEGV inside `malloc` at
+   21:01:17Z (core `/mnt/diskB/crash/core.macha-media-inf.12251.1794603677`; victim the media-information prune,
+   `FileSystem::media_ids`, `filesystem.cpp:2094`), during the baseline's fifth round of 200 files of 64 KiB, each
+   fsynced, then removed through the mount: the workload of live-a's 11-06 crashes. Operator: chase it now, on
+   dev-node, ASan, single node, that workload (`build/heap/`).
+   Single node under ASan (0.94.2 tag, live-b's config single-node, fresh key): 53 rounds clean over two runs
+   (26, then a power loss on the Pi at 23:17Z; then 27), no ASan or UBSan report. Not reproduced without a peer: next,
+   an ASan pair over the real network (build-3 with the mount, build-2 the replica, 2 replicas), so writes replicate
+   and repair runs as on live-b.
+2. **`rm` in the FUSE mount with a filter can crash macha** (operator's report, 2026-11-06). Likely item 1,
+   fixed in 0.95.5.
+3. **A full control store is silent and costly** (run). **2026-11-22, 0.95.4:** Status shows each node's
+   `control_storage` and a condition within 5% of the limit (the silent half). The retry half is unproven on the
+   ported code: a catalogue hint whose commit the store refuses defers a fixed `provider_batch_delay` (30 s) and
+   never backs off further; the several-a-second loop below was on Macha's own store. The likely loop today, read
+   not run: `CatalogueInstaller::loop` (`catalogue_installer.cpp:30-56`) retries a failed `follow_head` on every
+   membership or storage event, and Dagda raises a storage event for every object a node newly holds
+   (`distributed_store.cpp:1126`), so under repair or an import a refused install retries once per object landed.
+   **Proven and fixed in 0.95.4:** the case `test_a_failed_install_is_not_retried_for_every_object_stored` failed
+   on the old loop (more than 3 installs for a burst of 50 storage changes) and passes on the new one: a storage
+   change waits out 1 s doubling to 5 min, a new head or membership change still retries at once. The hints'
+   fixed 30 s deferral stays: bounded, not a spin. live-a's `metadata-objects` reached its 4G limit at
    about 21:16Z on 2026-11-06. Every control put was refused (`LocalStore::physical_space_available_locked`),
    namespace writes on live-a failed (`namespace node could not be written locally`), and two catalogue
    shards were retried several times a second with no backoff: 73,842 warnings, about 18% of a core, which also
@@ -37,11 +59,13 @@ Ordered by what they cost a user.
    at 94%. What filled the store was not measured; the TV import's tree and extent nodes held for CONTROL GC's
    30-day grace is the guess. Fix: a condition in Status when a store refuses puts; back off work that cannot
    complete; measure what the store holds.
-4. **Cancelling an ingest job does not stop its worker** (run). `enqueue_catalogue_hints` (`ingest.cpp:1270`)
+4. **Fixed in 0.95.3** (`3f28e08`: the job's end no longer resubmits every hint). **Cancelling an ingest job did not stop its worker** (run). `enqueue_catalogue_hints` (`ingest.cpp:1270`)
    checks neither cancel nor stop; the TV job kept rewriting a 5 MB `hints.json` after `cancel` until macha was
    restarted (2026-11-06 15:51Z). Hints not yet submitted were lost, so some imported files may not be catalogued.
    The rewrite per submission is the import-end defect already in `BACKLOG.md`.
 5. **Claims on peers are best effort, and nothing restores a lost one** (read, Dagda's trace, citations checked).
+   **Closed in Macha by 0.95.0**: claims are Dagda's (`retain_on` and `distributed_store.cpp` are gone); whether Dagda
+   restores a lost claim is Dagda's question.
    `MetadataManager::replication_loop` drops claims at stop (`metadata_manager.cpp:131`), on a failed call
    (`:136`) and over the byte cap (`:101`); `retain_on` swallows failures (`distributed_store.cpp:840-843`),
    discarded at `node_services.cpp:549`; `ClaimWalk::step` reads only claims a node already has. The data is
@@ -81,6 +105,8 @@ Ordered by what they cost a user.
     everywhere is one rule: change the state under M, or take and release M before notifying (Dannan's
     `wake_loops`); wait for a stop through the `stop_token` overload; a predicate must read what its notifier
     changes; a time-based predicate needs a timed wait.
+    The `distributed_store.cpp`, `net.cpp` and `durability_domain.cpp` sites below are closed by 0.94.0 and 0.95.0,
+    which removed those files; the FUSE, torrent, hydration, media-information and cluster sites stand.
     - **Stop can hang until systemd's kill** (plain wait whose predicate reads the jthread stop token; `request_stop`
       and notify outside M): `~DistributedStore` local writer (`distributed_store.cpp:1185-1187` vs `:3159`);
       `RpcServer::stop`'s four worker pools (`net.cpp:4140-4148` vs `:4498`, `:4518`, `:4539`, `:4628`);
@@ -111,7 +137,8 @@ Ordered by what they cost a user.
       with no notify (`data_work.hpp`, bounded by the no-progress window if non-zero); cancels into
       `retained_memory.hpp:263`; `finish_loader_admission`/`wait_for_loader_admission`, possibly dead code.
     - Clean: about 150 sites. The connectivity loop is clean. These may bear on past slow stops; not shown.
-15. **Found by Dagda in Macha's code, 2026-11-08 and 09** (Dagda's reading and tests, cited lines not re-read here;
+15. **Closed in Macha by 0.95.0** (`local_store.cpp`, `storage_pool.cpp` and the old sweep are gone; the store is
+    Dagda's, which fixed the first in its own tree). **Found by Dagda in Macha's code, 2026-11-08 and 09** (Dagda's reading and tests, cited lines not re-read here;
     the operator ruled fixed in Dagda now, in Macha after the freeze):
     - **A pack compaction can lose an object** (Dagda pinned it with a test that failed first). A packed put's record is in the
       active pack but not yet indexed; compaction counts it dead, can take the active pack as its victim and unlink it,
@@ -134,8 +161,65 @@ Ordered by what they cost a user.
 
 18. **The async playback start leaks its candidate session** (run: the CI gate's ASan stage, 2026-11-12). A
     `shared_ptr` cycle between the start and its candidate, `playback.cpp` `create`, since `63642c8` (2026-09-28):
-    one session and all it holds per async transcode start, on both nodes since. Defect, checked plan and
-    verification: `2026-11-12-playback-start-leak.md`. Waiting on the operator's go; fixed in Macha before 0.94.1.
+    one session and all it holds per async transcode start. **Fixed in 0.94.1**
+    (`archive/2026-11-12-playback-start-leak.md`).
+
+19. **A SIGHUP reload leaves maintenance keys unchanged, silently** (run, 2026-11-22): `NodeRuntime::reconfigure_local`
+    copies storage backends, cache, hydration and read-ahead only, and the reload's INFO line lists what it reloaded
+    without saying a changed maintenance key (`collect_garbage` here) waits for a restart. Fix: apply them, or refuse
+    or WARN as `reload_config` does for other restart-only keys.
+
+20. **Nothing wakes a retained-memory waiter on cancel** (read, 2026-11-23): `RetainedMemoryLedger::acquire`'s
+    contract says a waiter returns when `cancelled` is set "and the ledger woken", but Macha's `wake` wrapper had no
+    caller and is removed; a cancelled waiter returns only on a release or its deadline. Check whether any waiter
+    passes `cancelled` and needs it prompt.
+
+21. **From the coverage tests, 2026-11-23.** Fixed in 0.95.8: the dead references, infohash-only items, the
+    unreadable key file, and (found later the same day) the remux boundary before every stream started and the two
+    torrent coordinator intent defects. Still open:
+    - `provider_errors` maps provider names to English messages with no snake_case code.
+    - Numeric character references (`&#39;`, `&#x27;`) in indexer answers are not decoded.
+    - The catalogue's media routes answer errors as `{"error": code, "message", "reason"}`, not the common
+      `{"status": code, "error": {code, message, reason}}`; the maintainer ruled (2026-11-23) they move to the
+      common envelope, announced to the clients first (`CLIENT-CONTRACTS.md`).
+    - `docs/catalogue.md` says `422 keyframes_failed` carries a profile failure's axes; the code sends only
+      `reason`. `docs/operations.md` gives the connectivity check one line: its answer and codes
+      (`node_not_found`, `bad_node_id`) are undocumented.
+    - An existing job with no file at the index answers 404 with the message "job not found".
+22. **`hosts_extents: auto` makes a node with disks cache-only when it is not inbound-capable** (run, 2026-11-24,
+    live-c). `resolve_hosts_extents` (`dannan_bridge.cpp:225`) returns `!storage_backends.empty() && inbound_capable`,
+    so a node whose advertised name did not resolve at join held 0 bytes until `hosts_extents: true` was set by hand.
+    Against the design: Dannan carries data both ways over a node's outbound links, so such a node still stores,
+    serves its extents and is a repair source (live-c filled over its outbound sessions before it was reachable).
+    Proposed: `auto` stores when there are storage backends; `false` stays the explicit edge role; the validator's
+    "reachable from inbound-capable peers only" warning reworded. **The maintainer, 2026-11-24: revisit later.**
+23. **The FUSE frontend holds every file's extent list twice, for the life of the process** (run: heaptrack on live-c,
+    2026-11-25, 181 MB of a 793 MB peak; output on build-3, `/home/maintainer/heap/peaks.txt`). At mount, every
+    namespace entry becomes an inode whose `base` and `visible` are full `FsEntry` copies, extents included
+    (`fuse_frontend.cpp:4769-4787`); about 1.6 million extents, twice. **The maintainer: load a file's extents on open
+    and drop them at the last close**; after the match fixes. **Fixed on `feature/fuse-extents-on-open`
+    (2026-11-29, local):** an idle inode keeps attributes and a fingerprint of its extents; `visible` never carries
+    extents; open, read and the journal descriptor load or fetch the list from the namespace view; it is dropped
+    when the inode goes idle (closed, nothing dirty, publishing or unconfirmed). A base only the journal holds is
+    never dropped. `extent_lists_loaded` / `extent_lists_released` in Status. Suites 585 / 28 / 21; the heap
+    saving is to be measured on the first node that runs it. The profile's other large users went to their
+    sessions with the mechanism: Dagda (`LocalStore::list()` from the availability survey, 184 MB; repair's
+    concatenated lack lists, about 120 MB) and Dannan (the assembler joining very large messages, 103 MB).
+24. **Copied video on a transcode session drifts from its playlist without bound** (run: a viewer's stutters and
+    slips on live-b, 2026-11-28; reproduced there 2026-11-29). With audio transcoded and video copied the session's
+    mode is `transcode`, and `reseek_hls_vod` (`media_engine_common.cpp:59`) gives every seek and every later
+    session for the same media the encoder's fixed 4 s grid, while `FragmentCuts` cuts the copied video on the
+    source's keyframes. Once a GOP longer than 4 s puts the cut time behind, every keyframe is a cut: the media was
+    340 s ahead of the playlist by fragment 190, and the playlist promises fragments never produced. Delivery was not
+    involved (segments answered in 0 to 2 ms, the fetch cadence exact). The same path opens a generation mid-GOP.
+    And on every path, remux included, each fragment after the first opened with the previous GOP's last packet,
+    left in the muxer's interleaving queue at the cut. The fix: `2026-11-29-copied-video-plan-fix-plan.md`.
+
+25. **`rpc_cluster/test_ingest_job_pinned_to_a_node_runs_there` failed once** (run, 2026-11-29, a full suite on
+    build-2 at `--jobs 2`): a submit pinned to the other node through node 2 did not answer `202`, just after the
+    two nodes saw each other as members. Not reproduced: 200 runs alone and 129 of the RPC group repeated all
+    passed. The test now prints the status and body when it fails; the suspicion is that membership precedes the
+    route the forward needs, and the forward's honest `503` is what the test then sees.
 
 ## The live cluster
 

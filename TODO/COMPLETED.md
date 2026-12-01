@@ -1,6 +1,101 @@
 # Completed and tested
 
-Last updated: 2026-11-12
+Last updated: 2026-11-29. Documents named below without a path are in `archive/`.
+
+## 2026-11-24 to 11-29 -- 0.96.2, the heap profile, the history purge, a playback diagnosis (`port/dannan-dagda`)
+
+- 0.96.2 (`9e14c4a4`): glibc's own account of the heap in the observation log (`allocator_*` gauges); live on all
+  three nodes from 2026-11-24 19:35Z. It showed 630 to 990 MiB of live heap no gauge counted, not fragmentation.
+- The heap profile (heaptrack on live-c, 2026-11-25): the FUSE frontend's doubled extent lists, 181 MB of a 793 MB
+  peak (found-issue 23, fix chosen); the other large users sent to Dagda and Dannan with the mechanism.
+- The history purge (2026-11-25, the maintainer: no copyrightable material): all 1,148 commits and 180 tags
+  rewritten with invented titles, names and metadata, binary fixtures rebuilt (`lanterns.epub`,
+  `cup-full-of-ink.mobi`); the rewritten tree built and passed 586 / 28 / 21 on a Pi; a scan of every blob and
+  message found no real name left (a public-domain play excepted); force-pushed. Backup bundle and old-to-new maps
+  with the maintainer.
+- The stutters and slips a viewer reported on live-b (2026-11-28) traced to copied video planned as a transcode
+  (found-issue 24), with delivery, the uplink and live-b's undervoltage ruled out by its logs; plan written.
+
+## 2026-11-22 to 11-24 -- 0.95.2 to 0.96.1, the diskA clean-up, a third live node (`port/dannan-dagda`)
+
+- Post-cutover: the cutover check on live-a (1,624,424 extents all held by a reachable node), then
+  `maintenance.collect_garbage: true` on both nodes; samplers stopped and the cutover kits cleared.
+- 0.95.3 to 0.95.6: the import submits each hint once; the genesis password file durable; Status shows each node's
+  control storage and the nearly-full condition; a failed catalogue install backs off; two unlocks of freed memory
+  fixed (FUSE inode reclaim, playback idempotency), the heap corruption under load gone; Torznab and ingest fixes.
+- 0.95.8 and 0.95.9: remuxed segments match their playlist; torrent intents and search fixed. 0.95.7's catalogue
+  envelope was taken out again (held for Core, `CLIENT-CONTRACTS.md`).
+- 0.96.0: repinned onto Dannan 0.11.1 and Dagda 0.4.0 (repair's transfer buffers from Dannan's pool, bounded at a
+  third of the retained-memory budget).
+- 0.96.1 (`e3462962`, from `feature/classifier`): `Season N Episode NN` and `S01 - E02` are episodes; running numbers
+  before a series dropped; bundle folder names cleaned; a span of years dated by its first; an extras folder never
+  names a series. Suite 584/584.
+- The diskA audit and import on live-a: 13,791 media files audited; the missing imported; samples, trailers and
+  extras removed (875); TV reorganised to `/TV/<Show>/Season NN/` (621 moves, 91 duplicates, 1,066 empty folders);
+  603 + 2 episodes and 185 music tracks matched by script (`build/diska-audit/`); the Callrigger and Facerigger
+  DVD images copied in and verified; the disk then reformatted on the maintainer's word and reused for live-c.
+- live-c joined (2026-11-24): its own site (site-c), own DNS updater and TLS proxy; the cluster at 28 TiB, three
+  sites, two copies each.
+- Coverage measured once (0.95.5): 82.8% of lines, 92.9% of functions; 31 dead functions removed.
+
+## 2026-11-20 to 11-22 -- the cutover, and the repair OOM fixed (`port/dannan-dagda`)
+
+- 0.95.1 (`906aeba`): the short file fixed in Macha and Dagda; a stopping node closes its routes before it stops what
+  they reach (a use-after-free the sanitizer gate found). Suite 554/554; the sanitizer gate run once, on the
+  maintainer's word.
+- The store cutover, 2026-11-20 to 21 (`2026-11-18-cutover-runbook.md`, "Done"): both live nodes migrated to layout
+  v19 and serve 0.95.1 on Dagda 0.3.2 and Dannan 0.9.2; read samples of 149 GiB and 99 GiB, no failures.
+- The OOM on live-a, 2026-11-21 22:21Z and 2026-11-22 01:08Z: repair's burst followed a network estimate misread to
+  15 to 20 GiB/s and read every planned object before sending. Stopgap `max_bandwidth: 16M` on both nodes. Fixed by
+  Dagda 0.3.3 (the estimate's sampling, a bounded push window) and Macha 0.95.2 (`ffee93e`: the window is an eighth of
+  the retained-memory budget; 556/556). Deployed 2026-11-22, live-a 12:23Z, live-b 14:28Z; the stopgaps removed.
+  live-a held 0.97 to 1.20 GB through 76 GB of repair.
+
+## 2026-11-19 -- Macha on Dagda 0.3.1, and the cutover rehearsed (`port/dannan-dagda`)
+
+- `b4f864d`: `find_package(dagda 0.3.1)`; install guides, `docs/configuration.md` (`idle_bandwidth_fraction` applies
+  only while a higher class is present), CHANGELOG. The yield test's peer held off by `max_bandwidth`, since an idle
+  node no longer heeds its fraction. 545/545 on build-3. Deploy tarball rebuilt (sha256 `5673bfc4...0002`).
+- Rehearsals R1 to R4 on build-3 and build-4 with the tarball and the cutover scripts unedited, every file checked by
+  sha256: one node end to end; kills of each pass and of the migration, finished by rerunning; rollback by
+  `--reverse` after the install; two nodes in the maintainer's new order (live-b serving while live-a migrates). All pass.
+  Results in the runbook. They found the short file (`archive/2026-11-19-short-file.md`), a FUSE defect older than the port.
+
+## 2026-11-17 to 11-18 -- the port's steps 1 to 4 and the suite down to four (`port/dannan-dagda`)
+
+- Released by the maintainer 2026-11-17. `c5fbbb4`: Macha's `LocalStore` and all that stood on it deleted, with the contract
+  twins, `ActivityClocks`, `DataResourceArbiter` and the device monitor; `macha-metadata-dump` on Dagda's
+  `LocalStore`; one startup progress (Dannan's, handed to the store node); the store's message types registered by
+  Dagda's node alone. `8b40c4a`: an API request during startup no longer crashes the HTTP reactor on the store
+  node's activity clock. `b26fb55`: Status's repair section shows `offer_bytes` and `in_flight`. `71e69e1`: test
+  nodes keep key custody. `592caf5`: the reachability provider always registered, `collect_garbage` gating only the
+  sweeps (the maintainer's ruling); a failed plane read from the node's readiness. `f096f3c`: `BareNode` ends its recovery
+  before it stops the store node. `7b259bd`: Dannan 0.9.2; the decision trace handed to the store node (the six
+  trace fixtures pass unchanged); the server's refresh at the heartbeat; memory owners clear of Dagda's; the
+  stand-in peer registering the store's types. `b93e4bf`: two test waits.
+- The suite on a Pi: 177 failed on the first run, 4 on the last valid one (540 passed), by fixes on both sides.
+  Dagda's, each with a case seen failing first: the state layout beside its host's files (`8b544d6`), a failed
+  plane marked as it fails (`97a5bed`), a stop during an open (`fbdd50a`), claims on `write_copies` holders
+  (`8398ec4`), `Node::local_due()` (`e6418ce`), the arbiter's pressure wait (`053ee6e`). The first triage is
+  `archive/2026-11-17-port-suite-triage.md`.
+- 173 cases retired against named library cases (`2026-11-16-test-retirement.md`).
+- Both live `macha.yaml` files load under the port's loader with no unknown key (`build/cutover/config_check.cpp`);
+  the cutover runbook written (`2026-11-18-cutover-runbook.md`).
+
+## 2026-11-14 to 11-17 -- the store port on `port/dannan-dagda` (compiles; no full suite yet)
+
+- R1 to R6 and most of R7: Macha's root over `dagda::Node`; reads, writes, publication, hydration, metadata, the
+  claims barrier, the reachability provider, catalogue, torrent and ingest through `dagda::Context`; Status, adverts
+  and telemetry from Dagda's figures. Macha's distributed store, storage server, pool, cache, survey, claim walk and
+  retention ledger deleted (`deceac1`); 171 cases retired against named library cases
+  (`2026-11-16-test-retirement.md`). Every commit compiled on build-3, GCC, warnings as errors.
+- `46c61ba` (2026-11-17, on the maintainer's ruling): each directory a durable write makes is synced into its parent
+  (`durable_create_directories`); the hint queue and metadata replica make theirs the same way. Found by Dannan in
+  its copy. Its case and the existing durable-file case pass on build-3.
+- Reviews for Dagda's repair redesign (2026-11-16 and 11-17): the benchmark design and driver, Macha's side of the
+  baseline (the holder pushes while the joiner pulls the same objects; small objects bound by the 16-call budget),
+  the inventory timing in Macha's pass, stages 3 and 4 against the port. Detail in
+  `archive/2026-11-17-ACTIVE-before-rationalisation.md`.
 
 ## 2026-11-12 -- 0.94.0: the cluster transport is Dannan's
 

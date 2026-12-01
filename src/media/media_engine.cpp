@@ -35,6 +35,7 @@ extern "C" {
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -181,7 +182,8 @@ struct InputIoState {
     std::string media_id;
     MediaReadPurpose purpose{MediaReadPurpose::playback};
     uint64_t offset{};
-    std::atomic_bool* cancelled{};
+    // Co-owned: a read the store still holds may check it after this state goes.
+    std::shared_ptr<std::atomic_bool> cancelled;
     Clock::time_point deadline{};
     // libav flattens read failures into EIO; keep the first underlying failure so
     // the caller can tell unreachable extents from bytes that are not media.
@@ -300,8 +302,9 @@ class InputContext {
     }
 
   public:
-    InputContext(const MediaSource& source, MediaReadPurpose purpose, std::atomic_bool* cancelled,
-                 uint64_t probe_bytes = 0, std::chrono::milliseconds analyze = {},
+    InputContext(const MediaSource& source, MediaReadPurpose purpose,
+                 std::shared_ptr<std::atomic_bool> cancelled, uint64_t probe_bytes = 0,
+                 std::chrono::milliseconds analyze = {},
                  std::chrono::milliseconds wall_timeout = {},
                  MediaStartProgress* progress = nullptr) {
         try {
@@ -320,7 +323,7 @@ class InputContext {
                                  "media source reader could not be opened");
             state_.media_id = source.media_id;
             state_.purpose = purpose;
-            state_.cancelled = cancelled;
+            state_.cancelled = std::move(cancelled);
             state_.progress = progress;
             if (wall_timeout.count() > 0)
                 state_.deadline = Clock::now() + wall_timeout;
@@ -398,6 +401,25 @@ std::string stream_language(const AVStream* stream) {
     if (auto* tag = av_dict_get(stream->metadata, "language", nullptr, 0))
         return tag->value ? tag->value : "";
     return {};
+}
+
+// The container's chapters in milliseconds, with their titles; one that ends
+// before it starts is not a chapter.
+std::vector<MediaChapter> probe_chapters(const AVFormatContext* format) {
+    std::vector<MediaChapter> out;
+    for (unsigned i = 0; i < format->nb_chapters; ++i) {
+        const auto* chapter = format->chapters[i];
+        MediaChapter item;
+        item.start_ms = av_rescale_q(chapter->start, chapter->time_base, AVRational{1, 1000});
+        item.end_ms = av_rescale_q(chapter->end, chapter->time_base, AVRational{1, 1000});
+        if (item.start_ms < 0 || item.end_ms <= item.start_ms)
+            continue;
+        if (const auto* tag = av_dict_get(chapter->metadata, "title", nullptr, 0);
+            tag && tag->value)
+            item.title = tag->value;
+        out.push_back(std::move(item));
+    }
+    return out;
 }
 
 MediaStreamType stream_type(AVMediaType type) {
@@ -540,6 +562,72 @@ class FragmentWriter {
     // MPEG-TS: no box parsing and no init segment; bytes accumulate into the
     // current fragment and cut() publishes it at the planned boundaries.
     bool raw_fragments_{};
+    std::optional<Bytes> fixed_init_;
+    // A resumed pipeline's per-track move of each fragment's decode time.
+    std::function<int64_t(uint32_t)> decode_time_delta_;
+    bool lead_in_{};
+
+    // Publishes a finished fragment, or drops a resumed pipeline's lead-in.
+    void publish_fragment(Bytes bytes) {
+        const auto duration = publish_duration();
+        ++published_;
+        if (lead_in_) {
+            lead_in_ = false;
+            return;
+        }
+        if (!store_->publish_segment(std::move(bytes), duration))
+            throw std::runtime_error("stream cancelled");
+    }
+
+    static uint32_t read_be32(const uint8_t* p) {
+        return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3];
+    }
+    static void write_be32(uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v >> 24);
+        p[1] = static_cast<uint8_t>(v >> 16);
+        p[2] = static_cast<uint8_t>(v >> 8);
+        p[3] = static_cast<uint8_t>(v);
+    }
+
+    // Moves each traf's tfdt (baseMediaDecodeTime) in a moof by its track's
+    // delta: the muxer counts from this pipeline's first decode time, the
+    // generation from its first pipeline's.
+    void move_decode_times(uint8_t* moof, size_t size) {
+        if (!decode_time_delta_ || size < 8)
+            return;
+        for (size_t at = 8; at + 8 <= size;) {
+            const auto box = read_be32(moof + at);
+            if (box < 8 || at + box > size)
+                return;
+            if (std::memcmp(moof + at + 4, "traf", 4) == 0) {
+                uint32_t track = 0;
+                uint8_t* tfdt = nullptr;
+                for (size_t in = at + 8; in + 8 <= at + box;) {
+                    const auto child = read_be32(moof + in);
+                    if (child < 8 || in + child > at + box)
+                        break;
+                    if (std::memcmp(moof + in + 4, "tfhd", 4) == 0 && child >= 16)
+                        track = read_be32(moof + in + 12);
+                    else if (std::memcmp(moof + in + 4, "tfdt", 4) == 0 && child >= 16)
+                        tfdt = moof + in + 8;
+                    in += child;
+                }
+                if (tfdt && track) {
+                    const auto delta = decode_time_delta_(track);
+                    if (tfdt[0] == 1) {
+                        auto time = (uint64_t{read_be32(tfdt + 4)} << 32) | read_be32(tfdt + 8);
+                        time = static_cast<uint64_t>(static_cast<int64_t>(time) + delta);
+                        write_be32(tfdt + 4, static_cast<uint32_t>(time >> 32));
+                        write_be32(tfdt + 8, static_cast<uint32_t>(time));
+                    } else {
+                        const auto time = static_cast<int64_t>(read_be32(tfdt + 4)) + delta;
+                        write_be32(tfdt + 4, static_cast<uint32_t>(time));
+                    }
+                }
+            }
+            at += box;
+        }
+    }
 
     void append(Bytes& target, const uint8_t* data, size_t size) {
         target.insert(target.end(), data, data + size);
@@ -571,21 +659,21 @@ class FragmentWriter {
                 if (init_.empty())
                     throw std::runtime_error(
                         "fragmented MP4 muxer produced media before init segment");
-                if (!store_->publish_init(std::move(init_)))
+                if (!store_->publish_init(fixed_init_ ? std::move(*fixed_init_) : std::move(init_)))
                     throw std::runtime_error("stream cancelled");
                 init_published_ = true;
             }
             fragment_ = std::move(prefix_);
             prefix_.clear();
+            const auto at = fragment_.size();
             append(fragment_, data, size);
+            move_decode_times(fragment_.data() + at, size);
             return;
         }
         if (!fragment_.empty()) {
             append(fragment_, data, size);
             if (type == "mdat") {
-                if (!store_->publish_segment(std::move(fragment_), publish_duration()))
-                    throw std::runtime_error("stream cancelled");
-                ++published_;
+                publish_fragment(std::move(fragment_));
                 fragment_.clear();
             }
             return;
@@ -625,14 +713,21 @@ class FragmentWriter {
     }
 
   public:
+    // `fixed_init`: published in place of the muxer's own init segment.
+    // `lead_in`: the first fragment is made and not published.
     FragmentWriter(std::shared_ptr<MediaSegmentStore> store, std::chrono::milliseconds target,
-                   const std::vector<double>& planned_durations)
+                   const std::vector<double>& planned_durations,
+                   std::optional<Bytes> fixed_init = std::nullopt, bool lead_in = false)
         : store_(std::move(store)), durations_(planned_durations.begin(), planned_durations.end()),
           fallback_duration_(std::max(0.001, target.count() / 1000.0)),
-          raw_fragments_(store_->container() == MediaContainer::mpegts) {}
+          raw_fragments_(store_->container() == MediaContainer::mpegts),
+          fixed_init_(std::move(fixed_init)), lead_in_(lead_in) {}
 
     bool raw_fragments() const noexcept {
         return raw_fragments_;
+    }
+    void set_decode_time_delta(std::function<int64_t(uint32_t)> delta) {
+        decode_time_delta_ = std::move(delta);
     }
     size_t published() const noexcept {
         return published_;
@@ -655,9 +750,7 @@ class FragmentWriter {
     void cut() {
         if (!raw_fragments_ || fragment_.empty())
             return;
-        if (!store_->publish_segment(std::move(fragment_), publish_duration()))
-            throw std::runtime_error("stream cancelled");
-        ++published_;
+        publish_fragment(std::move(fragment_));
         fragment_.clear();
     }
 
@@ -677,25 +770,30 @@ class FragmentWriter {
             }
         }
         if (!init_published_ && !init_.empty()) {
-            if (!store_->publish_init(std::move(init_)))
+            if (!store_->publish_init(fixed_init_ ? std::move(*fixed_init_) : std::move(init_)))
                 throw std::runtime_error("stream cancelled");
             init_published_ = true;
         }
         if (!fragment_.empty()) {
-            if (!store_->publish_segment(std::move(fragment_), publish_duration()))
-                throw std::runtime_error("stream cancelled");
-            ++published_;
+            publish_fragment(std::move(fragment_));
             fragment_.clear();
         }
     }
 };
 
+// A cut further than this from its planned boundary means the plan no longer
+// predicts the output; the playlist, built from the plan, is then wrong.
+constexpr double kCutPlanToleranceSeconds = 0.1;
+
 class FragmentCuts {
+    std::string media_id_;
     std::vector<double> durations_;
     size_t next_force_{};
     size_t next_cut_{};
     double force_time_{};
     double cut_time_{};
+    size_t off_plan_cuts_{};
+    double largest_off_plan_seconds_{};
 
     static void advance(const std::vector<double>& durations, size_t& next, double& time) {
         ++next;
@@ -704,9 +802,15 @@ class FragmentCuts {
     }
 
   public:
-    explicit FragmentCuts(std::vector<double> durations) : durations_(std::move(durations)) {
+    // `first_segment`: a resumed pipeline's first fragment; its cuts start there.
+    FragmentCuts(std::string media_id, std::vector<double> durations, size_t first_segment = 0)
+        : media_id_(std::move(media_id)), durations_(std::move(durations)) {
         if (durations_.size() > 1)
             force_time_ = cut_time_ = durations_.front();
+        for (size_t i = 0; i < first_segment && next_cut_ + 1 < durations_.size(); ++i) {
+            advance(durations_, next_force_, force_time_);
+            advance(durations_, next_cut_, cut_time_);
+        }
     }
 
     bool force_transcode_keyframe(double seconds) {
@@ -723,8 +827,24 @@ class FragmentCuts {
             return false;
         if (seconds + 0.002 < cut_time_)
             return false;
+        const double off_plan = seconds - cut_time_;
+        if (off_plan > kCutPlanToleranceSeconds) {
+            if (off_plan_cuts_ == 0)
+                Log::warn("libav fragment cut off its planned boundary media=" + media_id_ +
+                          " fragment=" + std::to_string(next_cut_ + 1) + " planned_s=" +
+                          std::to_string(cut_time_) + " cut_s=" + std::to_string(seconds));
+            ++off_plan_cuts_;
+            largest_off_plan_seconds_ = std::max(largest_off_plan_seconds_, off_plan);
+        }
         advance(durations_, next_cut_, cut_time_);
         return true;
+    }
+
+    size_t off_plan_cuts() const {
+        return off_plan_cuts_;
+    }
+    double largest_off_plan_seconds() const {
+        return largest_off_plan_seconds_;
     }
 };
 
@@ -736,9 +856,134 @@ int output_write(void* opaque, const uint8_t* buffer, int size) {
     }
 }
 
-// Close the current fragment before a keyframe: flush the muxer (fMP4
-// moof/mdat, or buffered TS packets); for MPEG-TS, publish the bytes.
+// Fixes the output timeline before anything reaches the muxer. A fresh
+// generation's packets are held until every stream has one; the timeline is
+// then shifted so the earliest decode time is zero, which is what
+// AVFMT_AVOID_NEG_TS_MAKE_ZERO did, and the shift is published. A resumed
+// pipeline is given its generation's shift and holds nothing, so its fragments
+// continue the same timeline. Reached through AVFormatContext::opaque.
+class TimelineGate {
+    AVFormatContext* output_;
+    // Each stream's first decode time as submitted, in its time base.
+    std::vector<std::optional<int64_t>> first_dts_;
+    std::vector<AvPacketOwner> held_;
+    std::function<void(MediaTimeline)> publish_;
+    std::optional<int64_t> shift_us_;
+    bool published_{};
+    // A stream that never yields a packet must not hold the others for ever.
+    static constexpr size_t max_held = 2048;
+
+    int64_t shift_ticks(size_t index) const {
+        return av_rescale_q(shift_us_.value_or(0), AV_TIME_BASE_Q,
+                            output_->streams[index]->time_base);
+    }
+
+    void fix(int64_t shift_us) {
+        output_->output_ts_offset = shift_us;
+        shift_us_ = shift_us;
+    }
+
+    // Once every stream has started, or the held packets are released: each
+    // track's first decode time after the shift.
+    void publish_if_known(bool forced) {
+        if (published_ || !shift_us_ || !publish_)
+            return;
+        const bool every_stream = std::all_of(first_dts_.begin(), first_dts_.end(),
+                                              [](const auto& first) { return first.has_value(); });
+        if (!every_stream && !forced)
+            return;
+        MediaTimeline timeline;
+        timeline.shift_us = *shift_us_;
+        for (size_t i = 0; i < first_dts_.size(); ++i) {
+            const auto& first = first_dts_[i];
+            timeline.track_start_dts.push_back(first ? *first + shift_ticks(i) : 0);
+        }
+        published_ = true;
+        publish_(std::move(timeline));
+    }
+
+  public:
+    // `shift_us`: a resumed pipeline's generation shift; absent, the gate finds it.
+    // `publish`: told the timeline once it is fixed.
+    TimelineGate(AVFormatContext* output, std::optional<int64_t> shift_us,
+                 std::function<void(MediaTimeline)> publish)
+        : output_(output), first_dts_(output->nb_streams), publish_(std::move(publish)) {
+        if (shift_us)
+            fix(*shift_us);
+    }
+
+    // A stream's first decode time after the shift, once it has one.
+    std::optional<int64_t> start_dts(size_t index) const {
+        if (index >= first_dts_.size() || !shift_us_)
+            return std::nullopt;
+        const auto& first = first_dts_[index];
+        if (!first)
+            return std::nullopt;
+        return *first + shift_ticks(index);
+    }
+
+    // As av_interleaved_write_frame: takes the packet's reference.
+    int write(AVPacket* packet) {
+        const auto index = static_cast<size_t>(packet->stream_index);
+        const auto ts = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
+        if (index < first_dts_.size() && !first_dts_[index] && ts != AV_NOPTS_VALUE)
+            first_dts_[index] = ts;
+        if (shift_us_) {
+            publish_if_known(false);
+            return av_interleaved_write_frame(output_, packet);
+        }
+        AvPacketOwner held(av_packet_alloc());
+        if (!held)
+            throw std::bad_alloc();
+        av_packet_move_ref(held.get(), packet);
+        held_.push_back(std::move(held));
+        const bool every_stream = std::all_of(first_dts_.begin(), first_dts_.end(),
+                                              [](const auto& first) { return first.has_value(); });
+        if (every_stream || held_.size() >= max_held)
+            return release();
+        return 0;
+    }
+
+    // Fixes the timeline with what it has and writes what it held.
+    int release() {
+        if (shift_us_) {
+            publish_if_known(true);
+            return 0;
+        }
+        std::optional<int64_t> earliest;
+        for (size_t i = 0; i < first_dts_.size(); ++i)
+            if (const auto& first = first_dts_[i]) {
+                const auto us =
+                    av_rescale_q(*first, output_->streams[i]->time_base, AV_TIME_BASE_Q);
+                if (!earliest || us < *earliest)
+                    earliest = us;
+            }
+        fix(earliest ? -*earliest : 0);
+        publish_if_known(true);
+        int rc = 0;
+        for (auto& held : held_)
+            if (rc >= 0)
+                rc = av_interleaved_write_frame(output_, held.get());
+        held_.clear();
+        return rc;
+    }
+};
+
+// Every packet reaches the muxer through here, so the timeline gate sees it.
+int mux_write(AVFormatContext* output, AVPacket* packet) {
+    if (auto* gate = static_cast<TimelineGate*>(output->opaque))
+        return gate->write(packet);
+    return av_interleaved_write_frame(output, packet);
+}
+
+// Close the current fragment before a keyframe: drain the interleaving queue
+// first, so every packet written before the keyframe lands in this fragment
+// rather than opening the next one, then flush the muxer (fMP4 moof/mdat, or
+// buffered TS packets); for MPEG-TS, publish the bytes.
 void cut_fragment(AVFormatContext* output) {
+    if (auto* gate = static_cast<TimelineGate*>(output->opaque))
+        av_require(gate->release(), "release held packets");
+    av_require(av_interleaved_write_frame(output, nullptr), "drain the interleaver");
     av_require(av_write_frame(output, nullptr), "flush VOD fragment");
     avio_flush(output->pb);
     if (auto* writer = static_cast<FragmentWriter*>(output->pb->opaque))
@@ -787,6 +1032,9 @@ struct StreamPipeline {
     int audio_input_rate{};
     int64_t audio_next_pts{};
     bool audio_pts_initialized{};
+    // Origin-relative, in the input time base: decoded media before it is
+    // pre-roll. Zero, or a resumed pipeline's first fragment.
+    int64_t first_output_pts{};
 
     // Stream-copy timestamps are repaired after rescaling into the muxer's output
     // timebase, since rescaling can collapse two source DTS values into one tick.
@@ -1003,7 +1251,7 @@ void prepare_copy_packet(StreamPipeline& pipe, AVPacket* packet, int64_t origin)
 }
 
 void write_mux_packet(AVFormatContext* output, AVPacket* packet) {
-    av_require(av_interleaved_write_frame(output, packet), "mux packet");
+    av_require(mux_write(output, packet), "mux packet");
     avio_flush(output->pb);
 }
 
@@ -1012,7 +1260,7 @@ void encode_video_frame(StreamPipeline& pipe, AVFormatContext* output, AVFrame* 
     auto source_pts = decoded->best_effort_timestamp != AV_NOPTS_VALUE
                           ? decoded->best_effort_timestamp
                           : decoded->pts;
-    if (source_pts != AV_NOPTS_VALUE && source_pts < 0)
+    if (source_pts != AV_NOPTS_VALUE && source_pts < pipe.first_output_pts)
         return;
     auto frame = make_av_frame();
     frame->format = pipe.encoder->pix_fmt;
@@ -1083,7 +1331,7 @@ void encode_video_frame(StreamPipeline& pipe, AVFormatContext* output, AVFrame* 
         const auto dts = encoded->dts;
         const auto duration = encoded->duration;
         const auto flags = encoded->flags;
-        const int mux_rc = av_interleaved_write_frame(output, encoded);
+        const int mux_rc = mux_write(output, encoded);
         if (mux_rc >= 0)
             pipe.output_started = true;
         if (mux_rc >= 0 && pipe.progress && pts != AV_NOPTS_VALUE) {
@@ -1153,7 +1401,7 @@ void encode_audio_available(StreamPipeline& pipe, AVFormatContext* output, AVPac
             av_packet_rescale_ts(encoded, pipe.encoder->time_base, pipe.output_stream->time_base);
             encoded->stream_index = pipe.output_stream->index;
             encoded->pos = -1;
-            av_require(av_interleaved_write_frame(output, encoded), "mux encoded audio packet");
+            av_require(mux_write(output, encoded), "mux encoded audio packet");
             pipe.output_started = true;
             avio_flush(output->pb);
             av_packet_unref(encoded);
@@ -1201,7 +1449,7 @@ void process_audio_frame(StreamPipeline& pipe, AVFormatContext* output, AVFrame*
     auto source_pts = decoded->best_effort_timestamp != AV_NOPTS_VALUE
                           ? decoded->best_effort_timestamp
                           : decoded->pts;
-    if (source_pts != AV_NOPTS_VALUE && source_pts < 0)
+    if (source_pts != AV_NOPTS_VALUE && source_pts < pipe.first_output_pts)
         return;
     ensure_audio_resampler(pipe, decoded);
     auto input_rate = decoded->sample_rate > 0 ? decoded->sample_rate : pipe.decoder->sample_rate;
@@ -1335,7 +1583,7 @@ void flush_encoder(StreamPipeline& pipe, AVFormatContext* output, AVPacket* pack
         }
         packet->stream_index = pipe.output_stream->index;
         packet->pos = -1;
-        av_require(av_interleaved_write_frame(output, packet), "mux flushed packet");
+        av_require(mux_write(output, packet), "mux flushed packet");
         avio_flush(output->pb);
         av_packet_unref(packet);
     }
@@ -1343,19 +1591,33 @@ void flush_encoder(StreamPipeline& pipe, AVFormatContext* output, AVPacket* pack
 
 void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                   std::chrono::milliseconds segment_duration,
-                  std::shared_ptr<MediaSegmentStore> store, std::atomic_bool& cancelled,
-                  uint64_t probe_bytes, std::chrono::milliseconds analyze_duration,
+                  std::shared_ptr<MediaSegmentStore> store,
+                  const std::shared_ptr<std::atomic_bool>& cancelled, uint64_t probe_bytes,
+                  std::chrono::milliseconds analyze_duration,
                   std::chrono::milliseconds startup_timeout, size_t video_decoder_threads,
-                  size_t video_encoder_threads, MediaStartProgress& progress) {
+                  size_t video_encoder_threads, MediaStartProgress& progress,
+                  const std::function<void(MediaTimeline)>& publish_timeline) {
     const auto& plan = vod_plan.playback;
     if (vod_plan.segment_durations.empty())
         throw std::runtime_error("VOD plan contains no media segments");
+    // A resumed pipeline makes its fragments on the generation's timeline from
+    // the one before its first: a muxer's first fragment differs from what a
+    // pipeline running through it makes (the first sample's composition offset
+    // in its decode time, and where audio interleaving cuts), so it is a lead-in,
+    // made and discarded. Resuming at fragment 0 is the generation's own start.
+    const size_t resume_segment =
+        std::min(vod_plan.resume_segment, vod_plan.segment_durations.size() - 1);
+    const size_t lead_in = resume_segment > 0 ? resume_segment - 1 : 0;
+    double resume_seconds = 0.0;
+    for (size_t i = 0; i < lead_in; ++i)
+        resume_seconds += vod_plan.segment_durations[i];
+    const auto resume_us = static_cast<int64_t>(std::llround(resume_seconds * 1e6));
 
     // This context repeats some container inspection because it owns the
     // decoder/muxer state. Bound it so stopping a failed generation never joins a
     // worker blocked in stream discovery.
-    InputContext input(source, MediaReadPurpose::playback, &cancelled, probe_bytes,
-                       analyze_duration, startup_timeout, &progress);
+    InputContext input(source, MediaReadPurpose::playback, cancelled, probe_bytes, analyze_duration,
+                       startup_timeout, &progress);
     auto* in = input.get();
     const auto stream_info_started = Clock::now();
     auto stream_info_rc = avformat_find_stream_info(in, nullptr);
@@ -1366,7 +1628,7 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
         throw MediaError(MediaFailure::timed_out,
                          "playback pipeline timed out while reading stream information");
     av_require(stream_info_rc, "read stream information");
-    if (cancelled.load())
+    if (cancelled->load())
         throw std::runtime_error("stream cancelled");
     // The deadline guards startup only; playback reads use the cancellation path.
     input.clear_deadline();
@@ -1379,9 +1641,10 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
     const int64_t seek_target_us =
         input_start_us + av_rescale_q(plan.seek.count(), AVRational{1, 1000}, AV_TIME_BASE_Q);
     int64_t seek_ms = 0;
-    if (plan.seek.count() > 0) {
+    if (plan.seek.count() > 0 || resume_us > 0) {
         const auto seek_started = Clock::now();
-        av_require(avformat_seek_file(in, -1, std::numeric_limits<int64_t>::min(), seek_target_us,
+        av_require(avformat_seek_file(in, -1, std::numeric_limits<int64_t>::min(),
+                                      seek_target_us + resume_us,
                                       std::numeric_limits<int64_t>::max(), AVSEEK_FLAG_BACKWARD),
                    "seek media");
         seek_ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - seek_started)
@@ -1452,12 +1715,19 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
         if (pipelines.empty())
             throw std::runtime_error("playback plan contains no output streams");
 
-        FragmentWriter writer(std::move(store), segment_duration, vod_plan.segment_durations);
-        FragmentCuts cuts(vod_plan.segment_durations);
+        FragmentWriter writer(std::move(store), segment_duration,
+                              std::vector<double>(vod_plan.segment_durations.begin() +
+                                                      static_cast<std::ptrdiff_t>(lead_in),
+                                                  vod_plan.segment_durations.end()),
+                              resume_segment > 0 ? vod_plan.resume_init : std::nullopt,
+                              resume_segment > 0);
+        FragmentCuts cuts(source.media_id, vod_plan.segment_durations, lead_in);
         OutputIo output_io(writer);
         out->pb = output_io.get();
         out->flags |= AVFMT_FLAG_CUSTOM_IO;
-        out->avoid_negative_ts = AVFMT_AVOID_NEG_TS_MAKE_ZERO;
+        // The timeline gate sets the shift; this only guards against a stray
+        // negative timestamp.
+        out->avoid_negative_ts = AVFMT_AVOID_NEG_TS_MAKE_NON_NEGATIVE;
 
         AvDictionaryOwner options;
         if (!mpegts) {
@@ -1483,6 +1753,33 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
         int rc = avformat_write_header(out, options.put());
         av_require(rc, mpegts ? "write MPEG-TS header" : "write fragmented MP4 header");
         avio_flush(out->pb);
+        TimelineGate gate(
+            out,
+            resume_segment > 0 ? std::optional(vod_plan.resume_timeline.shift_us) : std::nullopt,
+            resume_segment > 0 ? std::function<void(MediaTimeline)>{} : publish_timeline);
+        out->opaque = &gate;
+        // An fMP4 track's decode times count from its first: a resumed pipeline's
+        // from its own first packet, the generation's from the first pipeline's.
+        // Its fragments are moved by the difference, so they land where the
+        // generation's would have.
+        if (resume_segment > 0 && !mpegts)
+            writer.set_decode_time_delta([&gate, &vod_plan](uint32_t track) -> int64_t {
+                const auto index = static_cast<size_t>(track) - 1;
+                const auto& starts = vod_plan.resume_timeline.track_start_dts;
+                const auto own = gate.start_dts(index);
+                if (!own || index >= starts.size())
+                    return 0;
+                return *own - starts[index];
+            });
+        struct ForgetGate {
+            AVFormatContext* out;
+            ~ForgetGate() {
+                out->opaque = nullptr;
+            }
+        } forget_gate{out};
+        for (auto& pipe : pipelines)
+            pipe->first_output_pts =
+                av_rescale_q(resume_us, AV_TIME_BASE_Q, pipe->input_stream->time_base);
 
         std::map<int, StreamPipeline*> by_input;
         for (auto& pipe : pipelines)
@@ -1500,7 +1797,7 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
         };
 
         try {
-            while (!cancelled.load() && (rc = av_read_frame(in, packet.get())) >= 0) {
+            while (!cancelled->load() && (rc = av_read_frame(in, packet.get())) >= 0) {
                 auto it = by_input.find(packet->stream_index);
                 if (it == by_input.end()) {
                     av_packet_unref(packet.get());
@@ -1512,7 +1809,14 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                 if (pipe.transform == MediaTransform::copy) {
                     const auto presentation =
                         packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
-                    if (presentation != AV_NOPTS_VALUE && presentation < origin) {
+                    // A resumed pipeline's lead-in opens on the keyframe its planned
+                    // cut is on; allow for the plan's rounding.
+                    const auto first =
+                        resume_segment == 0
+                            ? origin
+                            : origin + pipe.first_output_pts -
+                                  av_rescale_q(1000, AV_TIME_BASE_Q, pipe.input_stream->time_base);
+                    if (presentation != AV_NOPTS_VALUE && presentation < first) {
                         av_packet_unref(packet.get());
                         continue;
                     }
@@ -1530,12 +1834,20 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                                            : packet->pts * av_q2d(pipe.output_stream->time_base);
                         if ((packet->flags & AV_PKT_FLAG_KEY) != 0 &&
                             cuts.before_keyframe(seconds)) {
-                            const auto before = writer.published();
-                            cut_fragment(out);
-                            // Writing the delayed moov produces no moof; the buffered media joins
-                            // the next fragment, so carry the boundary.
-                            if (writer.published() == before)
+                            if (!all_streams_started()) {
+                                // No flush before every stream has muxed a packet: it would
+                                // write the moov without a later stream's start, which then
+                                // plays early, and the moov flush below would cut a fragment
+                                // the plan has no entry for. The boundary is carried.
                                 writer.carry_boundary();
+                            } else {
+                                const auto before = writer.published();
+                                cut_fragment(out);
+                                // Writing the delayed moov produces no moof; the buffered media
+                                // joins the next fragment, so carry the boundary.
+                                if (writer.published() == before)
+                                    writer.carry_boundary();
+                            }
                         }
                     }
                     write_mux_packet(out, packet.get());
@@ -1567,9 +1879,10 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                             const auto frame_pts = decoded->best_effort_timestamp != AV_NOPTS_VALUE
                                                        ? decoded->best_effort_timestamp
                                                        : decoded->pts;
-                            if (frame_pts != AV_NOPTS_VALUE && frame_pts < 0) {
-                                const auto behind = av_rescale_q(
-                                    -frame_pts, pipe.input_stream->time_base, AV_TIME_BASE_Q);
+                            if (frame_pts != AV_NOPTS_VALUE && frame_pts < pipe.first_output_pts) {
+                                const auto behind =
+                                    av_rescale_q(pipe.first_output_pts - frame_pts,
+                                                 pipe.input_stream->time_base, AV_TIME_BASE_Q);
                                 if (progress.preroll_total_us.load(std::memory_order_relaxed) < 0)
                                     progress.preroll_total_us.store(behind,
                                                                     std::memory_order_relaxed);
@@ -1590,6 +1903,8 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                     // and the moov written now, before any real boundary; spending a real
                     // boundary on it would double the first fragment.
                     moov_flushed = true;
+                    // cut_fragment drains the interleaving queue first: a stream's first
+                    // packet may still wait there, and the moov must know where it starts.
                     const auto before = writer.published();
                     cut_fragment(out);
                     if (writer.published() != before)
@@ -1598,10 +1913,10 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                 }
                 av_packet_unref(packet.get());
             }
-            if (rc < 0 && rc != AVERROR_EOF && !cancelled.load())
+            if (rc < 0 && rc != AVERROR_EOF && !cancelled->load())
                 av_require(rc, "read media packet");
 
-            if (!cancelled.load()) {
+            if (!cancelled->load()) {
                 for (const auto& pipe : pipelines) {
                     if (pipe->transform != MediaTransform::copy ||
                         !pipe->copy_timestamps.repair_count())
@@ -1620,6 +1935,11 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                 for (auto& pipe : pipelines)
                     if (pipe->transform == MediaTransform::transcode)
                         flush_encoder(*pipe, out, encoded.get());
+                if (cuts.off_plan_cuts() > 0)
+                    Log::warn("libav fragments cut off their planned boundaries media=" +
+                              source.media_id + " cuts=" + std::to_string(cuts.off_plan_cuts()) +
+                              " largest_s=" + std::to_string(cuts.largest_off_plan_seconds()));
+                av_require(gate.release(), "release held packets");
                 av_require(av_write_trailer(out),
                            mpegts ? "write MPEG-TS trailer" : "write fragmented MP4 trailer");
                 avio_flush(out->pb);
@@ -1644,21 +1964,27 @@ class LibavSession final : public MediaEngineSession {
     size_t video_encoder_threads_{};
     std::shared_ptr<MediaSegmentStore> store_;
     std::jthread worker_;
-    std::atomic_bool cancelled_{};
+    // Co-owned with the reads the store holds for this pipeline.
+    std::shared_ptr<std::atomic_bool> cancelled_ = std::make_shared<std::atomic_bool>(false);
     std::atomic_bool running_{true};
     std::atomic_int exit_code_{-1};
     mutable Mutex diagnostics_mutex_;
     std::string diagnostics_ MACHA_GUARDED_BY(diagnostics_mutex_);
     MediaStartProgress progress_;
+    mutable Mutex timeline_mutex_;
+    std::optional<MediaTimeline> timeline_ MACHA_GUARDED_BY(timeline_mutex_);
 
     void run(const std::stop_token& stop) {
         try {
             if (stop.stop_requested())
-                cancelled_.store(true);
+                cancelled_->store(true);
             run_pipeline(source_, vod_plan_, segment_duration_, store_, cancelled_, probe_bytes_,
                          analyze_duration_, startup_timeout_, video_decoder_threads_,
-                         video_encoder_threads_, progress_);
-            if (cancelled_.load()) {
+                         video_encoder_threads_, progress_, [this](MediaTimeline timeline) {
+                             Lock lock(timeline_mutex_);
+                             timeline_ = std::move(timeline);
+                         });
+            if (cancelled_->load()) {
                 exit_code_.store(0);
             } else {
                 store_->finish();
@@ -1672,7 +1998,7 @@ class LibavSession final : public MediaEngineSession {
                 }
             }
         } catch (const std::exception& e) {
-            if (!cancelled_.load()) {
+            if (!cancelled_->load()) {
                 {
                     Lock lock(diagnostics_mutex_);
                     diagnostics_ = e.what();
@@ -1702,7 +2028,13 @@ class LibavSession final : public MediaEngineSession {
           video_encoder_threads_(video_encoder_threads),
           store_(std::make_shared<MediaSegmentStore>(
               max_ahead_segments, memory_limit, std::move(spill_directory), segment_duration,
-              vod_plan_.segment_durations, vod_plan_.playback.container)) {
+              vod_plan_.segment_durations, vod_plan_.playback.container, steady_time_source(),
+              vod_plan_.resume_segment)) {
+        // A resumed pipeline's timeline is its generation's, known from the start.
+        if (vod_plan_.resume_segment > 0) {
+            Lock lock(timeline_mutex_);
+            timeline_ = vod_plan_.resume_timeline;
+        }
         worker_ = std::jthread([this](const std::stop_token& stop) {
             run_supervised_once("media-engine-session", [this, stop] { run(stop); });
         });
@@ -1731,8 +2063,12 @@ class LibavSession final : public MediaEngineSession {
     void note_segment_requested(uint64_t index) override {
         store_->note_requested(index);
     }
+    std::optional<MediaTimeline> timeline() const override {
+        Lock lock(timeline_mutex_);
+        return timeline_;
+    }
     void stop() override {
-        cancelled_.store(true);
+        cancelled_->store(true);
         store_->cancel();
         if (worker_.joinable()) {
             worker_.request_stop();
@@ -1766,8 +2102,8 @@ class LibavMediaEngine final : public MediaEngine {
             timeout = config_.probe_timeout;
         Log::debug("playback probe begin media=" + source.media_id +
                    " size=" + std::to_string(source.size));
-        InputContext input(source, MediaReadPurpose::probe, source.cancelled.get(),
-                           config_.probe_bytes, config_.probe_analyze_duration, timeout);
+        InputContext input(source, MediaReadPurpose::probe, source.cancelled, config_.probe_bytes,
+                           config_.probe_analyze_duration, timeout);
         auto* format = input.get();
         auto probe_rc = avformat_find_stream_info(format, nullptr);
         if (probe_rc < 0) {
@@ -1834,6 +2170,7 @@ class LibavMediaEngine final : public MediaEngine {
             info.forced = (stream->disposition & AV_DISPOSITION_FORCED) != 0;
             result.streams.push_back(std::move(info));
         }
+        result.chapters = probe_chapters(format);
         auto elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
         Log::debug("playback probe end media=" + source.media_id + " elapsed_ms=" +
@@ -1845,8 +2182,8 @@ class LibavMediaEngine final : public MediaEngine {
                                                      std::chrono::milliseconds timeout) override {
         if (timeout.count() <= 0)
             timeout = config_.probe_timeout;
-        InputContext input(source, MediaReadPurpose::probe, source.cancelled.get(),
-                           config_.probe_bytes, config_.probe_analyze_duration, timeout);
+        InputContext input(source, MediaReadPurpose::probe, source.cancelled, config_.probe_bytes,
+                           config_.probe_analyze_duration, timeout);
         auto* format = input.get();
         const auto rc = avformat_find_stream_info(format, nullptr);
         if (rc < 0) {
@@ -1932,8 +2269,8 @@ class LibavMediaEngine final : public MediaEngine {
         const double requested_seek = requested_ms / 1000.0;
         result.playback.seek_requested = std::chrono::milliseconds(requested_ms);
 
-        InputContext input(source, MediaReadPurpose::probe, source.cancelled.get(),
-                           config_.probe_bytes, config_.probe_analyze_duration, timeout);
+        InputContext input(source, MediaReadPurpose::probe, source.cancelled, config_.probe_bytes,
+                           config_.probe_analyze_duration, timeout);
         auto* format = input.get();
         auto rc = avformat_find_stream_info(format, nullptr);
         if (rc < 0 && input.timed_out())
@@ -2070,8 +2407,8 @@ class LibavMediaEngine final : public MediaEngine {
         if (range_end <= range_start)
             throw std::invalid_argument("subtitle segment range must be non-empty");
 
-        std::atomic_bool cancelled{};
-        InputContext input(source, MediaReadPurpose::subtitle, &cancelled, config_.probe_bytes,
+        auto cancelled = std::make_shared<std::atomic_bool>(false);
+        InputContext input(source, MediaReadPurpose::subtitle, cancelled, config_.probe_bytes,
                            config_.probe_analyze_duration, config_.probe_timeout);
         auto* format = input.get();
 

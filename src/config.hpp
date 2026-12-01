@@ -60,6 +60,11 @@ struct MaintenanceConfig {
     // still find what its branch refers to; a node unheard of for this long
     // is forgotten.
     std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
+    // Whether the maintenance pass sweeps: the tombstone gate, retention
+    // release and the CONTROL and DATA sweeps. Off, the pass reclaims nothing;
+    // a file's delete still removes the copies no claim holds and Macha's state
+    // no longer names, and repair, the survey and the local stages run as ever.
+    bool collect_garbage{false};
     // Rebalance and scrub only; repair always earns credit at the idle fraction
     // and shares time by the weights below.
     double busy_bandwidth_fraction{0.0};
@@ -549,6 +554,14 @@ struct WebConfig {
     std::string index{"index.html"};
 };
 
+// web.root when the configuration names none: `packaged`, where a package installs the web
+// client, if that directory exists. A node with neither serves no web client.
+inline void apply_packaged_web_root(WebConfig& web, const std::filesystem::path& packaged) {
+    std::error_code ec;
+    if (web.root.empty() && !packaged.empty() && std::filesystem::is_directory(packaged, ec))
+        web.root = packaged;
+}
+
 struct RuntimeConfig {
     // Caps glibc arenas so short-lived codec threads cannot ratchet retained memory.
     size_t glibc_arena_max{4};
@@ -582,6 +595,16 @@ struct SessionConfig {
     size_t max_concurrent_password_checks{2};
     size_t failed_login_attempts{5};
     std::chrono::milliseconds failed_login_lockout{std::chrono::seconds(30)};
+};
+
+// The node's key custody (custody.credential): the systemd credential holding the
+// root its custody file is sealed under, unsealed by the unit into
+// $CREDENTIALS_DIRECTORY at each start. Unset: no custody. `credentials_directory`
+// reads the credential from a directory of its own instead (tests, or a node run
+// outside systemd).
+struct CustodyConfig {
+    std::string credential;
+    std::filesystem::path credentials_directory;
 };
 
 struct Config {
@@ -618,6 +641,7 @@ struct Config {
     std::chrono::milliseconds service_startup_timeout{0};
 
     std::filesystem::path key_file;
+    CustodyConfig custody;
     // Plugin directory SubsystemSupervisor scans. Unset = the compile-time
     // kDefaultPluginDir (MACHA_PLUGIN_INSTALL_DIR), not the executable's bindir.
     std::optional<std::filesystem::path> plugin_path;

@@ -12,9 +12,13 @@
 #include "test_support.hpp"
 
 #include <dannan/identity/cluster_key.h>
+#include <dannan/identity/key_custody.h>
 
 #include <atomic>
+#include <condition_variable>
+#include <fstream>
 #include <mutex>
+#include <thread>
 
 using namespace macha;
 using namespace macha::test_support;
@@ -35,6 +39,110 @@ dannan::NodeConfig host_config(const std::filesystem::path& state, const std::fi
 }
 
 } // namespace
+
+// custody.credential gives the node its key custody, the root read from the credential;
+// a node told to use custody that was never made is refused at construction, saying so.
+MACHA_TEST("dannan_host", test_custody_from_the_named_credential) {
+    TempDir dir;
+    const auto key = dir.path() / "cluster.key";
+    write_key(key);
+    const auto credentials = dir.path() / "credentials";
+    std::filesystem::create_directories(credentials);
+
+    Config config;
+    config.listen_host = "127.0.0.1";
+    config.custody.credential = "macha-custody";
+    config.custody.credentials_directory = credentials;
+
+    config.state_path = dir.path() / "with";
+    std::filesystem::create_directories(config.state_path);
+    const auto root = dannan::identity::KeyCustody::create(
+        config.state_path,
+        dannan::identity::KeySource::systemd_credential("macha-custody", credentials));
+    REQUIRE(root.has_value());
+    {
+        std::ofstream out(credentials / "macha-custody", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(root->reveal().data()),
+                  static_cast<std::streamsize>(root->size()));
+    }
+    config.port = free_port();
+    auto node = dannan_node_config(config, dannan::identity::load_cluster_key(key));
+    REQUIRE(node.custody.has_value());
+    node.version = "test";
+    MessageRoutes routes;
+    DannanHost with(std::move(node), routes, 2, {});
+    with.start();
+    REQUIRE(with.node().identity().has_custody());
+    with.stop();
+
+    config.state_path = dir.path() / "without";
+    std::filesystem::create_directories(config.state_path);
+    config.port = free_port();
+    auto refused = dannan_node_config(config, dannan::identity::load_cluster_key(key));
+    refused.version = "test";
+    std::string why;
+    try {
+        DannanHost without(std::move(refused), routes, 2, {});
+    } catch (const std::exception& error) {
+        why = error.what();
+    }
+    REQUIRE(!why.empty());
+
+    // No custody configured: none, as before.
+    config.custody = {};
+    config.state_path = dir.path() / "none";
+    config.port = free_port();
+    REQUIRE(!dannan_node_config(config, dannan::identity::load_cluster_key(key)).custody);
+}
+
+// A stopping node closes its routes before it stops what they reach: close() waits for a
+// call in flight, and every request after it is refused 503 node_stopping, which a peer
+// asks again later, without reaching a handler.
+MACHA_TEST("dannan_host", test_closed_routes_refuse_and_wait_for_calls_in_flight) {
+    MessageRoutes routes;
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool released = false;
+    std::atomic_int calls{0};
+    routes.bind(MessageType::get_metadata, [&](const NodeInfo&, FrameType, const RpcMessage&) {
+        ++calls;
+        std::unique_lock lock(mutex);
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return released; });
+        return RpcMessage{MessageType::get_metadata, {}};
+    });
+    const RpcMessage request{MessageType::get_metadata, {}};
+
+    std::thread call([&] { (void)routes.dispatch(NodeInfo{}, FrameType::control, request); });
+    {
+        std::unique_lock lock(mutex);
+        REQUIRE(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    std::atomic_bool closed{false};
+    std::thread closer([&] {
+        routes.close();
+        closed = true;
+    });
+    std::this_thread::sleep_for(200ms);
+    CHECK(!closed);
+    {
+        std::lock_guard lock(mutex);
+        released = true;
+    }
+    cv.notify_all();
+    call.join();
+    closer.join();
+    CHECK(closed);
+
+    const auto refusal = rpc_refusal(routes.dispatch(NodeInfo{}, FrameType::control, request));
+    REQUIRE(refusal.has_value());
+    CHECK(refusal->status == 503);
+    CHECK(refusal->code == "node_stopping");
+    CHECK(rpc_try_later(*refusal));
+    CHECK(calls == 1);
+}
 
 MACHA_TEST("dannan_host", test_a_call_reaches_the_peers_route_and_answers) {
     TempDir dir;
@@ -84,17 +192,24 @@ MACHA_TEST("dannan_host", test_a_call_reaches_the_peers_route_and_answers) {
     REQUIRE(refusal.has_value());
     REQUIRE(refusal->status == 501);
 
-    // The metadata notice reaches its own handler, ahead of every queue.
+    // The metadata notice reaches its own handler, ahead of every queue. A broadcast is a
+    // notification: it goes to the sessions there are now, and one sent while the two
+    // nodes settle which of their two connections to keep can be lost. Sent again until
+    // one lands, as a node's next notice would be.
     Writer notice;
     notice.u64(168518);
-    a.node().channels().broadcast(
-        dannan_message(RpcMessage(MessageType::metadata_notice, notice.take())));
+    const auto message = dannan_message(RpcMessage(MessageType::metadata_notice, notice.take()));
     REQUIRE(wait_until(
         [&] {
-            std::lock_guard lock(notices_mutex);
-            return !notices.empty();
+            {
+                std::lock_guard lock(notices_mutex);
+                if (!notices.empty())
+                    return true;
+            }
+            (void)a.node().channels().broadcast(message);
+            return false;
         },
-        10s));
+        10s, 250ms));
     {
         std::lock_guard lock(notices_mutex);
         REQUIRE(notices.front() == 168518);
@@ -147,6 +262,20 @@ MACHA_TEST("dannan_host", test_membership_follows_the_nodes_roster) {
     stranger.seen_unix_ms = unix_ms();
     members.observe(stranger, true);
     REQUIRE(members.all().size() == 2);
+
+    // This node's advertised endpoint follows a change; an incomplete one is refused and
+    // changes nothing.
+    members.endpoint("192.0.2.7", 7447);
+    CHECK(members.self().host == "192.0.2.7");
+    CHECK(members.self().port == 7447);
+    bool refused = false;
+    try {
+        members.endpoint("", 7447);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+    CHECK(members.self().host == "192.0.2.7");
 
     b.stop();
     a.stop();

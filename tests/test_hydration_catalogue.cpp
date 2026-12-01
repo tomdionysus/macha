@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "catalogue/skip_segments.hpp"
 #include "contract/stopping.hpp"
 #include "stand_in_peer.hpp"
 #include "stepped_time.hpp"
@@ -8,6 +9,7 @@
 #endif
 #include "api/acquisition_api.hpp"
 #include "api/paging.hpp"
+#include "catalogue/media_information.hpp"
 #include "subsystem/subsystem_abi.hpp"
 #include "subsystem/subsystem_registry.hpp"
 #include "supervised.hpp"
@@ -17,6 +19,9 @@
 #ifdef MACHA_TEST_TORRENT_PLUGIN
 #include <dlfcn.h>
 #endif
+
+#include <poll.h>
+#include <thread>
 
 using namespace macha;
 using namespace std::chrono_literals;
@@ -102,9 +107,8 @@ class CatalogueNode {
             node_.set_publication_guard(std::move(guard));
         node_.start();
         auto& bare = node_.node();
-        catalogue_ =
-            std::make_unique<CatalogueManager>(bare, bare.local_state(), bare.metadata_server(),
-                                               node_.store(), node_.metadata(), bare.ledger());
+        catalogue_ = std::make_unique<CatalogueManager>(bare, bare.metadata_server(),
+                                                        bare.store_context(), node_.metadata());
         hints_ = std::make_unique<CatalogueHintQueue>(node_.config().state_path);
     }
 
@@ -122,9 +126,6 @@ class CatalogueNode {
     }
     MetadataManager& metadata() {
         return node_.metadata();
-    }
-    DistributedStore& store() {
-        return node_.store();
     }
     CatalogueManager& catalogue() {
         return *catalogue_;
@@ -327,64 +328,6 @@ MACHA_FAST_TEST("hydration_catalogue", test_catalogue_three_way_merge) {
     CHECK(!merge_catalogue_snapshots(structural_base, delete_parent, add_child).has_value());
 }
 
-MACHA_FAST_TEST("hydration_catalogue", test_replica_selector) {
-    auto node = [](uint8_t value) {
-        NodeInfo n;
-        n.id.bytes[0] = value;
-        n.host = "replica-" + std::to_string(value);
-        n.port = static_cast<uint16_t>(7000 + value);
-        return n;
-    };
-
-    ReplicaSelector selector;
-    std::vector<NodeInfo> nodes{node(1), node(2), node(3)};
-
-    // With no measurements, the extent stripe spreads equivalent speculative
-    // work over the complete replica set instead of pinning it to peer zero.
-    CHECK(selector.order(nodes, 0, ReplicaWorkClass::speculative).front().id == nodes[0].id);
-    CHECK(selector.order(nodes, 1, ReplicaWorkClass::speculative).front().id == nodes[1].id);
-    CHECK(selector.order(nodes, 2, ReplicaWorkClass::speculative).front().id == nodes[2].id);
-
-    // Outstanding speculative work makes an otherwise equal peer less useful
-    // for the next independent extent.
-    selector.started(nodes[0], ReplicaWorkClass::speculative);
-    CHECK(selector.order(nodes, 0, ReplicaWorkClass::speculative).front().id != nodes[0].id);
-    selector.finished(nodes[0], ReplicaWorkClass::speculative, 1024, 100ms, true);
-
-    // Foreground reads optimise latency rather than symmetry.
-    selector.started(nodes[0], ReplicaWorkClass::foreground);
-    selector.finished(nodes[0], ReplicaWorkClass::foreground, 1024, 20ms, true);
-    selector.started(nodes[1], ReplicaWorkClass::foreground);
-    selector.finished(nodes[1], ReplicaWorkClass::foreground, 1024, 200ms, true);
-    CHECK(selector.order(nodes, 0, ReplicaWorkClass::foreground).front().id == nodes[0].id);
-
-    // Speculative work yields to a peer carrying foreground traffic when an
-    // idle replica is available.
-    selector.started(nodes[0], ReplicaWorkClass::foreground);
-    CHECK(selector.order(nodes, 0, ReplicaWorkClass::speculative).front().id != nodes[0].id);
-    selector.finished(nodes[0], ReplicaWorkClass::foreground, 1024, 20ms, true);
-
-    // Promotion moves one active transfer between accounting classes rather
-    // than duplicating it.
-    selector.started(nodes[2], ReplicaWorkClass::speculative);
-    selector.promoted(nodes[2]);
-    auto promoted = selector.stats(nodes[2].id);
-    CHECK(promoted.speculative_in_flight == 0);
-    CHECK(promoted.foreground_in_flight == 1);
-    selector.finished(nodes[2], ReplicaWorkClass::foreground, 1024, 50ms, true);
-    CHECK(selector.stats(nodes[2].id).foreground_in_flight == 0);
-
-    // A failed source is penalised immediately; a later successful transfer
-    // clears the consecutive-failure penalty without erasing history.
-    selector.started(nodes[1], ReplicaWorkClass::foreground);
-    selector.finished(nodes[1], ReplicaWorkClass::foreground, 0, 10ms, false);
-    CHECK(selector.stats(nodes[1].id).failures == 1);
-    CHECK(selector.order(nodes, 0, ReplicaWorkClass::foreground).front().id != nodes[1].id);
-    selector.started(nodes[1], ReplicaWorkClass::foreground);
-    selector.finished(nodes[1], ReplicaWorkClass::foreground, 1024, 25ms, true);
-    CHECK(selector.stats(nodes[1].id).failures == 1);
-}
-
 MACHA_TEST("hydration_catalogue", test_cache_hydrator_fetches_to_persistent_cache) {
     TempDir temp;
     auto keyfile = temp.path() / "key";
@@ -412,17 +355,15 @@ MACHA_TEST("hydration_catalogue", test_cache_hydrator_fetches_to_persistent_cach
     REQUIRE(n1.wait_local_state_ready(10s));
     REQUIRE(n2.wait_local_state_ready(10s));
 
-    DistributedStore source(n1, n1.local_state(), n1.resources.activity, n1.resources.data,
-                            n1.resources.memory, n1.resources.events);
-    DistributedStore target(n2, n2.local_state(), n2.resources.activity, n2.resources.data,
-                            n2.resources.memory, n2.resources.events);
+    auto& target = n2.store_context();
+    // Held by n1's pool alone: placed there directly, so no copy is owed.
     auto make_remote = [&](uint8_t value) {
         Bytes data(128 * 1024, value);
         auto id = object_id(data);
-        REQUIRE(source.replicate_all(id, data, false) >= 2);
-        n2.local_store().remove(id);
-        n2.block_cache().remove(id);
-        REQUIRE(!target.locally_available(id));
+        REQUIRE(n1.store_node().data().put(id, data));
+        (void)n2.store_node().data().remove(id);
+        (void)n2.store_node().cache().remove(id);
+        REQUIRE(!target.objects().locally_available(id));
         return id;
     };
 
@@ -454,17 +395,17 @@ MACHA_TEST("hydration_catalogue", test_cache_hydrator_fetches_to_persistent_cach
     hydrator.add_provider(provider);
     REQUIRE(hydrator.run_once());
     CHECK(hydrator.status().last_object == a);
-    CHECK(n2.block_cache().has(a));
-    CHECK(!n2.local_store().has(a));
+    CHECK(n2.store_node().cache().has(a));
+    CHECK(!n2.store_node().data().has(a));
     REQUIRE(hydrator.run_once());
     CHECK(hydrator.status().last_object == b);
     REQUIRE(hydrator.run_once());
     CHECK(hydrator.status().last_object == c);
     REQUIRE(hydrator.run_once());
     CHECK(hydrator.status().last_object == n0);
-    CHECK(n2.block_cache().has(n0));
-    CHECK(!n2.local_store().has(n0));
-    CHECK(!n2.block_cache().has(nnext));
+    CHECK(n2.store_node().cache().has(n0));
+    CHECK(!n2.store_node().data().has(n0));
+    CHECK(!n2.store_node().cache().has(nnext));
 
     // The production worker keeps a bounded speculative window in flight so
     // several replicas can contribute bandwidth. Dispatch is still ordered and
@@ -494,9 +435,9 @@ MACHA_TEST("hydration_catalogue", test_cache_hydrator_fetches_to_persistent_cach
     CHECK(concurrent_status.in_flight == 0);
     CHECK(concurrent_status.executor_workers == 0);
     CHECK(concurrent_status.executor_queued == 0);
-    CHECK(n2.block_cache().has(parallel0));
-    CHECK(n2.block_cache().has(parallel1));
-    CHECK(n2.block_cache().has(parallel2));
+    CHECK(n2.store_node().cache().has(parallel0));
+    CHECK(n2.store_node().cache().has(parallel1));
+    CHECK(n2.store_node().cache().has(parallel2));
 
     // With no work the production hydrator must block, not sample providers at
     // hydration.interval. A producer notification wakes it immediately when a
@@ -542,7 +483,7 @@ MACHA_TEST("hydration_catalogue", test_cache_hydrator_fetches_to_persistent_cach
     std::this_thread::sleep_for(25ms);
     CHECK(notifying_provider->calls.load() <= 2);
     notifying_provider->publish({{"event", {event_object}, 1000, "event-test"}});
-    REQUIRE(wait_until([&] { return n2.block_cache().has(event_object); }, 3s));
+    REQUIRE(wait_until([&] { return n2.store_node().cache().has(event_object); }, 3s));
     event_hydrator.stop();
 
     // A service stop can race a provider which is already inside hints(). The
@@ -595,7 +536,7 @@ MACHA_TEST("hydration_catalogue", test_cache_hydrator_fetches_to_persistent_cach
     CHECK(shutdown_status.executor_queued == 0);
     CHECK(shutdown_status.executor_submitted == 0);
     CHECK(shutdown_status.executor_rejected == 1);
-    CHECK(!n2.block_cache().has(shutdown_object));
+    CHECK(!n2.store_node().cache().has(shutdown_object));
 
     n2.stop();
     n1.stop();
@@ -655,7 +596,8 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     fake.type = EntryType::file;
     fake.size = 123456;
 
-    auto episode = probe_media_path("/TV/The Widening/Season 02/The.Widening.S02E05.Home.mkv", fake);
+    auto episode =
+        probe_media_path("/TV/The Widening/Season 02/The.Widening.S02E05.Home.mkv", fake);
     REQUIRE(episode.has_value());
     CHECK(episode->kind == MediaProbeKind::episode);
     CHECK(episode->series == "The Widening");
@@ -781,6 +723,20 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
                  "Cafe Cafe", 0, 1, 0, "The Visitors Are Coming [Pilot]"},
              EpisodeRegression{"/TV/Test Show S01E01 - Ordinary Episode [rartv].mkv", "Test Show",
                                0, 1, 1, "Ordinary Episode"},
+             EpisodeRegression{
+                 "/TV/Cafe Cafe 1984 Season 1 to 3 Complete DVDRip x264 [i_c]/Cafe Cafe 1984 "
+                 "Season 2/10 - Cafe Cafe S2e02 - The Courting Of Widow Marchand.mkv",
+                 "Cafe Cafe", 0, 2, 2, "The Courting Of Widow Marchand"},
+             EpisodeRegression{"/TV/The Altos - The Complete Series (Season 1, 2, 3, 4, 5 & 6) + "
+                               "Extras/Season 1/The Altos Season 1 Episode 01 - Pilot.avi",
+                               "The Altos", 0, 1, 1, "Pilot"},
+             EpisodeRegression{"/TV/Portal Expanse/Portal Expanse Season 2 Episode 20 - "
+                               "Crucible.avi",
+                               "Portal Expanse", 0, 2, 20, "Crucible"},
+             EpisodeRegression{
+                 "/TV/Mr. Plum - The Complete Collection (1990-2007)/S01 - E01 - Mr. Plum.mkv",
+                 "Mr Plum", 1990, 1, 1, "Mr Plum"},
+             EpisodeRegression{"/TV/24/24 - S01E01 - Midnight.mkv", "24", 0, 1, 1, "Midnight"},
              EpisodeRegression{"/TV/Brown Books (2000)/Brown Books (2000) - S01E01 - Cooking the "
                                "Ledgers (576p DVD x265 Ghost).mkv",
                                "Brown Books", 2000, 1, 1, "Cooking the Ledgers"},
@@ -791,8 +747,9 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
              EpisodeRegression{
                  "/TV/Grey.Prophet.S01.1080p.AMZN.WEBRip.DDP5.1.x264-Cinefeel[rartv]/S01E01.mkv",
                  "Grey Prophet", 0, 1, 1, ""},
-             EpisodeRegression{"/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/S02E01.mkv",
-                               "Grey Prophet", 0, 2, 1, ""},
+             EpisodeRegression{
+                 "/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/S02E01.mkv",
+                 "Grey Prophet", 0, 2, 1, ""},
              EpisodeRegression{"/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/"
                                "Grey.Prophet.S02E05.Rusty.Rudi.s.1080p.WEB-DL.DD5.1.H.264-BTN.mkv",
                                "Grey Prophet", 0, 2, 5, "Rusty Rudi's"},
@@ -800,6 +757,10 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
                  "/TV/Grey.Prophet.S02.1080p.WEB-DL.DD5.1.H.264-BTN[rartv]/"
                  "Grey.Prophet.S02E07.Thy.Brother.s.Strife.1080p.WEB-DL.DD5.1.H.264-BTN.mkv",
                  "Grey Prophet", 0, 2, 7, "Thy Brother's Strife"},
+             // A bare year after the series dates it and leaves its name.
+             EpisodeRegression{"/TV/Aftermath 2024 S02E01.mkv", "Aftermath", 2024, 2, 1, ""},
+             EpisodeRegression{"/TV/Aftermath 2024/Season 2/Aftermath 2024 S02E03 Signal.mkv",
+                               "Aftermath", 2024, 2, 3, "Signal"},
          }) {
         auto parsed = probe_media_path(regression.path, fake);
         REQUIRE(parsed.has_value());
@@ -813,6 +774,41 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
         else
             CHECK(!parsed->year.has_value());
     }
+
+    // The bracket a film's year opened goes with the year.
+    const auto bracketed = probe_media_path("/Downloads/Harbour Lights (2010).mkv", fake);
+    REQUIRE(bracketed.has_value());
+    CHECK(bracketed->kind == MediaProbeKind::movie);
+    CHECK(bracketed->title == "Harbour Lights");
+    CHECK(bracketed->year == 2010);
+    const auto ripped = probe_media_path("/Downloads/Harbour Lights (2015 360p re-rip).mp4", fake);
+    REQUIRE(ripped.has_value());
+    CHECK(ripped->title == "Harbour Lights");
+    CHECK(ripped->year == 2015);
+
+    // One file, two episodes.
+    const auto double_episode =
+        probe_media_path("/TV/Some Show/Season 00/Some Show S00E04-E05.mkv", fake);
+    REQUIRE(double_episode.has_value());
+    CHECK(double_episode->kind == MediaProbeKind::episode);
+    CHECK(double_episode->series == "Some Show");
+    CHECK(double_episode->season == 0);
+    CHECK(double_episode->episode == 4);
+    CHECK(double_episode->episode_end == 5);
+
+    // A featurette with no series in its name is not an episode of its folder;
+    // one that names its series is.
+    for (const auto& candidate : probe_media_candidates(
+             "/TV/Dunmore Paranormal (2018)/Featurettes/Season 2 - Episode 1 Breakdown.mkv", fake))
+        CHECK(candidate.probe.kind != MediaProbeKind::episode);
+    auto bundled = probe_media_path("/TV/Other Show (2020) + Extras/Other Show S01E01.mkv", fake);
+    REQUIRE(bundled.has_value());
+    CHECK(bundled->kind == MediaProbeKind::episode);
+    CHECK(bundled->series == "Other Show");
+    CHECK(media_extras_folder("Featurettes"));
+    CHECK(media_extras_folder("Behind the Scenes"));
+    CHECK(!media_extras_folder("Season 1"));
+    CHECK(!media_extras_folder("Extraordinary Barrister Wren"));
 
     auto multi_episode =
         probe_media_path("/TV/Starhold Meridian (2003)/Season 4/Starhold Meridian (2003) - "
@@ -860,7 +856,8 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     CHECK(track->track == 1);
     CHECK(track->title == "Speak to Us");
 
-    auto disc_track = probe_media_path("/Music/Amber Fold/The Fence/CD 2/03 - Hey There.flac", fake);
+    auto disc_track =
+        probe_media_path("/Music/Amber Fold/The Fence/CD 2/03 - Hey There.flac", fake);
     REQUIRE(disc_track.has_value());
     CHECK(disc_track->artist == "Amber Fold");
     CHECK(disc_track->album == "The Fence");
@@ -868,10 +865,11 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     CHECK(disc_track->track == 3);
     CHECK(disc_track->title == "Hey There");
 
-    auto discography_track = probe_media_path(
-        "/Music/A Band Called Venture Discography @ 320 (8 Albums)(RAP)(by dragan09)/1990 - Peoples "
-        "Intuitive Journeys And The Road/16 Can I Toss It_ (Extended Bollerho.mp3",
-        fake);
+    auto discography_track =
+        probe_media_path("/Music/A Band Called Venture Discography @ 320 (8 Albums)(RAP)(by "
+                         "dragan09)/1990 - Peoples "
+                         "Intuitive Journeys And The Road/16 Can I Toss It_ (Extended Bollerho.mp3",
+                         fake);
     REQUIRE(discography_track.has_value());
     CHECK(discography_track->artist == "A Band Called Venture");
     CHECK(discography_track->album == "Peoples Intuitive Journeys And The Road");
@@ -1219,6 +1217,19 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     movie_http.add(
         "/movie/1007", 200, "application/json",
         R"({"id":1007,"title":"Rogue Comet - Part One: A Child of Ash","release_date":"2023-12-15"})");
+    // Dated by its premiere, a year before TMDB's primary release date: found
+    // a year off, not taken from a remake decades away.
+    movie_http.add("query=Night%20Ferry&language=en-GB&primary_release_year=2014", 200,
+                   "application/json", R"({"results":[]})");
+    movie_http.add(
+        "query=Night%20Ferry&language=en-GB", 200, "application/json",
+        R"({"results":[{"id":1009,"title":"Night Ferry","release_date":"1987-03-02"},{"id":1008,"title":"Night Ferry","release_date":"2015-01-21"}]})");
+    movie_http.add("/movie/1008", 200, "application/json",
+                   R"({"id":1008,"title":"Night Ferry","release_date":"2015-01-21"})");
+    movie_http.add("query=Far%20Tide&language=en-GB&primary_release_year=2014", 200,
+                   "application/json", R"({"results":[]})");
+    movie_http.add("query=Far%20Tide&language=en-GB", 200, "application/json",
+                   R"({"results":[{"id":1010,"title":"Far Tide","release_date":"2009-06-01"}]})");
     TmdbProvider movie_tmdb(movie_http, tmdb_config);
 
     MediaProbe mib_probe;
@@ -1275,6 +1286,19 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     auto alias_match = movie_tmdb.lookup(alias_probe);
     REQUIRE(alias_match.has_value());
     CHECK(alias_match->items.front().title == "Seven Sailors");
+
+    auto premiere_probe = mib_probe;
+    premiere_probe.title = "Night Ferry";
+    premiere_probe.year = 2014;
+    premiere_probe.media_id = "macha:test-night-ferry";
+    auto premiere_match = movie_tmdb.lookup(premiere_probe);
+    REQUIRE(premiere_match.has_value());
+    REQUIRE(premiere_match->items.size() == 1);
+    CHECK(premiere_match->items.front().external_ids.at("tmdb") == "1008");
+    auto far_probe = premiere_probe;
+    far_probe.title = "Far Tide";
+    far_probe.media_id = "macha:test-far-tide";
+    CHECK(!movie_tmdb.lookup(far_probe).has_value());
 
     auto expanded_title_probe = mib_probe;
     expanded_title_probe.title = "Rogue Comet Part One";
@@ -1462,10 +1486,11 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_probe_and_metadata_providers) 
     missing_movie.kind = MediaProbeKind::movie;
     missing_movie.title = "Definitely Missing Movie";
     missing_movie.year = 2026;
+    // A first miss searches with the year and then without it; a repeat asks nothing.
     CHECK(!tmdb_miss.lookup(missing_movie).has_value());
-    CHECK(tmdb_miss_http.requests() == 1);
+    CHECK(tmdb_miss_http.requests() == 2);
     CHECK(!tmdb_miss.lookup(missing_movie).has_value());
-    CHECK(tmdb_miss_http.requests() == 1);
+    CHECK(tmdb_miss_http.requests() == 2);
 
     // Provider validity caches are optional acceleration, not process-lifetime
     // ownership of every title ever inspected.
@@ -2069,7 +2094,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_scanner_admits_only_what_is_rea
         };
         const auto snapshot = node.metadata().snapshot(); // no such file in it
         const auto taken = unix_ms();
-        DistributedStore::DurabilityBatch batch;
+        ArtworkTickets batch;
         const auto late_id = node.hints().submit("/Late/Late (2026)/Late.mkv", "ingest", "job",
                                                  CatalogueHintPriority::ingest);
         const auto late = claim(late_id);
@@ -2544,8 +2569,11 @@ class TableTorrentService final : public TorrentService {
     bool cancel(std::string_view id) override {
         return set_state(id, TorrentJobState::cancelled);
     }
-    bool clear(std::string_view id) override {
+    // The answer the last clear carried.
+    std::optional<ClearSource> last_clear_source;
+    bool clear(std::string_view id, ClearSource source) override {
         std::lock_guard lock(mutex_);
+        last_clear_source = source;
         const auto found = jobs_.find(id);
         if (found == jobs_.end())
             return false;
@@ -2855,6 +2883,602 @@ MACHA_TEST("hydration_catalogue",
     registry.withdraw_torrent(torrents.get());
 }
 
+namespace {
+
+// Defined with the torrent plugin's fixtures below.
+void write_jobs_file(const std::filesystem::path& path, uint64_t version, Json::Array jobs);
+
+// An owned import recorded as completed, its payload in staging. With
+// `failed`, its second file failed to import.
+Json::Object recorded_owned_import(const std::filesystem::path& staging, const std::string& id,
+                                   bool failed) {
+    const auto payload = staging / "torrents" / id;
+    (void)write_host_file(payload / "Lantern Field 2019.mkv", pattern(4096, 3));
+    (void)write_host_file(payload / "Quiet Harbour 2020.mkv", pattern(4096, 4));
+    const auto file = [&](const std::string& name, bool completed, const std::string& code) {
+        Json::Object out;
+        out["source_path"] = (payload / name).string();
+        out["destination_path"] = "/Movies/" + name;
+        out["temporary_path"] = std::string();
+        out["size"] = static_cast<uint64_t>(4096);
+        out["copied"] = static_cast<uint64_t>(completed ? 4096 : 0);
+        out["completed"] = completed;
+        out["skipped"] = false;
+        out["catalogue_candidate"] = true;
+        if (!code.empty()) {
+            out["error_code"] = code;
+            out["error"] = "a file is already at the destination";
+        }
+        return Json(std::move(out));
+    };
+    Json::Object job;
+    job["id"] = id;
+    job["source_type"] = "torrent";
+    job["source_ref"] = id;
+    job["display_name"] = id;
+    job["source_path"] = payload.string();
+    job["source_owned"] = true;
+    job["delete_source_on_clear"] = true;
+    job["state"] = "completed";
+    job["bytes_total"] = static_cast<uint64_t>(2 * 4096);
+    job["bytes_completed"] = static_cast<uint64_t>(failed ? 4096 : 2 * 4096);
+    job["files_total"] = static_cast<uint64_t>(2);
+    job["files_completed"] = static_cast<uint64_t>(failed ? 1 : 2);
+    job["files_failed"] = static_cast<uint64_t>(failed ? 1 : 0);
+    job["created_unix_ms"] = static_cast<uint64_t>(1);
+    job["updated_unix_ms"] = static_cast<uint64_t>(2);
+    job["files"] =
+        Json::Array{file("Lantern Field 2019.mkv", true, ""),
+                    file("Quiet Harbour 2020.mkv", !failed, failed ? "destination_conflict" : "")};
+    return job;
+}
+
+} // namespace
+
+MACHA_TEST("hydration_catalogue", test_a_clear_asks_before_an_owned_source_goes_with_failed_files) {
+    // Clearing an import whose owned source it would delete, with files that
+    // never arrived, is refused naming them; the request then says keep or
+    // delete. A torrent clear asks the same of its import and carries the
+    // answer in its request to the node that owns it.
+    TestNode fixture("clear-failed-files");
+    fixture.prepare();
+    const auto state_path = fixture.config().state_path;
+    const auto staging = fixture.path() / "staging";
+    {
+        Json::Array ingests;
+        for (const auto* id : {"kept", "deleted", "wire", "linked"})
+            ingests.emplace_back(recorded_owned_import(staging, id, true));
+        ingests.emplace_back(recorded_owned_import(staging, "clean", false));
+        write_jobs_file(state_path / "ingest" / "jobs.json", 2, std::move(ingests));
+    }
+    fixture.start();
+    const auto self = fixture.node().node_id();
+
+    CatalogueHintQueue hints(state_path / "catalogue-hints");
+    IngestConfig ingest_config;
+    ingest_config.enabled = true;
+    ingest_config.staging_path = staging;
+    ingest_config.delete_owned_source_on_clear = true;
+    IngestManager ingest(fixture.node(), fixture.filesystem(), hints, ingest_config);
+    TorrentConfig torrent_config;
+    torrent_config.enabled = true;
+    TorrentSearchManager search(torrent_config);
+    SubsystemRegistry registry;
+    ClusterJobView cluster_jobs(fixture.node(), ingest, registry);
+    TorrentCoordinator coordinator(fixture.node(), fixture.metadata(), registry, cluster_jobs,
+                                   state_path);
+    AcquisitionApi acquisition(ingest, registry, search, cluster_jobs, coordinator);
+    const auto call = [&](std::string path, std::string body = {}) {
+        HttpRequest request;
+        request.method = "POST";
+        request.path = std::move(path);
+        request.body = Bytes(body.begin(), body.end());
+        return acquisition.handle(request);
+    };
+    const auto payload = [&](const std::string& id) { return staging / "torrents" / id; };
+
+    // As configured, the source would go with a file that never arrived.
+    const auto refused = call("/api/v1/ingest/jobs/kept/clear");
+    CHECK(refused.status == 409);
+    const auto body = api_body(refused);
+    CHECK(body.find("status")->asString() == "failed_files_present");
+    CHECK(body.find("error")->find("code")->asString() == "failed_files_present");
+    CHECK(!body.find("error")->find("message")->asString().empty());
+    const auto& failed = body.find("failed_files")->asArray();
+    REQUIRE(failed.size() == 1);
+    CHECK(failed[0].find("index")->asUInt64() == 1);
+    CHECK(failed[0].find("error_code")->asString() == "destination_conflict");
+    CHECK(failed[0].find("source_path")->asString().ends_with("Quiet Harbour 2020.mkv"));
+    CHECK(!failed[0].find("error")->asString().empty());
+    CHECK(ingest.job("kept").has_value());
+    CHECK(std::filesystem::exists(payload("kept")));
+    CHECK(call("/api/v1/ingest/jobs/kept/clear", R"({"source":"later"})").status == 400);
+    CHECK(call("/api/v1/ingest/jobs/kept/clear", R"({"source":true})").status == 400);
+    CHECK(call("/api/v1/ingest/jobs/missing/clear", R"({"source":"keep"})").status == 404);
+
+    // Keep: the job goes and the source stays. Delete: both go.
+    CHECK(call("/api/v1/ingest/jobs/kept/clear", R"({"source":"keep"})").status == 200);
+    CHECK(!ingest.job("kept").has_value());
+    CHECK(std::filesystem::exists(payload("kept")));
+    CHECK(call("/api/v1/ingest/jobs/deleted/clear", R"({"source":"delete"})").status == 200);
+    CHECK(!ingest.job("deleted").has_value());
+    CHECK(!std::filesystem::exists(payload("deleted")));
+    // Nothing failed: as configured, with no question.
+    CHECK(call("/api/v1/ingest/jobs/clean/clear").status == 200);
+    CHECK(!std::filesystem::exists(payload("clean")));
+
+    // The cluster RPC carries the answer and the refusal.
+    const auto rpc = [&](std::string request) {
+        const auto reply = ingest.handle_job_action(
+            std::span(reinterpret_cast<const uint8_t*>(request.data()), request.size()));
+        return Json::parse(std::string(reply.begin(), reply.end()));
+    };
+    const auto asked = rpc(R"({"job_id":"wire","action":"clear"})");
+    CHECK(!asked.find("changed")->asBool());
+    const auto wired = parse_ingest_failed_files(*asked.find("failed_files"));
+    REQUIRE(wired.size() == 1);
+    CHECK(wired[0].index == 1);
+    CHECK(wired[0].error_code == "destination_conflict");
+    CHECK(parse_ingest_failed_files(Json(nullptr)).empty());
+    CHECK(rpc(R"({"job_id":"wire","action":"clear","source":"keep"})").find("changed")->asBool());
+    CHECK(std::filesystem::exists(payload("wire")));
+
+    // A torrent's clear asks of its import before recording the clear.
+    auto torrents = std::make_shared<TableTorrentService>();
+    registry.publish_torrent(torrents);
+    TorrentRequest linked;
+    linked.id = std::string(32, 'd');
+    linked.info_hash = std::string(40, 'd');
+    linked.source = "magnet:?xt=urn:btih:" + linked.info_hash;
+    linked.created_unix_ms = 1;
+    linked.claim = TorrentClaim{self, 1, 1};
+    linked.phase = TorrentPhase::completed;
+    linked.phase_epoch = 1;
+    linked.ingest_job_id = "linked";
+    fixture.metadata().mutate_delta([&](MetadataSnapshot& snapshot, MetadataDelta& delta) {
+        snapshot.torrent_requests[linked.id] = linked;
+        delta.upsert_torrent_requests[linked.id] = linked;
+    });
+    TorrentJob job;
+    job.id = linked.id;
+    job.info_hash = linked.info_hash;
+    job.source_uri = linked.source;
+    job.state = TorrentJobState::completed;
+    job.ingest_job_id = "linked";
+    torrents->put(job);
+    const auto torrent_clear = "/api/v1/torrents/jobs/" + linked.id + "/clear";
+    const auto torrent_refused = call(torrent_clear);
+    CHECK(torrent_refused.status == 409);
+    CHECK(api_body(torrent_refused).find("failed_files")->asArray().size() == 1);
+    CHECK(coordinator.request(linked.id).has_value());
+    CHECK(call(torrent_clear, R"({"source":"maybe"})").status == 400);
+    CHECK(call(torrent_clear, R"({"source":"keep"})").status == 202);
+    CHECK(!coordinator.request(linked.id).has_value());
+    coordinator.pass_now(); // the owner applies the clear with its answer
+    CHECK(torrents->last_clear_source == ClearSource::keep);
+    CHECK(!torrents->job(linked.id).has_value());
+    registry.withdraw_torrent(torrents.get());
+}
+
+namespace {
+
+// A node's metadata as it stands while the cluster's cannot be written: reads
+// are the node's own, status says unwritable, and a commit is refused.
+class UnwritableMetadata final : public MetadataView {
+    MetadataView& inner_;
+
+  public:
+    explicit UnwritableMetadata(MetadataView& inner) : inner_(inner) {}
+
+    std::optional<MetadataSnapshotView> current() const override {
+        return inner_.current();
+    }
+    MetadataSnapshotView local() override {
+        return inner_.local();
+    }
+    MetadataSnapshotView converged() override {
+        return inner_.converged();
+    }
+    MetadataSnapshotView converged(const WorkContext& work) override {
+        return inner_.converged(work);
+    }
+    uint64_t current_generation() const noexcept override {
+        return inner_.current_generation();
+    }
+    uint64_t current_namespace_revision() const noexcept override {
+        return inner_.current_namespace_revision();
+    }
+    MetadataRecord record() override {
+        return inner_.record();
+    }
+    Page<std::pair<std::string, FsEntry>, std::string>
+    entries(const MetadataSnapshotView& view, Cursor<std::string> from, Budget& budget) override {
+        return inner_.entries(view, std::move(from), budget);
+    }
+    std::optional<MetadataSnapshotView> release_head() const override {
+        return inner_.release_head();
+    }
+    MetadataClusterStatus status() const noexcept override {
+        auto out = inner_.status();
+        out.observed_unix_ms = std::max<uint64_t>(out.observed_unix_ms, 1);
+        out.availability = MetadataAvailability::read_only;
+        out.write_available = false;
+        return out;
+    }
+    MetadataRecord mutate_delta(const std::function<void(MetadataSnapshot&, MetadataDelta&)>&,
+                                size_t = 8, std::optional<MetadataMutationIdentity> = {}) override {
+        throw std::runtime_error("cluster metadata is not writable");
+    }
+    bool resolve_conflict(const std::string&, std::string_view) override {
+        throw std::runtime_error("cluster metadata is not writable");
+    }
+    uint64_t conflicts_superseded() const noexcept override {
+        return inner_.conflicts_superseded();
+    }
+    uint64_t conflicts_resolved() const noexcept override {
+        return inner_.conflicts_resolved();
+    }
+    MetadataMutationTiming mutation_timing() const noexcept override {
+        return inner_.mutation_timing();
+    }
+    MetadataHeadStanding head_standing() const noexcept override {
+        return inner_.head_standing();
+    }
+    std::optional<std::optional<ObjectId>>
+    common_ancestor_catalogue_root(const Hash256& left, const Hash256& right) const override {
+        return inner_.common_ancestor_catalogue_root(left, right);
+    }
+};
+
+// A torrent_intent message's payload.
+Bytes intent_payload(const std::string& id, std::string_view desired, uint64_t changed_unix_ms) {
+    Json::Object body;
+    body["job_id"] = id;
+    body["desired"] = std::string(desired);
+    body["changed_unix_ms"] = changed_unix_ms;
+    const auto text = Json(std::move(body)).dump();
+    return Bytes(text.begin(), text.end());
+}
+
+Json reply_json(const Bytes& reply) {
+    return Json::parse(std::string(reply.begin(), reply.end()));
+}
+
+// The coordinator's intent journal, or none when it was never written.
+std::optional<Json> read_intent_journal(const std::filesystem::path& state_path) {
+    std::ifstream in(state_path / "torrent" / "intents.json", std::ios::binary);
+    if (!in)
+        return std::nullopt;
+    std::ostringstream text;
+    text << in.rdbuf();
+    return Json::parse(text.str());
+}
+
+// A request this cluster's metadata records as downloading on `owner`.
+TorrentRequest claimed_request(char tag, const NodeId& owner) {
+    TorrentRequest request;
+    request.id = std::string(32, tag);
+    request.info_hash = std::string(40, tag);
+    request.source = "magnet:?xt=urn:btih:" + request.info_hash;
+    request.created_unix_ms = 1;
+    request.desired_changed_unix_ms = 1;
+    request.claim = TorrentClaim{owner, 1, 1};
+    request.phase = TorrentPhase::downloading;
+    request.phase_epoch = 1;
+    request.progress_unix_ms = 1;
+    return request;
+}
+
+void record_request(MetadataView& metadata, const TorrentRequest& request) {
+    metadata.mutate_delta([&](MetadataSnapshot& snapshot, MetadataDelta& delta) {
+        snapshot.torrent_requests[request.id] = request;
+        delta.upsert_torrent_requests[request.id] = request;
+    });
+}
+
+} // namespace
+
+MACHA_TEST("hydration_catalogue",
+           test_an_owner_applies_an_intent_while_metadata_is_unwritable_and_journals_it) {
+    // While metadata cannot be written, an action on a job this node owns is
+    // applied to the local job at once and journalled, and the node's own
+    // passes keep to the journal over the older metadata. An older intent
+    // changes neither the journal nor the job, though an older cancel still
+    // wins. One that names no job here, or that cannot be read, is refused
+    // and journals nothing. After a restart the journal is read back, and the
+    // first pass with metadata writable publishes it, keeps the job as it
+    // asked, and empties the journal.
+    TestNode fixture("torrent-intent-owner");
+    fixture.prepare();
+    fixture.start();
+    const auto self = fixture.node().node_id();
+    const auto state_path = fixture.config().state_path;
+
+    CatalogueHintQueue hints(state_path / "catalogue-hints");
+    IngestConfig ingest_config;
+    ingest_config.enabled = true;
+    ingest_config.staging_path = fixture.path() / "staging";
+    IngestManager ingest(fixture.node(), fixture.filesystem(), hints, ingest_config);
+    SubsystemRegistry registry;
+    ClusterJobView cluster_jobs(fixture.node(), ingest, registry);
+    auto torrents = std::make_shared<TableTorrentService>();
+    registry.publish_torrent(torrents);
+
+    const auto owned = claimed_request('d', self);
+    const auto& id = owned.id;
+    record_request(fixture.metadata(), owned);
+    (void)torrents->adopt(id, owned.source, false);
+    REQUIRE(torrents->job(id)->state == TorrentJobState::downloading);
+
+    uint64_t paused_at = 0;
+    {
+        UnwritableMetadata unwritable(fixture.metadata());
+        TorrentCoordinator stranded(fixture.node(), unwritable, registry, cluster_jobs, state_path);
+
+        // Applied here at once, shown as asked, journalled; metadata is untouched.
+        const auto paused = stranded.act(id, "pause");
+        REQUIRE(paused.status == 202);
+        REQUIRE(paused.request.has_value());
+        CHECK(paused.request->desired == TorrentDesired::paused);
+        paused_at = paused.request->desired_changed_unix_ms;
+        CHECK(paused_at > owned.desired_changed_unix_ms);
+        CHECK(torrents->job(id)->state == TorrentJobState::paused);
+        CHECK(stranded.request(id)->desired == TorrentDesired::active);
+        {
+            const auto journal = read_intent_journal(state_path);
+            REQUIRE(journal.has_value());
+            const auto* entry = journal->find(id);
+            REQUIRE(entry != nullptr);
+            CHECK(entry->find("desired")->asString() == "paused");
+            CHECK(entry->find("changed_unix_ms")->asUInt64() == paused_at);
+        }
+
+        // The node's own pass follows the journal, not the older metadata.
+        stranded.pass_now();
+        CHECK(torrents->job(id)->state == TorrentJobState::paused);
+
+        // An intent older than the journalled one changes neither.
+        {
+            const auto payload = intent_payload(id, "active", paused_at - 1);
+            CHECK(reply_json(stranded.handle_intent(payload)).find("applied")->asBool());
+        }
+        CHECK(torrents->job(id)->state == TorrentJobState::paused);
+        CHECK(read_intent_journal(state_path)->find(id)->find("desired")->asString() == "paused");
+        stranded.pass_now();
+        CHECK(torrents->job(id)->state == TorrentJobState::paused);
+
+        // Refused: no such job here, a desired state that is not one, a
+        // payload missing its time, and one that is not JSON.
+        const auto before = read_intent_journal(state_path)->dump();
+        const auto bytes_of = [](std::string_view text) { return Bytes(text.begin(), text.end()); };
+        for (const auto& payload :
+             {intent_payload("no-such-job", "paused", paused_at + 1),
+              intent_payload(id, "stopped", paused_at + 1),
+              bytes_of(R"({"job_id":")" + id + R"(","desired":"paused"})"), bytes_of("not json")}) {
+            const auto reply = reply_json(stranded.handle_intent(payload));
+            CHECK(!reply.find("applied")->asBool());
+        }
+        CHECK(read_intent_journal(state_path)->dump() == before);
+        CHECK(torrents->job(id)->state == TorrentJobState::paused);
+    }
+
+    // Restarted with metadata writable: the journal is read back and published.
+    TorrentCoordinator restarted(fixture.node(), fixture.metadata(), registry, cluster_jobs,
+                                 state_path);
+    REQUIRE(restarted.request(id)->desired == TorrentDesired::active);
+    restarted.pass_now();
+    {
+        const auto published = restarted.request(id);
+        REQUIRE(published.has_value());
+        CHECK(published->desired == TorrentDesired::paused);
+        CHECK(published->desired_changed_unix_ms == paused_at);
+        CHECK(published->desired_changed_by == self);
+    }
+    CHECK(read_intent_journal(state_path)->asObject().empty());
+    // The publishing pass keeps the job as the intent asked.
+    CHECK(torrents->job(id)->state == TorrentJobState::paused);
+    restarted.pass_now();
+    CHECK(torrents->job(id)->state == TorrentJobState::paused);
+
+    // A cancel older than the journalled pause still replaces it: cancel is
+    // final. Published, the request ends cancelled.
+    {
+        const auto newer = unix_ms() + 60'000;
+        const auto pause = intent_payload(id, "paused", newer);
+        REQUIRE(reply_json(restarted.handle_intent(pause)).find("applied")->asBool());
+        const auto cancel = intent_payload(id, "cancelled", 2);
+        REQUIRE(reply_json(restarted.handle_intent(cancel)).find("applied")->asBool());
+    }
+    CHECK(torrents->job(id)->state == TorrentJobState::cancelled);
+    {
+        const auto journal = read_intent_journal(state_path);
+        REQUIRE(journal.has_value());
+        CHECK(journal->find(id)->find("desired")->asString() == "cancelled");
+        CHECK(journal->find(id)->find("changed_unix_ms")->asUInt64() == 2);
+    }
+    restarted.pass_now();
+    {
+        const auto cancelled = restarted.request(id);
+        REQUIRE(cancelled.has_value());
+        CHECK(cancelled->desired == TorrentDesired::cancelled);
+        CHECK(cancelled->phase == TorrentPhase::cancelled);
+    }
+    CHECK(read_intent_journal(state_path)->asObject().empty());
+    registry.withdraw_torrent(torrents.get());
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_an_intent_for_another_nodes_job_goes_to_its_owner_and_a_peer_resolves_a_torrent) {
+    // While metadata cannot be written, an action on a job another node owns
+    // is sent to that owner as a torrent_intent and answered as the owner
+    // took it; this node journals nothing. An owner that refuses, or that is
+    // not a member, is unreachable; an unclaimed job has no one to apply it.
+    // A search result's .torrent, with no torrent service here, is resolved by
+    // a torrent-capable peer, and the add records what the peer read; the
+    // peer's error is the refusal's message when it cannot.
+    TestNode fixture("torrent-intent-remote");
+    fixture.prepare();
+    fixture.start();
+    const auto state_path = fixture.config().state_path;
+
+    CatalogueHintQueue hints(state_path / "catalogue-hints");
+    IngestConfig ingest_config;
+    ingest_config.enabled = true;
+    ingest_config.staging_path = fixture.path() / "staging";
+    IngestManager ingest(fixture.node(), fixture.filesystem(), hints, ingest_config);
+    SubsystemRegistry registry; // no torrent service on this node
+    ClusterJobView cluster_jobs(fixture.node(), ingest, registry);
+
+    const std::string resolved_hash(40, '7');
+    std::mutex peer_mutex;
+    std::vector<Json> intents_seen;
+    std::vector<Json> actions_seen;
+    bool apply_intents = true;
+    bool resolve_torrents = true;
+    StandInPeer owner(fixture.path(), fixture.keyfile(), "torrent-owner",
+                      {.bootstrap = {{"127.0.0.1", fixture.config().port}}});
+    const auto json_message = [](MessageType type, Json body) {
+        const auto text = body.dump();
+        return RpcMessage{type, Bytes(text.begin(), text.end())};
+    };
+    owner.routes.bind(
+        MessageType::get_torrent_jobs, [&](const NodeInfo&, FrameType, const RpcMessage&) {
+            Json::Object node;
+            node["accepting"] = true;
+            Json::Object body;
+            body["jobs"] = Json::Array{};
+            body["node"] = std::move(node);
+            return json_message(MessageType::torrent_jobs_reply, Json(std::move(body)));
+        });
+    owner.routes.bind(
+        MessageType::torrent_intent, [&](const NodeInfo&, FrameType, const RpcMessage& request) {
+            std::lock_guard lock(peer_mutex);
+            intents_seen.push_back(reply_json(request.payload));
+            Json::Object body;
+            body["applied"] = apply_intents;
+            return json_message(MessageType::torrent_intent_reply, Json(std::move(body)));
+        });
+    const auto resolve_answer = [&] {
+        Json::Object body;
+        body["resolved"] = resolve_torrents;
+        if (resolve_torrents) {
+            body["magnet"] = "magnet:?xt=urn:btih:" + resolved_hash + "&dn=Resolved";
+            body["name"] = std::string("Resolved Film");
+        } else {
+            body["error"] = std::string("the indexer refused the download");
+        }
+        return Json(std::move(body));
+    };
+    owner.routes.bind(MessageType::torrent_job_action, [&](const NodeInfo&, FrameType,
+                                                           const RpcMessage& request) {
+        std::lock_guard lock(peer_mutex);
+        actions_seen.push_back(reply_json(request.payload));
+        return json_message(MessageType::torrent_job_action_reply, resolve_answer());
+    });
+    owner.start();
+    REQUIRE(wait_until([&] { return active_on(fixture.node(), owner.id()); }, 15s));
+    const auto intents_count = [&] {
+        std::lock_guard lock(peer_mutex);
+        return intents_seen.size();
+    };
+
+    // The owner's intent travels to it.
+    {
+        UnwritableMetadata unwritable(fixture.metadata());
+        TorrentCoordinator coordinator(fixture.node(), unwritable, registry, cluster_jobs,
+                                       state_path);
+        const auto remote = claimed_request('a', owner.id());
+        const auto gone = claimed_request('b', random_node_id()); // never a member
+        auto unclaimed = claimed_request('c', owner.id());
+        unclaimed.claim.reset();
+        unclaimed.phase = TorrentPhase::awaiting_node;
+        unclaimed.phase_epoch = 0;
+        record_request(fixture.metadata(), remote);
+        record_request(fixture.metadata(), gone);
+        record_request(fixture.metadata(), unclaimed);
+
+        const auto paused = coordinator.act(remote.id, "pause");
+        REQUIRE(paused.status == 202);
+        REQUIRE(paused.request.has_value());
+        CHECK(paused.request->desired == TorrentDesired::paused);
+        {
+            std::lock_guard lock(peer_mutex);
+            REQUIRE(intents_seen.size() == 1);
+            const auto& sent = intents_seen.front();
+            CHECK(sent.find("job_id")->asString() == remote.id);
+            CHECK(sent.find("desired")->asString() == "paused");
+            CHECK(sent.find("changed_unix_ms")->asUInt64() ==
+                  paused.request->desired_changed_unix_ms);
+        }
+        CHECK(coordinator.request(remote.id)->desired == TorrentDesired::active);
+        CHECK(!read_intent_journal(state_path).has_value());
+
+        // The owner does not take it.
+        {
+            std::lock_guard lock(peer_mutex);
+            apply_intents = false;
+        }
+        const auto refused = coordinator.act(remote.id, "cancel");
+        CHECK(refused.status == 503);
+        CHECK(refused.code == "node_unreachable");
+        CHECK(intents_count() == 2);
+
+        // An owner that is not a member is not called.
+        const auto absent = coordinator.act(gone.id, "pause");
+        CHECK(absent.status == 503);
+        CHECK(absent.code == "node_unreachable");
+        CHECK(intents_count() == 2);
+
+        // Nobody holds an unclaimed job, so nothing can apply the action.
+        const auto nobody = coordinator.act(unclaimed.id, "cancel");
+        CHECK(nobody.status == 503);
+        CHECK(nobody.code == "metadata_unavailable");
+        CHECK(intents_count() == 2);
+        CHECK(!read_intent_journal(state_path).has_value());
+    }
+
+    // A search result's .torrent is resolved by the capable peer.
+    cluster_jobs.refresh_now();
+    {
+        const auto nodes = cluster_jobs.torrent_nodes();
+        REQUIRE(nodes.size() == 1);
+        CHECK(nodes.front().node_id == owner.id());
+        CHECK(nodes.front().reachable);
+        CHECK(!nodes.front().local);
+    }
+    TorrentCoordinator coordinator(fixture.node(), fixture.metadata(), registry, cluster_jobs,
+                                   state_path);
+    const std::string torrent_url = "https://indexer.example.net/download/7.torrent";
+    {
+        const auto added = coordinator.add(torrent_url, true, std::nullopt, std::nullopt);
+        REQUIRE(added.status == 202);
+        REQUIRE(added.request.has_value());
+        CHECK(added.request->info_hash == resolved_hash);
+        CHECK(added.request->name == "Resolved Film");
+        CHECK(added.request->source.starts_with("magnet:?xt=urn"));
+        CHECK(coordinator.request(added.request->id).has_value());
+        std::lock_guard lock(peer_mutex);
+        REQUIRE(actions_seen.size() == 1);
+        const auto& asked = actions_seen.front();
+        CHECK(asked.find("action")->asString() == "resolve");
+        CHECK(asked.find("uri")->asString() == torrent_url);
+        CHECK(asked.find("search_result")->asBool());
+    }
+    {
+        std::lock_guard lock(peer_mutex);
+        resolve_torrents = false;
+    }
+    {
+        const auto refused = coordinator.add("https://indexer.example.net/download/8.torrent", true,
+                                             std::nullopt, std::nullopt);
+        CHECK(refused.status == 409);
+        CHECK(refused.code == "placement_failed");
+        CHECK(refused.reason == "add_failed");
+        CHECK(refused.message == "the indexer refused the download");
+        CHECK(coordinator.requests().size() == 4); // the three above and the resolved add
+    }
+}
+
 // Only meaningful in a build that produced the plugin: without libtorrent
 // there is no download engine to load, and the capability is absent by
 // design rather than differently compiled.
@@ -3026,7 +3650,6 @@ MACHA_TEST("hydration_catalogue",
     SubsystemContext context;
     context.config = &plugin_config;
     context.node = &fixture.node();
-    context.data_resources = &fixture.node().resources.data;
     context.retained_memory = &fixture.node().resources.memory;
     context.routes = &fixture.node().routes;
     context.local_state = &fixture.node().local_state();
@@ -3158,7 +3781,7 @@ MACHA_TEST("hydration_catalogue",
         CHECK(holding == 1);
         REQUIRE(torrents.cancel(first.job_id));
         CHECK(torrents.place(magnet, false).reason == "torrent_already_added");
-        REQUIRE(torrents.clear(first.job_id));
+        REQUIRE(torrents.clear(first.job_id, ClearSource::as_configured));
         const auto replaced = torrents.place(magnet, false);
         CHECK(replaced.placed);
         CHECK(replaced.job_id != first.job_id);
@@ -3246,7 +3869,10 @@ PublishedSource make_published_source(const std::filesystem::path& root, uint64_
         const std::span<const uint8_t> slice(bytes.data() + offset, static_cast<size_t>(length));
         ObjectId id;
         if (store_them) {
-            id = fs.store().put(slice, FrameType::loader);
+            id = object_id(slice);
+            dagda::store::WriteOptions options;
+            options.ack_level = dagda::store::Durability::persisted;
+            REQUIRE(fs.context().objects().write(id, slice, options).holders() > 0);
         } else {
             // A different object of the same length, never stored.
             Bytes other(slice.begin(), slice.end());
@@ -3372,8 +3998,8 @@ MACHA_TEST("hydration_catalogue", test_ingest_plans_destinations_and_imports_fil
     auto& fs = node.filesystem();
     node.mkdir("/Movies");
     node.mkdir("/Movies/The Lunarian (2015)");
-    fs.create_file("/Movies/The Lunarian (2015)/The.Lunarian.2015.EXTENDED.1080p.mkv", 0644, getuid(),
-                   getgid());
+    fs.create_file("/Movies/The Lunarian (2015)/The.Lunarian.2015.EXTENDED.1080p.mkv", 0644,
+                   getuid(), getgid());
 
     const auto external = node.path() / "external-import";
     const auto media = write_host_file(external / "Queue Test Movie 2024.mkv", pattern(512 * 1024));
@@ -3408,6 +4034,7 @@ MACHA_TEST("hydration_catalogue", test_ingest_plans_destinations_and_imports_fil
 
     // Copied, the job waits on the catalogue; the hint's outcome completes it.
     {
+        const auto revision = node.hints().revision();
         const auto id = ingest.submit_path(external);
         REQUIRE(wait_until(
             [&] {
@@ -3415,6 +4042,8 @@ MACHA_TEST("hydration_catalogue", test_ingest_plans_destinations_and_imports_fil
                 return job && job->state == IngestJobState::cataloguing;
             },
             10s));
+        // Each file's hint is submitted once, as it lands; the job's end submits none again.
+        CHECK(node.hints().revision() == revision + 1);
         const auto summary = node.hints().summary("ingest", id);
         REQUIRE(summary.total == 1);
         REQUIRE(summary.pending == 1);
@@ -3689,6 +4318,311 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_are_paused_resumed_and_cance
     CHECK(!done.files[cancelled].completed);
     CHECK(absent(node.filesystem(), done.files[cancelled].destination_path));
     CHECK(absent(node.filesystem(), done.files[cancelled].temporary_path));
+    ingest.stop();
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_the_file_routes_of_an_ingest_job_answer_each_action_and_each_refusal) {
+    // A paused job of three files (one copied, one to copy, one failed) is
+    // restored from its state file with no worker running, so nothing moves
+    // under the routes. Each file action answers 200 with the job; an action
+    // the file's state does not allow is 409 invalid_state; a file or job
+    // that is not there is 404 not_found, and so is an index or action that
+    // is not one.
+    TestNode fixture("ingest-file-routes");
+    fixture.prepare();
+    const auto state_path = fixture.config().state_path;
+    const std::string id = "ingest-file-routes";
+    {
+        const auto file = [](const std::string& name, bool completed,
+                             const std::string& error_code = {}) {
+            Json::Object out;
+            out["source_path"] = "/import/" + name;
+            out["destination_path"] = "/Movies/" + name;
+            out["temporary_path"] = std::string();
+            out["size"] = static_cast<uint64_t>(4096);
+            out["copied"] = static_cast<uint64_t>(completed ? 4096 : 0);
+            out["completed"] = completed;
+            out["skipped"] = false;
+            out["catalogue_candidate"] = true;
+            if (!error_code.empty()) {
+                out["error_code"] = error_code;
+                out["error"] = "the source changed while it was copied";
+            }
+            return Json(std::move(out));
+        };
+        Json::Object job;
+        job["id"] = id;
+        job["source_type"] = "filesystem";
+        job["display_name"] = "Three Files";
+        job["source_path"] = "/import";
+        job["state"] = "paused";
+        job["bytes_total"] = static_cast<uint64_t>(3 * 4096);
+        job["bytes_completed"] = static_cast<uint64_t>(4096);
+        job["files_total"] = static_cast<uint64_t>(3);
+        job["files_completed"] = static_cast<uint64_t>(1);
+        job["files_failed"] = static_cast<uint64_t>(1);
+        job["created_unix_ms"] = static_cast<uint64_t>(1);
+        job["updated_unix_ms"] = static_cast<uint64_t>(2);
+        job["files"] =
+            Json::Array{file("Copied Movie 2001.mkv", true), file("Waiting Movie 2002.mkv", false),
+                        file("Failed Movie 2003.mkv", false, "source_changed")};
+        Json::Object root;
+        root["version"] = static_cast<uint64_t>(2);
+        root["jobs"] = Json::Array{Json(std::move(job))};
+        std::filesystem::create_directories(state_path / "ingest");
+        std::ofstream out(state_path / "ingest" / "jobs.json", std::ios::binary | std::ios::trunc);
+        out << Json(std::move(root)).dump();
+        REQUIRE(out.good());
+    }
+    fixture.start();
+    const auto self = to_string(fixture.node().node_id());
+
+    CatalogueHintQueue hints(state_path / "catalogue-hints");
+    IngestConfig ingest_config;
+    ingest_config.enabled = true;
+    ingest_config.staging_path = fixture.path() / "staging";
+    IngestManager ingest(fixture.node(), fixture.filesystem(), hints, ingest_config);
+    REQUIRE(ingest.job(id).has_value());
+    TorrentConfig torrent_config;
+    TorrentSearchManager search(torrent_config);
+    SubsystemRegistry registry;
+    ClusterJobView cluster_jobs(fixture.node(), ingest, registry);
+    TorrentCoordinator coordinator(fixture.node(), fixture.metadata(), registry, cluster_jobs,
+                                   state_path);
+    AcquisitionApi acquisition(ingest, registry, search, cluster_jobs, coordinator);
+    const auto post = [&](const std::string& rest) {
+        HttpRequest request;
+        request.method = "POST";
+        request.path = "/api/v1/ingest/jobs/" + rest;
+        return acquisition.handle(request);
+    };
+    const auto code_of = [](const HttpResponse& response) {
+        const auto body = api_body(response);
+        CHECK(body.find("status")->asString() == body.find("error")->find("code")->asString());
+        CHECK(!body.find("error")->find("message")->asString().empty());
+        return body.find("error")->find("code")->asString();
+    };
+    // A file's state as the job's own route shows it.
+    const auto file_state = [&](size_t index) {
+        HttpRequest request;
+        request.method = "GET";
+        request.path = "/api/v1/ingest/jobs/" + id;
+        const auto detail = acquisition.handle(request);
+        REQUIRE(detail.status == 200);
+        return api_body(detail).find("files")->asArray().at(index).find("state")->asString();
+    };
+    const auto job_route = [&](const std::string& tail) { return id + "/files/" + tail; };
+
+    // Paused: the answer is the job as it now stands, without its files, and
+    // named by the node that owns it.
+    {
+        const auto paused = post(job_route("1/pause"));
+        REQUIRE(paused.status == 200);
+        const auto body = api_body(paused);
+        CHECK(body.find("id")->asString() == id);
+        CHECK(body.find("node_id")->asString() == self);
+        CHECK(body.find("state")->asString() == "paused");
+        CHECK(body.find("files") == nullptr);
+        CHECK(file_state(1) == "paused");
+    }
+    // A second pause, and a resume of a file that is not paused, change nothing.
+    {
+        const auto again = post(job_route("1/pause"));
+        CHECK(again.status == 409);
+        CHECK(code_of(again) == "invalid_state");
+    }
+    REQUIRE(post(job_route("1/resume")).status == 200);
+    CHECK(file_state(1) == "queued");
+    {
+        const auto again = post(job_route("1/resume"));
+        CHECK(again.status == 409);
+        CHECK(code_of(again) == "invalid_state");
+    }
+
+    // A copied file takes no action.
+    for (const auto* action : {"pause", "resume", "cancel"}) {
+        const auto refused = post(job_route(std::string("0/") + action));
+        CHECK(refused.status == 409);
+        CHECK(code_of(refused) == "invalid_state");
+    }
+    CHECK(file_state(0) == "completed");
+
+    // A failed file stays failed: pause and resume are refused, cancel leaves
+    // it out.
+    for (const auto* action : {"pause", "resume"}) {
+        const auto refused = post(job_route(std::string("2/") + action));
+        CHECK(refused.status == 409);
+        CHECK(code_of(refused) == "invalid_state");
+    }
+    CHECK(file_state(2) == "failed");
+    REQUIRE(post(job_route("2/cancel")).status == 200);
+    CHECK(file_state(2) == "cancelled");
+
+    // Cancelled once; a second cancel is refused.
+    REQUIRE(post(job_route("1/cancel")).status == 200);
+    CHECK(file_state(1) == "cancelled");
+    {
+        const auto again = post(job_route("1/cancel"));
+        CHECK(again.status == 409);
+        CHECK(code_of(again) == "invalid_state");
+    }
+
+    // No file at the index, and no such job.
+    {
+        const auto missing_file = post(job_route("3/pause"));
+        CHECK(missing_file.status == 404);
+        CHECK(code_of(missing_file) == "not_found");
+        const auto missing_job = post("no-such-job/files/0/pause");
+        CHECK(missing_job.status == 404);
+        CHECK(code_of(missing_job) == "not_found");
+    }
+
+    // An index that is not a number, an action that is not one of the three,
+    // or a route with a part missing or added: not found, and nothing changed.
+    const auto before = *ingest.job(id);
+    for (const auto* tail : {"0/stop", "0/clear", "x/pause", "-1/pause", "/pause", "1", "1/",
+                             "1/pause/now", "99999999999999999999999/pause"}) {
+        const auto refused = post(job_route(tail));
+        CHECK(refused.status == 404);
+        CHECK(code_of(refused) == "not_found");
+    }
+    const auto after = *ingest.job(id);
+    CHECK(after.updated_unix_ms == before.updated_unix_ms);
+    for (size_t index = 0; index < after.files.size(); ++index)
+        CHECK(after.files[index].control == before.files[index].control);
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_a_cataloguing_job_whose_hints_were_lost_submits_them_again_in_one_write) {
+    // Two jobs are restored in the cataloguing state. One has no hint left in
+    // the queue: its copied catalogue candidates with a destination are
+    // submitted again in one queue write, and media information is asked for
+    // each; a sidecar, a failed file and a file with no destination are left
+    // out. The second's hint is still queued, so it submits nothing. A third,
+    // with nothing to catalogue, submits nothing and completes. Later polls
+    // submit nothing more, and the first two wait on the catalogue.
+    CatalogueNode node("ingest-lost-hints");
+    const auto state_path = node.config().state_path;
+    const std::string lost = "ingest-hints-lost";
+    const std::string waiting = "ingest-hints-waiting";
+    const std::string nothing = "ingest-hints-none";
+    const std::string first = "/Movies/First Movie (2001).mkv";
+    const std::string sidecar = "/Movies/First Movie (2001).en.srt";
+    const std::string second = "/Movies/Second Movie (2002).mkv";
+    const std::string failed = "/Movies/Failed Movie (2003).mkv";
+    const std::string queued = "/Movies/Queued Movie (2004).mkv";
+    // The first two jobs' destinations are in the namespace, so a media
+    // request for any of them would be queued.
+    node.mkdir("/Movies");
+    const std::array destinations{first, sidecar, second, failed, queued};
+    for (size_t index = 0; index < destinations.size(); ++index)
+        (void)node.write(destinations[index],
+                         pattern(4096 + index, static_cast<uint8_t>(index + 1)));
+    {
+        const auto file = [](const std::string& destination, bool completed, bool candidate,
+                             const std::string& error_code = {}) {
+            Json::Object out;
+            out["source_path"] = "/import" + (destination.empty() ? "/Unplaced.mkv" : destination);
+            out["destination_path"] = destination;
+            out["size"] = static_cast<uint64_t>(4096);
+            out["copied"] = static_cast<uint64_t>(completed ? 4096 : 0);
+            out["completed"] = completed;
+            out["skipped"] = false;
+            out["catalogue_candidate"] = candidate;
+            if (!error_code.empty()) {
+                out["error_code"] = error_code;
+                out["error"] = "the source changed while it was copied";
+            }
+            return Json(std::move(out));
+        };
+        const auto job = [](const std::string& id, Json::Array files, uint64_t completed,
+                            uint64_t failures) {
+            Json::Object out;
+            out["id"] = id;
+            out["source_type"] = "filesystem";
+            out["display_name"] = id;
+            out["source_path"] = "/import";
+            out["state"] = "cataloguing";
+            out["files_total"] = static_cast<uint64_t>(files.size());
+            out["files_completed"] = completed;
+            out["files_failed"] = failures;
+            out["created_unix_ms"] = static_cast<uint64_t>(1);
+            out["updated_unix_ms"] = static_cast<uint64_t>(2);
+            out["files"] = std::move(files);
+            return Json(std::move(out));
+        };
+        Json::Object root;
+        root["version"] = static_cast<uint64_t>(2);
+        root["jobs"] = Json::Array{
+            job(lost,
+                Json::Array{file(first, true, true), file(sidecar, true, false),
+                            file(second, true, true), file(failed, false, true, "source_changed"),
+                            file({}, true, true)},
+                4, 1),
+            job(waiting, Json::Array{file(queued, true, true)}, 1, 0),
+            job(nothing, Json::Array{file("/Movies/Notes.txt", true, false)}, 1, 0)};
+        std::filesystem::create_directories(state_path / "ingest");
+        std::ofstream out(state_path / "ingest" / "jobs.json", std::ios::binary | std::ios::trunc);
+        out << Json(std::move(root)).dump();
+        REQUIRE(out.good());
+    }
+    (void)node.hints().submit(queued, "ingest", waiting, CatalogueHintPriority::ingest);
+    const auto revision = node.hints().revision();
+
+    // No engine and never started: requests only queue, which is what is read.
+    MediaInformationService media(node.filesystem(), node.catalogue(), nullptr, state_path);
+    IngestConfig config;
+    config.enabled = true;
+    config.staging_path = node.path() / "staging";
+    IngestManager ingest(node.node(), node.filesystem(), node.hints(), config, &media);
+    REQUIRE(ingest.job(lost)->state == IngestJobState::cataloguing);
+    REQUIRE(ingest.job(waiting)->state == IngestJobState::cataloguing);
+    REQUIRE(ingest.job(nothing)->state == IngestJobState::cataloguing);
+    CHECK(node.hints().revision() == revision); // restoring the state submits nothing
+    ingest.start();
+
+    // Each job records its catalogue counts once its hints are back.
+    REQUIRE(wait_until(
+        [&] {
+            const auto a = ingest.job(lost);
+            const auto b = ingest.job(waiting);
+            const auto c = ingest.job(nothing);
+            return a && a->catalogue_total == 2 && b && b->catalogue_total == 1 && c &&
+                   c->state == IngestJobState::completed;
+        },
+        10s));
+    CHECK(node.hints().revision() == revision + 1);
+    CHECK(node.hints().summary("ingest", nothing).total == 0);
+    const auto paths_of = [](const std::vector<CatalogueHint>& hints) {
+        std::set<std::string> out;
+        for (const auto& hint : hints)
+            out.insert(hint.path);
+        return out;
+    };
+    const std::set<std::string> resubmitted{first, second};
+    {
+        const auto summary = node.hints().summary("ingest", lost);
+        CHECK(summary.total == 2);
+        CHECK(summary.pending == 2);
+        CHECK(paths_of(summary.hints) == resubmitted);
+        const auto still = node.hints().summary("ingest", waiting);
+        CHECK(still.total == 1);
+        CHECK(paths_of(still.hints) == std::set<std::string>{queued});
+        CHECK(paths_of(media.hints().list()) == resubmitted);
+    }
+
+    // Three more polls of the catalogue loop (every 500 ms while a job waits):
+    // nothing is submitted again, and the first two still wait on the catalogue.
+    std::this_thread::sleep_for(1500ms);
+    CHECK(node.hints().revision() == revision + 1);
+    CHECK(paths_of(media.hints().list()) == resubmitted);
+    for (const auto& id : {lost, waiting}) {
+        const auto job = ingest.job(id);
+        REQUIRE(job.has_value());
+        CHECK(job->state == IngestJobState::cataloguing);
+        CHECK(job->catalogue_pending == job->catalogue_total);
+    }
     ingest.stop();
 }
 
@@ -3970,10 +4904,11 @@ MACHA_TEST("hydration_catalogue", test_a_files_actions_work_on_a_failed_job) {
 }
 
 MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_series) {
-    // A file in an extras folder of a title that has episodes goes under that
-    // series, keeping its folders below the title, and is not sent to the
-    // catalogue as a movie. A film's extras, and a title with no episodes, are
-    // not this rule's.
+    // A file in an extras folder goes under its title, keeping its folders
+    // below the title, and is never sent to the catalogue as a film of its own:
+    // under the series whose episodes came with it; else under the film of the
+    // same import in the folder above it; else under a show the library already
+    // has by that folder's name; else under that name read as a film.
     CatalogueNode node("ingest-extras", [](Config& config) {
         config.catalogue.scanner.tv.enabled = true;
         config.catalogue.scanner.tv.roots = {"/TV"};
@@ -3998,13 +4933,23 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_se
     (void)write_host_file(single / "Solo Show S01E01.mkv", pattern(4096, 10));
     (void)write_host_file(single / "Extras/Making Of Solo.mkv", pattern(4096, 11));
 
+    // Extras alone, of shows the library already has: one import of the show's
+    // folder, one of its Extras folder itself.
+    node.mkdir("/TV/Kept Show");
+    node.mkdir("/TV/Rooted Show");
+    const auto kept = node.path() / "Kept Show (2018)";
+    (void)write_host_file(kept / "Extras/Interview.mkv", pattern(4096, 12));
+    const auto rooted = node.path() / "Rooted Show" / "Extras";
+    (void)write_host_file(rooted / "Commentary.mkv", pattern(4096, 13));
+
     IngestConfig config;
     config.enabled = true;
     config.staging_path = node.path() / "staging";
-    config.source_roots = {library, single};
+    config.source_roots = {library, single, kept, rooted};
     IngestManager ingest(node.node(), node.filesystem(), node.hints(), config);
     ingest.start();
-    const auto ids = std::vector{ingest.submit_path(library), ingest.submit_path(single)};
+    const auto ids = std::vector{ingest.submit_path(library), ingest.submit_path(single),
+                                 ingest.submit_path(kept), ingest.submit_path(rooted)};
     REQUIRE(wait_until([&] { return all_imports_copied(ingest, ids); }, 60s));
 
     std::vector<IngestFileProgress> files;
@@ -4043,12 +4988,108 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_series_extras_under_the_se
     CHECK(file_at("Solo Show/Extras/Making Of Solo.mkv").destination_path ==
           solo + "/Extras/Making Of Solo.mkv");
 
-    CHECK(file_at("A Film (2015)/Featurettes/Making Of The Film.mkv")
-              .destination_path.starts_with("/Movies/"));
-    CHECK(file_at("A Film (2015)/Featurettes/Making Of The Film.mkv").catalogue_candidate);
-    CHECK(file_at("Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv")
-              .destination_path.starts_with("/Movies/"));
+    // A film's extras go under the film's own folder.
+    const auto film =
+        std::filesystem::path(file_at("A Film (2015)/A Film (2015).mkv").destination_path)
+            .parent_path()
+            .string();
+    CHECK(film.starts_with("/Movies/"));
+    CHECK(file_at("A Film (2015)/Featurettes/Making Of The Film.mkv").destination_path ==
+          film + "/Featurettes/Making Of The Film.mkv");
+    CHECK(!file_at("A Film (2015)/Featurettes/Making Of The Film.mkv").catalogue_candidate);
+    CHECK(file_at("A Film (2015)/A Film (2015).mkv").catalogue_candidate);
+
+    // A title neither a show nor a film of the import: its name, as a film.
+    CHECK(file_at("Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv").destination_path ==
+          "/Movies/Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv");
+    CHECK(!file_at("Unmatched Set/Disc 1 Extras/Gideon Commercial.mkv").catalogue_candidate);
+
+    // Shows the library has, with no episodes in the import.
+    CHECK(file_at("Kept Show (2018)/Extras/Interview.mkv").destination_path ==
+          "/TV/Kept Show/Extras/Interview.mkv");
+    CHECK(!file_at("Kept Show (2018)/Extras/Interview.mkv").catalogue_candidate);
+    CHECK(file_at("Rooted Show/Extras/Commentary.mkv").destination_path ==
+          "/TV/Rooted Show/Extras/Commentary.mkv");
     ingest.stop();
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_music_release_names_lose_their_decorations) {
+    // What tags and folders add to a release's title.
+    for (const auto& [tagged, release] : std::vector<std::pair<std::string, std::string>>{
+             {"Night Harbour CDM", "Night Harbour"},
+             {"Night Harbour Vinyl", "Night Harbour"},
+             {"Low Tide WEB", "Low Tide"},
+             {"Hold Fast 2004 CDM", "Hold Fast 2004"},
+             {"Radio Sessions [Disc 1] [Live]", "Radio Sessions"},
+             {"The Complete Wireless Series (Disc 2)", "The Complete Wireless Series"},
+             {"Selections - Export (ABCD-123) CD1", "Selections - Export (ABCD-123)"},
+             {"Northlight III [non-remastered]", "Northlight III"},
+             {"Long Road Home (The Collectors Edition)", "Long Road Home"},
+             {"Terms of Release (Some Label Entertainment, 6 12345 67890 1)", "Terms of Release"},
+             {"Lantern Light The Night E.P.", "Lantern Light The Night"},
+             // Left alone: nothing to remove, or nothing would be left.
+             {"Fermata", "Fermata"},
+             {"The Fence", "The Fence"},
+             {"EP", "EP"},
+             {"Disc 1", "Disc 1"},
+         })
+        CHECK(music_album_without_decorations(tagged) == release);
+
+    CHECK(primary_artist_credit("Artist A;Artist B") == "Artist A");
+    CHECK(primary_artist_credit("Northlight featuring Ada Vale") == "Northlight");
+    CHECK(primary_artist_credit("Northlight feat. Ada Vale") == "Northlight");
+    CHECK(primary_artist_credit("Northlight vs. Ada Vale") == "Northlight");
+    CHECK(primary_artist_credit("Northlight") == "Northlight");
+}
+
+MACHA_TEST("hydration_catalogue", test_musicbrainz_finds_a_release_its_tags_decorate) {
+    // The tags carry a release format and a guest credit that MusicBrainz's
+    // title and artist lack.
+    FakeHttpClient http;
+    http.add(
+        "/ws/2/release?", 200, "application/json",
+        R"json({"releases":[{"id":"rel-nh","title":"Night Harbour","score":100,"artist-credit":[{"name":"Northlight feat. Ada Vale","artist":{"id":"artist-n","name":"Northlight"}}]}]})json");
+    http.add(
+        "/ws/2/release/rel-nh", 200, "application/json",
+        R"json({"id":"rel-nh","title":"Night Harbour","date":"2003-01-01","artist-credit":[{"name":"Northlight feat. Ada Vale","artist":{"id":"artist-n","name":"Northlight"}}],"release-group":{"id":"rg-nh"},"media":[{"position":1,"tracks":[{"position":2,"title":"Night Harbour (Northlight mix)","recording":{"id":"rec-2","title":"Night Harbour (Northlight mix)"}}]}]})json");
+    http.add("coverartarchive.org", 404, "application/json", R"({})");
+    CatalogueMusicBrainzConfig config;
+    config.contact = "https://example.test/macha";
+    MusicBrainzProvider provider(http, config, std::make_shared<ProviderGate>(0ms));
+    MediaProbe probe;
+    probe.kind = MediaProbeKind::track;
+    probe.artist = "Northlight featuring Ada Vale";
+    probe.album = "Night Harbour CDM";
+    probe.title = "Night Harbour (Northlight Mix)";
+    probe.track = 2;
+    probe.media_id = "macha:test-nh";
+    const auto match = provider.lookup(probe);
+    REQUIRE(match.has_value());
+    REQUIRE(match->items.size() == 3);
+    CHECK(match->items[1].title == "Night Harbour");
+    CHECK(http.requests_containing("CDM") == 0);
+    CHECK(http.requests_containing("featuring") == 0);
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_an_imports_unknown_album_folder_names_no_album) {
+    // An import files a track whose tags name no album (or artist) under its own
+    // placeholder folders; read back, those name nothing, so the track is looked
+    // up by its recording rather than a release called "Unknown Album".
+    FsEntry entry;
+    entry.size = 4096;
+    const auto candidates =
+        probe_media_candidates("/Music/Northlight/Unknown Album/03 Low Tide.mp3", entry, "/Music");
+    REQUIRE(!candidates.empty());
+    const auto& track = candidates.front().probe;
+    CHECK(track.kind == MediaProbeKind::track);
+    CHECK(track.artist == "Northlight");
+    CHECK(track.album.empty());
+    CHECK(track.title == "Low Tide");
+    const auto anonymous = probe_media_candidates(
+        "/Music/Unknown Artist/Unknown Album/03 Low Tide.mp3", entry, "/Music");
+    REQUIRE(!anonymous.empty());
+    CHECK(anonymous.front().probe.artist.empty());
+    CHECK(anonymous.front().probe.album.empty());
 }
 
 MACHA_TEST("hydration_catalogue", test_a_stop_ends_the_inventory_walk) {
@@ -4256,7 +5297,7 @@ MACHA_TEST("hydration_catalogue", test_ingest_blocks_while_storage_is_unavailabl
     CatalogueNode node("ingest-storage");
     constexpr size_t file_bytes = 512 * 1024;
     const auto roots = make_import_roots(node.path(), 1, file_bytes);
-    auto& data = node.node().local_state().data();
+    auto& data = node.node().store_node().data();
     const auto backend = node.config().storage_backends.front().path;
     auto away = backend;
     away += ".away";
@@ -4369,12 +5410,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_warm_read_defers_remote_refresh
     // genesis while its bootstrap peer has not yet entered active membership.
     n1.start();
     REQUIRE(n1.wait_local_state_ready(10s));
-    DistributedStore store1(n1, n1.local_state(), n1.resources.activity, n1.resources.data,
-                            n1.resources.memory, n1.resources.events);
-    auto metadata1_store = macha::test_support::distributed_store_for(n1);
-    MetadataManager metadata1(n1, n1.local_state(), n1.metadata_server(), *metadata1_store);
-    CatalogueManager catalogue1(n1, n1.local_state(), n1.metadata_server(), store1, metadata1,
-                                n1.ledger());
+    MetadataManager metadata1(n1, n1.local_state(), n1.metadata_server(), n1.store_context());
+    CatalogueManager catalogue1(n1, n1.metadata_server(), n1.store_context(), metadata1);
 
     CatalogueItem first;
     first.id = "test:movie:remote-first";
@@ -4384,12 +5421,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_warm_read_defers_remote_refresh
 
     n2.start();
     REQUIRE(n2.wait_local_state_ready(10s));
-    DistributedStore store2(n2, n2.local_state(), n2.resources.activity, n2.resources.data,
-                            n2.resources.memory, n2.resources.events);
-    auto metadata2_store = macha::test_support::distributed_store_for(n2);
-    MetadataManager metadata2(n2, n2.local_state(), n2.metadata_server(), *metadata2_store);
-    CatalogueManager catalogue2(n2, n2.local_state(), n2.metadata_server(), store2, metadata2,
-                                n2.ledger());
+    MetadataManager metadata2(n2, n2.local_state(), n2.metadata_server(), n2.store_context());
+    CatalogueManager catalogue2(n2, n2.metadata_server(), n2.store_context(), metadata2);
 
     // Cold-load node two from node one's committed catalogue. There is no Service
     // here, so no catalogue maintenance thread can refresh it behind the test.
@@ -4427,7 +5460,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_warm_read_defers_remote_refresh
     // plane owner has already decoded it locally. Repeated getattr therefore
     // leaves MetadataManager's available generation unchanged.
     FileSystem fs2(n2.config(), n2.node_id(), n2.membership(), n2.local_state(),
-                   n2.metadata_server(), store2, metadata2, n2.resources.memory);
+                   n2.metadata_server(), n2.store_context(), n2.store_node().references(),
+                   metadata2, n2.resources.memory);
     FuseConfig fuse_config;
     fuse_config.commit_workers = 1;
     auto frontend = make_fuse_frontend(fs2, n2.resources.memory, fuse_config);
@@ -4517,15 +5551,13 @@ MACHA_TEST("hydration_catalogue", test_metadata_decoded_cache_ttl_recovers_misse
     // than turning that expected bootstrap state into an unhandled test failure.
     n1.start();
     REQUIRE(n1.wait_local_state_ready(10s));
-    auto metadata1_store = macha::test_support::distributed_store_for(n1);
-    MetadataManager metadata1(n1, n1.local_state(), n1.metadata_server(), *metadata1_store);
+    MetadataManager metadata1(n1, n1.local_state(), n1.metadata_server(), n1.store_context());
     const auto initial1 = metadata1.snapshot_view();
     n2.start();
     REQUIRE(n2.wait_local_state_ready(10s));
     // Node two's decoded cache lives by a clock the test steps.
     SteppedTime time;
-    auto metadata2_store = macha::test_support::distributed_store_for(n2);
-    MetadataManager metadata2(n2, n2.local_state(), n2.metadata_server(), *metadata2_store, {},
+    MetadataManager metadata2(n2, n2.local_state(), n2.metadata_server(), n2.store_context(), {},
                               time);
 
     std::optional<MetadataSnapshotView> initial2;
@@ -4937,11 +5969,10 @@ MACHA_TEST("hydration_catalogue",
                                 "Catalogue Still Loads");
         const auto artwork = node.catalogue().put_artwork(
             item.id, "poster", "image/jpeg", Bytes{0x01, 0x02, 0x03, 0x04}, item.revision);
-        REQUIRE(node.node().local_store().remove(artwork.id));
-        REQUIRE(!node.node().local_store().has(artwork.id));
-        CatalogueManager reloaded(node.node(), node.node().local_state(),
-                                  node.node().metadata_server(), node.store(), node.metadata(),
-                                  node.node().ledger());
+        REQUIRE(node.node().store_node().data().remove(artwork.id));
+        REQUIRE(!node.node().store_node().data().has(artwork.id));
+        CatalogueManager reloaded(node.node(), node.node().metadata_server(),
+                                  node.node().store_context(), node.metadata());
         reloaded.repair_once();
         const auto status = reloaded.status();
         CHECK(status.ready);
@@ -4952,11 +5983,12 @@ MACHA_TEST("hydration_catalogue",
         CHECK(loaded->title == item.title);
     }
 
-    // CONTROL publication is data-before-metadata: an object written after the
-    // observed catalogue root is kept by GC even with zero grace, and becomes an
-    // ordinary orphan once a successor root is committed and observed.
+    // CONTROL publication is data-before-metadata: the catalogue's CONTROL
+    // epoch moves when a new root is installed, and a removal judged in an
+    // earlier epoch does not run. The sweep that reads the epoch is the
+    // store's (Dagda's LedgerCollector.AControlObjectStagedInTheCurrentEpochIsKept
+    // and .AControlRemovalNeverRacesANewEpoch).
     {
-        auto& control = node.node().control_store();
         REQUIRE(wait_until([&] {
             try {
                 node.catalogue().repair_once();
@@ -4965,41 +5997,19 @@ MACHA_TEST("hydration_catalogue",
                 return false;
             }
         }));
-        Bytes staged = pattern(4096 + 37);
-        staged[0] ^= 0x6d;
-        const auto staged_id = object_id(staged);
-        REQUIRE(control.put(staged_id, staged));
-        std::this_thread::sleep_for(5ms);
-        // The namespace tree is live CONTROL too: maintenance's inventory names
-        // its nodes beside the catalogue's.
-        const auto tree_nodes = [&] {
-            std::vector<ObjectId> nodes;
-            const auto reader = node.filesystem().namespace_nodes();
-            for_each_namespace_entry(
-                node.metadata().snapshot(), &reader, [](const std::string&, const FsEntry&) {},
-                nodes);
-            std::sort(nodes.begin(), nodes.end());
-            nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
-            return nodes;
-        };
-        const auto no_catalogue = tree_nodes();
-        for (int i = 0; i < 4; ++i)
-            (void)node.catalogue().control_gc_step(no_catalogue, 0ms, 64);
-        CHECK(control.has(staged_id));
+        const auto before = node.catalogue().control_epoch();
+        REQUIRE(before.has_value());
+        bool ran = false;
+        CHECK(node.catalogue().within_control_epoch(before->sequence, [&] { ran = true; }));
+        CHECK(ran);
         (void)node.upsert("movie:control-publication-fence", CatalogueKind::movie,
                           "Control Publication Fence");
-        std::this_thread::sleep_for(5ms);
-        auto maintenance = maintenance_inventory(node.catalogue());
-        REQUIRE(maintenance.complete);
-        std::vector<ObjectId> live(maintenance.control_live.begin(),
-                                   maintenance.control_live.end());
-        for (const auto& id : tree_nodes())
-            live.push_back(id);
-        std::sort(live.begin(), live.end());
-        live.erase(std::unique(live.begin(), live.end()), live.end());
-        for (int i = 0; i < 4 && control.has(staged_id); ++i)
-            (void)node.catalogue().control_gc_step(live, 0ms, 64);
-        CHECK(!control.has(staged_id));
+        const auto after = node.catalogue().control_epoch();
+        REQUIRE(after.has_value());
+        CHECK(after->sequence > before->sequence);
+        ran = false;
+        CHECK(!node.catalogue().within_control_epoch(before->sequence, [&] { ran = true; }));
+        CHECK(!ran);
     }
 
     // A warm immutable catalogue stays usable when ordinary metadata moves on
@@ -5010,7 +6020,7 @@ MACHA_TEST("hydration_catalogue",
         CHECK(committed.title == "Cached Movie");
         const auto status = node.catalogue().status();
         REQUIRE(status.root.has_value());
-        REQUIRE(node.node().control_store().remove(*status.root));
+        REQUIRE(node.node().store_node().control().remove(*status.root));
         auto root = node.filesystem().getattr("/");
         ++root.version;
         ++root.mtime_ns;
@@ -5049,9 +6059,8 @@ MACHA_TEST("hydration_catalogue",
         return item;
     };
     const auto agrees = [&] {
-        CatalogueManager from_root(node.node(), node.node().local_state(),
-                                   node.node().metadata_server(), node.store(), node.metadata(),
-                                   node.node().ledger());
+        CatalogueManager from_root(node.node(), node.node().metadata_server(),
+                                   node.node().store_context(), node.metadata());
         from_root.repair_once();
         const auto loaded = from_root.snapshot();
         const auto held = catalogue.snapshot();
@@ -5200,6 +6209,219 @@ MACHA_TEST("hydration_catalogue", test_catalogue_lists_page_in_key_order) {
     auto bad = api_request("GET", "/api/v1/catalogue/items");
     bad.query["cursor"] = "not-hex";
     CHECK(api.handle(bad).status == 400);
+}
+
+MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could_not_answer) {
+    // The keyframe and profile routes over an engine that fails in each way
+    // it can: a failure the engine names is 422 with its code and the
+    // engine's reason; an engine that is not here, media that is not here,
+    // and an identity that is not immutable each have their own code. None
+    // is a 5xx: the client decides whether another node is worth asking.
+    CatalogueNode node("catalogue-media-errors");
+    const std::map<std::string, MediaFailure> failures{
+        {"macha:unreadable", MediaFailure::unreadable},
+        {"macha:unsupported", MediaFailure::unsupported},
+        {"macha:timed-out", MediaFailure::timed_out}};
+    const std::map<std::string, std::string> reasons{{"macha:unreadable", "source_unreadable"},
+                                                     {"macha:unsupported", "source_unsupported"},
+                                                     {"macha:timed-out", "source_read_timed_out"}};
+    const auto engine = [&](const std::string& id) {
+        if (const auto found = failures.find(id); found != failures.end())
+            throw MediaError(found->second, "the engine could not read " + id);
+    };
+    std::vector<std::string> asked;
+    CatalogueApi api(
+        node.catalogue(), node.hints(),
+        [&](const std::vector<std::string>& ids) -> size_t {
+            // Background profiling takes only this one.
+            return ids == std::vector<std::string>{"macha:queued"} ? 1 : 0;
+        },
+        [&](const std::string& id) -> std::optional<MediaProbeResult> {
+            asked.push_back(id);
+            engine(id);
+            if (id == "macha:no-engine")
+                throw MediaEngineUnavailable();
+            if (id == "macha:broken")
+                throw std::runtime_error("the profile could not be stored");
+            return std::nullopt;
+        },
+        std::chrono::hours(24 * 30), {},
+        [&](const std::string& id) -> std::optional<Bytes> {
+            asked.push_back(id);
+            engine(id);
+            return std::nullopt;
+        });
+    const auto get = [&](const std::string& id, const std::string& route) {
+        return api.handle(api_request("GET", "/api/v1/catalogue/media/" + id + "/" + route));
+    };
+    const auto refusal = [](const HttpResponse& response) {
+        const auto body = api_body(response);
+        CHECK(!body.find("message")->asString().empty());
+        return body;
+    };
+
+    for (const auto& [id, reason] : reasons) {
+        const auto keyframes = get(id, "keyframes");
+        CHECK(keyframes.status == 422);
+        auto body = refusal(keyframes);
+        CHECK(body.find("error")->asString() == "keyframes_failed");
+        CHECK(body.find("reason")->asString() == reason);
+        CHECK(body.find("message")->asString() == "the engine could not read " + id);
+
+        const auto profile = get(id, "profile");
+        CHECK(profile.status == 422);
+        body = refusal(profile);
+        CHECK(body.find("error")->asString() == "profile_failed");
+        CHECK(body.find("reason")->asString() == reason);
+    }
+
+    // A failure the engine does not name has no reason to give.
+    {
+        const auto broken = get("macha:broken", "profile");
+        CHECK(broken.status == 422);
+        const auto body = refusal(broken);
+        CHECK(body.find("error")->asString() == "profile_failed");
+        CHECK(body.find("reason") == nullptr);
+    }
+    // No engine on this node: not here, as for media it has no file of.
+    {
+        const auto elsewhere = get("macha:no-engine", "profile");
+        CHECK(elsewhere.status == 404);
+        CHECK(refusal(elsewhere).find("error")->asString() == "media_engine_unavailable");
+    }
+    // Media this node cannot find: background profiling took it, or nothing did.
+    {
+        const auto queued = get("macha:queued", "profile");
+        CHECK(queued.status == 202);
+        const auto body = api_body(queued);
+        CHECK(body.find("status")->asString() == "pending");
+        CHECK(body.find("media_id")->asString() == "macha:queued");
+        CHECK(queued.headers.at("Retry-After") == "1");
+        CHECK(queued.headers.at("Location") == "/api/v1/catalogue/media/macha:queued/profile");
+        for (const auto* route : {"profile", "segments", "keyframes", "content"}) {
+            const auto missing = get("macha:gone", route);
+            CHECK(missing.status == 404);
+            CHECK(refusal(missing).find("error")->asString() == "not_found");
+        }
+    }
+    // An encoded identity is decoded before it is looked up.
+    CHECK(get("macha%3Aunreadable", "keyframes").status == 422);
+
+    // An identity that is not immutable is refused before the engine is asked.
+    asked.clear();
+    for (const auto* id : {"path:%2FMovies%2Fx.mkv", "tmdb:movie:1", "", "MACHA:upper"}) {
+        for (const auto* route : {"profile", "segments", "keyframes", "content"}) {
+            const auto refused = get(id, route);
+            CHECK(refused.status == 400);
+            CHECK(refusal(refused).find("error")->asString() == "bad_media_id");
+        }
+        const auto conversion = api.handle(
+            api_request("GET", "/api/v1/catalogue/media/" + std::string(id) + "/conversions/epub"));
+        CHECK(conversion.status == 400);
+        CHECK(refusal(conversion).find("error")->asString() == "bad_media_id");
+    }
+    CHECK(asked.empty());
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_chapter_titles_name_skip_segments) {
+    // The words chapters use for the parts a viewer skips, in any case; anything
+    // else names nothing.
+    for (const auto& [title, kind] : std::vector<std::pair<std::string, SkipSegmentKind>>{
+             {"Intro", SkipSegmentKind::intro},
+             {"Opening Credits", SkipSegmentKind::intro},
+             {"INTRODUCTION", SkipSegmentKind::intro},
+             {"OP", SkipSegmentKind::intro},
+             {"op 2", SkipSegmentKind::intro},
+             {"Recap", SkipSegmentKind::recap},
+             {"Previously On", SkipSegmentKind::recap},
+             {"End Credits", SkipSegmentKind::credits},
+             {"Credits", SkipSegmentKind::credits},
+             {"Ending", SkipSegmentKind::credits},
+             {"ED", SkipSegmentKind::credits},
+             {"Outro", SkipSegmentKind::credits},
+             {"Preview", SkipSegmentKind::preview},
+             {"Next Time", SkipSegmentKind::preview},
+             {"Next Episode Preview", SkipSegmentKind::preview},
+         })
+        CHECK(skip_segment_kind_for_chapter(title) == kind);
+    for (const auto& [title, kind] : std::vector<std::pair<std::string, SkipSegmentKind>>{
+             {"Intro (cont.)", SkipSegmentKind::intro},
+             {"Opening Titles", SkipSegmentKind::intro},
+             {"Ending 2", SkipSegmentKind::credits},
+             {"Closing Credits", SkipSegmentKind::credits},
+             {"Previously on the Show", SkipSegmentKind::recap},
+         })
+        CHECK(skip_segment_kind_for_chapter(title) == kind);
+    for (const auto* title : {"Chapter 1", "Ed's Story", "The Opening Move", "Operation",
+                              "Prologue", "Episode", "Credits Roll Over the Harbour Scene", ""})
+        CHECK(!skip_segment_kind_for_chapter(title).has_value());
+
+    // In start order, adjacent chapters of one kind joined, empty chapters dropped.
+    const auto segments = chapter_skip_segments({
+        {600'000, 660'000, "Credits"},
+        {0, 30'000, "Recap"},
+        {30'000, 90'000, "Intro"},
+        {90'000, 95'000, "Intro (cont.)"},
+        {95'000, 560'000, "Chapter 2"},
+        {560'000, 600'000, "End Credits"},
+        {700'000, 700'000, "Preview"},
+    });
+    REQUIRE(segments.size() == 3);
+    CHECK((segments[0] ==
+           SkipSegment{SkipSegmentKind::recap, 0, 30'000, SkipSegmentSource::chapter}));
+    CHECK((segments[1] ==
+           SkipSegment{SkipSegmentKind::intro, 30'000, 95'000, SkipSegmentSource::chapter}));
+    CHECK((segments[2] ==
+           SkipSegment{SkipSegmentKind::credits, 560'000, 660'000, SkipSegmentSource::chapter}));
+    CHECK(skip_segment_kind_name(SkipSegmentKind::preview) == "preview");
+    CHECK(skip_segment_source_name(SkipSegmentSource::fingerprint) == "fingerprint");
+}
+
+MACHA_TEST("hydration_catalogue", test_the_segments_route_serves_a_medias_chapter_segments) {
+    CatalogueNode node("catalogue-segments");
+    MediaProbeResult chaptered;
+    chaptered.format = "matroska,webm";
+    chaptered.duration_seconds = 1500.0;
+    chaptered.chapters = {{0, 61'000, "Cold Open"},
+                          {61'000, 151'000, "Opening Credits"},
+                          {151'000, 1'440'000, "Part One"},
+                          {1'440'000, 1'500'000, "End Credits"}};
+    MediaProbeResult plain = chaptered;
+    plain.chapters.clear();
+    CatalogueApi api(
+        node.catalogue(), node.hints(), [](const std::vector<std::string>&) -> size_t { return 0; },
+        [&](const std::string& id) -> std::optional<MediaProbeResult> {
+            if (id == "macha:chaptered")
+                return chaptered;
+            if (id == "macha:plain")
+                return plain;
+            return std::nullopt;
+        });
+    const auto get = [&](const std::string& id) {
+        return api.handle(api_request("GET", "/api/v1/catalogue/media/" + id + "/segments"));
+    };
+
+    const auto answered = get("macha:chaptered");
+    REQUIRE(answered.status == 200);
+    CHECK(answered.headers.at("Cache-Control") == "private, no-cache");
+    const auto body = api_body(answered);
+    CHECK(body.find("status")->asString() == "ok");
+    CHECK(body.find("media_id")->asString() == "macha:chaptered");
+    const auto& segments = body.find("segments")->asArray();
+    REQUIRE(segments.size() == 2);
+    CHECK(segments[0].find("kind")->asString() == "intro");
+    CHECK(segments[0].find("start_ms")->asInt64() == 61'000);
+    CHECK(segments[0].find("end_ms")->asInt64() == 151'000);
+    CHECK(segments[0].find("source")->asString() == "chapter");
+    CHECK(segments[1].find("kind")->asString() == "credits");
+    CHECK(segments[1].find("start_ms")->asInt64() == 1'440'000);
+
+    // No chapters that name a segment: an empty list, not an error.
+    const auto none = get("macha:plain");
+    REQUIRE(none.status == 200);
+    CHECK(api_body(none).find("segments")->asArray().empty());
+    // An encoded identity is decoded.
+    CHECK(get("macha%3Achaptered").status == 200);
 }
 
 MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_artwork) {
@@ -5469,9 +6691,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
                   .live.contains(object_id(Bytes(body.begin(), body.end()))));
         // A catalogue loaded from its root has the index too.
         {
-            CatalogueManager from_root(node.node(), node.node().local_state(),
-                                       node.node().metadata_server(), node.store(), node.metadata(),
-                                       node.node().ledger());
+            CatalogueManager from_root(node.node(), node.node().metadata_server(),
+                                       node.node().store_context(), node.metadata());
             from_root.repair_once();
             auto loaded = from_root.media_index(media_id);
             REQUIRE(loaded.has_value());
@@ -5520,8 +6741,11 @@ MACHA_HEAVY_TEST("hydration_catalogue", test_catalogue_sync_search_and_artwork_g
     c1.replication = c2.replication = c3.replication = 1;
     c1.metadata_write_copies = c2.metadata_write_copies = c3.metadata_write_copies = 1;
     c1.maintenance.garbage_grace = 0ms;
+    c1.maintenance.collect_garbage = true;
     c2.maintenance.garbage_grace = 0ms;
+    c2.maintenance.collect_garbage = true;
     c3.maintenance.garbage_grace = 0ms;
+    c3.maintenance.collect_garbage = true;
     // Production defaults back settled maintenance off for 30 seconds. This
     // fixture deliberately exercises cluster GC at the scheduler's 5-second
     // minimum so its 10-second convergence assertion does not depend on the
@@ -5679,9 +6903,9 @@ MACHA_HEAVY_TEST("hydration_catalogue", test_catalogue_sync_search_and_artwork_g
     // potentially unseen accepted branch.
     REQUIRE(wait_until(
         [&] {
-            return !s1.local_state().data().has(first_art.id) &&
-                   !s2.local_state().data().has(first_art.id) &&
-                   !s3.local_state().data().has(first_art.id);
+            return !s1.store_node().data().has(first_art.id) &&
+                   !s2.store_node().data().has(first_art.id) &&
+                   !s3.store_node().data().has(first_art.id);
         },
         10s));
 
@@ -5761,6 +6985,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_uses_final_state_after_coalesce
         config->replication = 1;
         config->metadata_write_copies = 1;
         config->maintenance.garbage_grace = 0ms;
+        config->maintenance.collect_garbage = true;
         config->maintenance.foreground_quiet = 10ms;
         config->maintenance.no_progress_backoff = 500ms;
         // This case tests burst coalescing and GC, not failure detection: keep
@@ -5849,8 +7074,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_uses_final_state_after_coalesce
         },
         5s));
     const auto convergence_events = [&] {
-        return s1.resources().events.count(NodeEvent::metadata) +
-               s1.resources().events.count(NodeEvent::topology);
+        return s1.resources().events.count(node_event::metadata) +
+               s1.resources().events.count(node_event::membership);
     };
     const auto events_before = convergence_events();
 
@@ -5987,7 +7212,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_uses_final_state_after_coalesce
 
     const auto unreclaimed = [&] {
         return std::none_of(superseded.begin(), superseded.end(), [&](const ObjectId& id) {
-            return s1.local_state().data().has(id) || s2.local_state().data().has(id);
+            return s1.store_node().data().has(id) || s2.store_node().data().has(id);
         });
     };
     const auto gc_started = Clock::now();
@@ -6004,8 +7229,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_uses_final_state_after_coalesce
         // Name what is left and on which node.
         std::string remaining;
         for (const auto& id : superseded) {
-            const bool on1 = s1.local_state().data().has(id);
-            const bool on2 = s2.local_state().data().has(id);
+            const bool on1 = s1.store_node().data().has(id);
+            const bool on2 = s2.store_node().data().has(id);
             if (!on1 && !on2)
                 continue;
             if (!remaining.empty())
@@ -6024,12 +7249,10 @@ MACHA_TEST("hydration_catalogue", test_catalogue_uses_final_state_after_coalesce
                 claims += ' ';
             claims += to_string(id).substr(0, 12);
             claims += ":s1=";
-            claims +=
-                s1.local_state().retention().retained(RetentionClass::data, id) ? "held" : "free";
+            claims += s1.store_node().claims().retained(RetentionClass::data, id) ? "held" : "free";
             claims += ",s2=";
-            claims +=
-                s2.local_state().retention().retained(RetentionClass::data, id) ? "held" : "free";
-            const auto state = s2.local_state().retention().claims(RetentionClass::data, id);
+            claims += s2.store_node().claims().retained(RetentionClass::data, id) ? "held" : "free";
+            const auto state = s2.store_node().claims().claims(RetentionClass::data, id);
             claims += "(adds:";
             for (const auto& [origin, sequence] : state.adds)
                 claims += to_string(origin).substr(0, 6) + "=" + std::to_string(sequence) + ";";
@@ -6338,8 +7561,8 @@ MACHA_TEST("hydration_catalogue",
     REQUIRE(by_author.status == 200);
     CHECK((ids(by_author) ==
            std::set<std::string>{"book:isbn:9780552134620", "book:fair-portents:neil-garrow"}));
-    auto by_series =
-        call("GET", "/api/v1/catalogue/items", {{"type", "book"}, {"series", "series:harbour-guard"}});
+    auto by_series = call("GET", "/api/v1/catalogue/items",
+                          {{"type", "book"}, {"series", "series:harbour-guard"}});
     REQUIRE(by_series.status == 200);
     CHECK((ids(by_series) == std::set<std::string>{"book:isbn:9780552134620"}));
     auto searched = call("GET", "/api/v1/catalogue/search",
@@ -6557,7 +7780,8 @@ MACHA_FAST_TEST("hydration_catalogue",
     CHECK(local->artwork.empty());
     MediaProbe no_isbn = probe;
     no_isbn.isbn.reset();
-    CHECK(book_match_from_probe(no_isbn)->items.back().id == "book:lanterns-lanterns:tessa-pembrooke");
+    CHECK(book_match_from_probe(no_isbn)->items.back().id ==
+          "book:lanterns-lanterns:tessa-pembrooke");
 }
 
 MACHA_TEST("hydration_catalogue",
@@ -6600,8 +7824,7 @@ MACHA_TEST("hydration_catalogue",
         R"(<dc:title>Hob</dc:title><dc:creator opf:role="aut">Tessa Pembrooke</dc:creator>)"
         R"(<meta name="calibre:series" content="Fenmoor"/><meta name="calibre:series_index" content="4"/>)"
         R"(</metadata></package>)";
-    (void)node.write("/Books/Tessa Pembrooke/Hob (12)/metadata.opf",
-                     Bytes(opf.begin(), opf.end()));
+    (void)node.write("/Books/Tessa Pembrooke/Hob (12)/metadata.opf", Bytes(opf.begin(), opf.end()));
     const std::string hand = "/Books/Hand/Someone/Hand - Someone.pdf";
     const auto hand_id = node.write(hand, pattern(4096, 5));
 
@@ -6850,10 +8073,716 @@ MACHA_TEST("hydration_catalogue", test_ingest_files_a_book_under_its_first_autho
     CHECK((destinations ==
            std::set<std::string>{"/Books/Tessa Pembrooke/Lanterns! Lanterns!/lanterns.epub",
                                  "/Books/Neil Garrow/Elsewhen/Neil Garrow - Elsewhen.pdf"}));
-    CHECK(fs.getattr("/Books/Tessa Pembrooke/Lanterns! Lanterns!/lanterns.epub").size == text.size());
+    CHECK(fs.getattr("/Books/Tessa Pembrooke/Lanterns! Lanterns!/lanterns.epub").size ==
+          text.size());
     ingest.stop();
 }
 
 #endif
+
+constexpr std::string_view kTorznabUrl =
+    "http://indexer.example.net/api/v2.0/indexers/all/results/torznab";
+
+TorrentSearchProviderConfig torznab_provider(std::string name, std::string url) {
+    TorrentSearchProviderConfig provider;
+    provider.name = std::move(name);
+    provider.url = std::move(url);
+    return provider;
+}
+
+// A Torznab feed around the given items, shaped as Prowlarr and Jackett answer.
+std::string torznab_feed(std::string_view items) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<rss version=\"2.0\" xmlns:torznab=\"http://torznab.com/schemas/2015/feed\">"
+           "<channel><title>Indexer</title><description>Search</description>" +
+           std::string(items) + "</channel></rss>";
+}
+
+// An item whose magnet is a torznab:attr, its ampersand escaped as XML has it.
+std::string torznab_magnet_item(std::string_view title, char hash_digit) {
+    return "<item><title>" + std::string(title) +
+           "</title><torznab:attr name=\"magneturl\" value=\"magnet:?xt=urn:btih:" +
+           std::string(40, hash_digit) + "&amp;dn=item\"/></item>";
+}
+
+// The magnet a result built from torznab_magnet_item carries.
+std::optional<std::string> torznab_magnet(char hash_digit) {
+    return sanitize_magnet_uri("magnet:?xt=urn:btih:" + std::string(40, hash_digit) + "&dn=item");
+}
+
+std::string torznab_search_error(TorrentSearchProvider& provider, std::string_view query) {
+    try {
+        (void)provider.search(query);
+    } catch (const std::exception& e) {
+        return e.what();
+    }
+    return {};
+}
+
+// A Torznab indexer on loopback, for the code that builds its own HTTP client:
+// each path answers what it was given, and every request's query is kept.
+class LoopbackIndexer {
+    struct Answer {
+        int status{};
+        std::string content_type;
+        std::string body;
+    };
+    using Query = std::map<std::string, std::string, std::less<>>;
+    mutable std::mutex mutex_;
+    std::map<std::string, Answer, std::less<>> answers_;
+    std::vector<std::pair<std::string, Query>> asked_;
+    std::unique_ptr<HttpServer> server_;
+
+    HttpResponse respond(const HttpRequest& request) {
+        std::lock_guard lock(mutex_);
+        asked_.emplace_back(request.path, request.query);
+        const auto found = answers_.find(request.path);
+        if (found == answers_.end())
+            return http_error(404, "not_found", "no such feed");
+        const auto& answer = found->second;
+        return HttpResponse(answer.status, answer.content_type, {},
+                            Bytes(answer.body.begin(), answer.body.end()));
+    }
+
+  public:
+    LoopbackIndexer() {
+        CatalogueApiConfig config;
+        config.enabled = true;
+        config.listen = "127.0.0.1";
+        config.port = 0;
+        config.workers = 2;
+        config.control_workers = 1;
+        config.max_connections = 64;
+        config.stream_chunk_bytes = 64 * 1024;
+        server_ = std::make_unique<HttpServer>(
+            config, [this](const HttpRequest& request) { return respond(request); });
+        server_->start();
+        REQUIRE(wait_until([&] { return server_->bound_port() != 0; }, 1s));
+    }
+    ~LoopbackIndexer() {
+        server_->stop();
+    }
+    LoopbackIndexer(const LoopbackIndexer&) = delete;
+    LoopbackIndexer& operator=(const LoopbackIndexer&) = delete;
+
+    void answer(std::string path, int status, std::string content_type, std::string body) {
+        std::lock_guard lock(mutex_);
+        answers_[std::move(path)] = {status, std::move(content_type), std::move(body)};
+    }
+    std::string url(std::string_view path) const {
+        return "http://127.0.0.1:" + std::to_string(server_->bound_port()) + std::string(path);
+    }
+    std::vector<Query> queries(std::string_view path) const {
+        std::lock_guard lock(mutex_);
+        std::vector<Query> out;
+        for (const auto& [asked_path, query] : asked_)
+            if (asked_path == path)
+                out.push_back(query);
+        return out;
+    }
+};
+
+// Takes each connection and closes it without a byte of answer: an indexer
+// that sends nothing.
+class SilentListener {
+    int fd_{-1};
+    uint16_t port_{};
+    std::atomic_bool stop_{};
+    std::jthread thread_;
+
+  public:
+    SilentListener() {
+        fd_ = socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(fd_ >= 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(bind(fd_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+        REQUIRE(listen(fd_, 8) == 0);
+        socklen_t length = sizeof(address);
+        REQUIRE(getsockname(fd_, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+        port_ = ntohs(address.sin_port);
+        thread_ = std::jthread([this] {
+            while (!stop_.load()) {
+                pollfd ready{fd_, POLLIN, 0};
+                if (poll(&ready, 1, 20) <= 0)
+                    continue;
+                const int client = accept(fd_, nullptr, nullptr);
+                if (client >= 0)
+                    close(client);
+            }
+        });
+    }
+    ~SilentListener() {
+        stop_.store(true);
+        thread_.join();
+        close(fd_);
+    }
+    SilentListener(const SilentListener&) = delete;
+    SilentListener& operator=(const SilentListener&) = delete;
+
+    uint16_t port() const noexcept {
+        return port_;
+    }
+};
+
+MACHA_FAST_TEST("hydration_catalogue", test_a_torznab_answer_lists_its_items_in_provider_order) {
+    // Proves each item of a feed becomes one result, in the order the feed
+    // lists them, named for its provider and carrying the magnet from its
+    // torznab:attr with the attribute's "&amp;" decoded (the dn survives). The
+    // channel's own title is no item; an item with no title, or nothing to
+    // download, is left out. References are the manager's, not the provider's.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add("t=search", 200, "application/rss+xml",
+              torznab_feed(torznab_magnet_item("Zebra 2001", 'a') +
+                           "<item><title>No Download</title><guid>1</guid></item>"
+                           "<item><torznab:attr name=\"magneturl\" value=\"magnet:?xt=urn:btih:" +
+                           std::string(40, 'f') + "\"/></item>" +
+                           torznab_magnet_item("Apple 1999", 'b') +
+                           torznab_magnet_item("Mango 2010", 'c')));
+    TorznabSearchProvider provider(torznab_provider("prowlarr", std::string(kTorznabUrl)),
+                                   std::move(http));
+    CHECK(provider.name() == "prowlarr");
+
+    const auto results = provider.search("fruit");
+    REQUIRE(results.size() == 3);
+    CHECK(results[0].title == "Zebra 2001");
+    CHECK(results[1].title == "Apple 1999");
+    CHECK(results[2].title == "Mango 2010");
+    const std::array<char, 3> hashes{'a', 'b', 'c'};
+    for (size_t i = 0; i < results.size(); ++i) {
+        CHECK(results[i].provider == "prowlarr");
+        CHECK(results[i].magnet_uri == torznab_magnet(hashes[i]));
+        CHECK(results[i].magnet_uri->find("dn=item") != std::string::npos);
+        CHECK(!results[i].torrent_url);
+        CHECK(results[i].acquisition_ref.empty());
+    }
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_torznab_entities_and_cdata_in_a_title_are_decoded) {
+    // Proves the five XML entities in a title read as their characters, a CDATA
+    // title is taken without its markers, and control characters are dropped.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add("t=search", 200, "application/rss+xml",
+              torznab_feed("<item><title>Tom &amp; Jerry &lt;1940&gt; &quot;Cat&quot; "
+                           "&apos;n&apos; Mouse</title><link>magnet:?xt=urn:btih:" +
+                           std::string(40, '1') +
+                           "</link></item>"
+                           "<item><title><![CDATA[Fast & Furious <Extended>]]></title>"
+                           "<link>magnet:?xt=urn:btih:" +
+                           std::string(40, '2') +
+                           "</link></item>"
+                           "<item><title>Bell\x07 Title\x01</title><link>magnet:?xt=urn:btih:" +
+                           std::string(40, '3') + "</link></item>"));
+    TorznabSearchProvider provider(torznab_provider("jackett", std::string(kTorznabUrl)),
+                                   std::move(http));
+    const auto results = provider.search("tom");
+    REQUIRE(results.size() == 3);
+    CHECK(results[0].title == "Tom & Jerry <1940> \"Cat\" 'n' Mouse");
+    CHECK(results[1].title == "Fast & Furious <Extended>");
+    CHECK(results[2].title == "Bell Title");
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_an_escaped_entity_in_a_torznab_title_is_decoded_once) {
+    // Proves decoding is a single pass: "&amp;lt;" in a title is the text
+    // "&lt;", never "<"; and a CDATA section's text is taken as written, so
+    // its "&amp;" stays "&amp;".
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add("t=search", 200, "application/rss+xml",
+              torznab_feed("<item><title>Escaped &amp;lt;tag&amp;gt; Title</title>"
+                           "<link>magnet:?xt=urn:btih:" +
+                           std::string(40, '1') +
+                           "</link></item>"
+                           "<item><title><![CDATA[R&amp;D Documentary]]></title>"
+                           "<link>magnet:?xt=urn:btih:" +
+                           std::string(40, '2') + "</link></item>"));
+    TorznabSearchProvider provider(torznab_provider("jackett", std::string(kTorznabUrl)),
+                                   std::move(http));
+    const auto results = provider.search("escaped");
+    REQUIRE(results.size() == 2);
+    CHECK(results[0].title == "Escaped &lt;tag&gt; Title");
+    CHECK(results[1].title == "R&amp;D Documentary");
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_torznab_attributes_give_size_seeders_and_peers) {
+    // Proves an item's size, seeders and peers come from its torznab:attr
+    // elements, quoted either way; a <size> element is preferred to the
+    // attribute and a non-numeric one falls back to it; a value that is not a
+    // number is "not said", never zero; and pubDate is kept as written.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add(
+        "t=search", 200, "application/rss+xml",
+        torznab_feed(
+            "<item><title>Both Sizes</title><pubDate>Mon, 01 Sep 2026 12:00:00 +0000</pubDate>"
+            "<size>1000</size><link>magnet:?xt=urn:btih:" +
+            std::string(40, '1') +
+            "</link><torznab:attr name=\"size\" value=\"2000\"/>"
+            "<torznab:attr name=\"seeders\" value=\"12\"/>"
+            "<torznab:attr name=\"peers\" value=\"3\"/>"
+            "<torznab:attr name=\"infohash\" value=\"" +
+            std::string(40, '1') +
+            "\"/></item>"
+            "<item><title>Attribute Size</title><link>magnet:?xt=urn:btih:" +
+            std::string(40, '2') +
+            "</link><torznab:attr name='size' value='8589934592'/>"
+            "<torznab:attr name='seeders' value='many'/></item>"
+            "<item><title>Unreadable Element</title><size>big</size>"
+            "<link>magnet:?xt=urn:btih:" +
+            std::string(40, '3') + "</link><torznab:attr name=\"size\" value=\"42\"/></item>"));
+    TorznabSearchProvider provider(torznab_provider("prowlarr", std::string(kTorznabUrl)),
+                                   std::move(http));
+    const auto results = provider.search("size");
+    REQUIRE(results.size() == 3);
+
+    CHECK(results[0].size_bytes == uint64_t{1000});
+    CHECK(results[0].seeders == uint64_t{12});
+    CHECK(results[0].leechers == uint64_t{3});
+    CHECK(results[0].published == "Mon, 01 Sep 2026 12:00:00 +0000");
+
+    CHECK(results[1].size_bytes == uint64_t{8589934592});
+    CHECK(!results[1].seeders);
+    CHECK(!results[1].leechers);
+    CHECK(results[1].published.empty());
+
+    CHECK(results[2].size_bytes == uint64_t{42});
+}
+
+MACHA_FAST_TEST("hydration_catalogue",
+                test_a_torznab_download_link_is_kept_only_on_the_providers_own_origin) {
+    // Proves a .torrent link is made absolute on the provider's origin when
+    // relative, kept when it is on that origin, and refused when it names any
+    // other host or scheme; an enclosure is the fallback for a refused link; a
+    // magnet link is sanitised (its file: tracker dropped); and a magneturl
+    // attribute wins over the link.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add(
+        "t=search", 200, "application/rss+xml",
+        torznab_feed("<item><title>Relative</title><link>/dl/one.torrent?file=One</link></item>"
+                     "<item><title>Same Origin</title>"
+                     "<link>http://indexer.example.net/dl/two.torrent</link></item>"
+                     "<item><title>Foreign</title>"
+                     "<link>http://elsewhere.example.net/dl/three.torrent</link></item>"
+                     "<item><title>Enclosure</title><link>http://elsewhere.example.net/page</link>"
+                     "<enclosure url=\"/dl/four.torrent\" length=\"1\" "
+                     "type=\"application/x-bittorrent\"/></item>"
+                     "<item><title>Magnet Link</title><link>magnet:?xt=urn:btih:" +
+                     std::string(40, '5') + "&amp;tr=file%3A%2F%2F%2Fetc%2Fpasswd</link></item>" +
+                     "<item><title>Attribute Wins</title><link>/dl/six.torrent</link>"
+                     "<torznab:attr name=\"magneturl\" value=\"magnet:?xt=urn:btih:" +
+                     std::string(40, '6') +
+                     "\"/></item>"
+                     "<item><title>Wrong Scheme</title>"
+                     "<link>ftp://indexer.example.net/seven.torrent</link></item>"));
+    TorznabSearchProvider provider(torznab_provider("prowlarr", std::string(kTorznabUrl)),
+                                   std::move(http));
+    const auto results = provider.search("links");
+    REQUIRE(results.size() == 5);
+
+    CHECK(results[0].title == "Relative");
+    CHECK(results[0].torrent_url == "http://indexer.example.net/dl/one.torrent?file=One");
+    CHECK(!results[0].magnet_uri);
+    CHECK(results[1].title == "Same Origin");
+    CHECK(results[1].torrent_url == "http://indexer.example.net/dl/two.torrent");
+    CHECK(results[2].title == "Enclosure");
+    CHECK(results[2].torrent_url == "http://indexer.example.net/dl/four.torrent");
+    CHECK(results[3].title == "Magnet Link");
+    CHECK(results[3].magnet_uri ==
+          sanitize_magnet_uri("magnet:?xt=urn:btih:" + std::string(40, '5')));
+    CHECK(!results[3].torrent_url);
+    CHECK(results[4].title == "Attribute Wins");
+    CHECK(results[4].magnet_uri ==
+          sanitize_magnet_uri("magnet:?xt=urn:btih:" + std::string(40, '6')));
+    CHECK(!results[4].torrent_url);
+}
+
+MACHA_FAST_TEST("hydration_catalogue",
+                test_a_torznab_request_carries_the_query_the_limit_and_the_key_from_its_file) {
+    // Proves the search URL is the provider's URL (joined with "&" after its
+    // own query, "?" otherwise) plus t=search, the URL-encoded query, the
+    // provider's max_results as limit, and the API key read from its file with
+    // surrounding whitespace trimmed; max_results also caps the results kept;
+    // without a key file no apikey is sent; and an empty query asks nothing.
+    TempDir dir;
+    auto keyed = torznab_provider("keyed", "http://indexer.example.net/api?cat=2000");
+    keyed.max_results = 2;
+    keyed.api_key_file = write_token(dir.path() / "torznab.key", "  s3cr3t key  ");
+    auto keyed_http = std::make_unique<FakeHttpClient>();
+    auto* keyed_requests = keyed_http.get();
+    keyed_http->add("t=search", 200, "application/rss+xml",
+                    torznab_feed(torznab_magnet_item("One", 'a') + torznab_magnet_item("Two", 'b') +
+                                 torznab_magnet_item("Three", 'c')));
+    TorznabSearchProvider keyed_provider(keyed, std::move(keyed_http));
+
+    const auto results = keyed_provider.search("Some Film & Co");
+    REQUIRE(results.size() == 2);
+    CHECK(results[0].title == "One");
+    CHECK(results[1].title == "Two");
+    CHECK(keyed_requests->requests() == 1);
+    CHECK(keyed_requests->requests_containing(
+              "http://indexer.example.net/api?cat=2000&t=search&q=Some%20Film%20%26%20Co"
+              "&limit=2&apikey=s3cr3t%20key") == 1);
+
+    CHECK(keyed_provider.search("").empty());
+    CHECK(keyed_requests->requests() == 1);
+
+    auto open_http = std::make_unique<FakeHttpClient>();
+    auto* open_requests = open_http.get();
+    open_http->add("t=search", 200, "application/rss+xml", torznab_feed(""));
+    TorznabSearchProvider open_provider(torznab_provider("open", "http://indexer.example.net/api"),
+                                        std::move(open_http));
+    CHECK(open_provider.search("film").empty());
+    CHECK(open_requests->requests_containing(
+              "http://indexer.example.net/api?t=search&q=film&limit=100") == 1);
+    CHECK(open_requests->requests_containing("apikey") == 0);
+}
+
+MACHA_FAST_TEST("hydration_catalogue",
+                test_a_torznab_item_naming_only_its_info_hash_gets_a_magnet) {
+    // Proves an item with no magnet, link or enclosure but an infohash attribute is
+    // reached through a magnet built from the hash (hex or base32), named by its title;
+    // a hash that is not one is dropped with the item.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add("t=search", 200, "application/rss+xml",
+              torznab_feed("<item><title>Hex Only</title><torznab:attr name=\"infohash\" value=\"" +
+                           std::string(40, 'a') +
+                           "\"/></item>"
+                           "<item><title>Base32 Only</title><torznab:attr name=\"infohash\" "
+                           "value=\"" +
+                           std::string(32, 'B') +
+                           "\"/></item>"
+                           "<item><title>Bad Hash</title><torznab:attr name=\"infohash\" "
+                           "value=\"not-a-hash\"/></item>"));
+    TorznabSearchProvider provider(torznab_provider("prowlarr", std::string(kTorznabUrl)),
+                                   std::move(http));
+    const auto results = provider.search("hash");
+    REQUIRE(results.size() == 2);
+    REQUIRE(results[0].magnet_uri.has_value());
+    CHECK(results[0].magnet_uri->find(std::string(40, 'a')) != std::string::npos);
+    CHECK(results[0].magnet_uri->find("dn=Hex") != std::string::npos);
+    REQUIRE(results[1].magnet_uri.has_value());
+    CHECK(results[1].magnet_uri->find(std::string(32, 'B')) != std::string::npos);
+    CHECK(!results[0].torrent_url.has_value());
+}
+
+MACHA_FAST_TEST("hydration_catalogue",
+                test_a_torznab_key_file_that_cannot_be_read_refuses_the_provider) {
+    // Proves a configured API key file that cannot be read refuses the
+    // provider with an error naming the file, rather than searching without
+    // the key.
+    TempDir dir;
+    auto config = torznab_provider("keyed", std::string(kTorznabUrl));
+    config.api_key_file = dir.path() / "missing.key";
+    std::string error;
+    try {
+        TorznabSearchProvider provider(config, std::make_unique<FakeHttpClient>());
+    } catch (const std::runtime_error& e) {
+        error = e.what();
+    }
+    CHECK(error.find("API key file") != std::string::npos);
+    CHECK(error.find("missing.key") != std::string::npos);
+
+    // The node still starts: the manager keeps the provider, and every search names
+    // why it gave nothing.
+    TorrentConfig torrents;
+    torrents.search_providers.push_back(config);
+    TorrentSearchManager manager(torrents);
+    CHECK(manager.enabled());
+    const auto response = manager.search("film");
+    CHECK(response.results.empty());
+    REQUIRE(response.errors.contains("keyed"));
+    CHECK(response.errors.at("keyed").find("missing.key") != std::string::npos);
+}
+
+MACHA_FAST_TEST("hydration_catalogue",
+                test_a_torznab_failure_status_or_html_page_is_the_providers_error) {
+    // Proves a non-2xx answer fails the search naming the status, and a page
+    // of HTML where a feed should be (a login or error page) fails it as HTML.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add("/broken", 502, "text/plain", "bad gateway");
+    TorznabSearchProvider broken(torznab_provider("broken", "http://indexer.example.net/broken"),
+                                 std::move(http));
+    CHECK(torznab_search_error(broken, "film") == "Torznab returned HTTP 502");
+
+    for (const auto* path : {"/doctype", "/bare", "/upper"}) {
+        auto pages = std::make_unique<FakeHttpClient>();
+        pages->add("/doctype", 200, "text/html", "<!DOCTYPE html><html><body>Login</body></html>");
+        pages->add("/bare", 200, "text/html", "\n  <html><body>Error</body></html>");
+        pages->add("/upper", 200, "text/html", "<HTML><BODY>Error</BODY></HTML>");
+        TorznabSearchProvider page(
+            torznab_provider("page", "http://indexer.example.net" + std::string(path)),
+            std::move(pages));
+        CHECK(torznab_search_error(page, "film") ==
+              "Torznab provider returned HTML instead of XML");
+    }
+}
+
+MACHA_FAST_TEST("hydration_catalogue", test_a_torznab_error_document_is_the_providers_error) {
+    // Proves an indexer's <error> answer, sent with HTTP 200 as Torznab
+    // indexers send a refused API key, fails the search with the indexer's
+    // description instead of passing for a search that found nothing.
+    auto http = std::make_unique<FakeHttpClient>();
+    http->add("t=search", 200, "application/xml",
+              "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+              "<error code=\"100\" description=\"Invalid API Key\"/>");
+    TorznabSearchProvider provider(torznab_provider("prowlarr", std::string(kTorznabUrl)),
+                                   std::move(http));
+    const auto error = torznab_search_error(provider, "film");
+    CHECK(!error.empty());
+    CHECK(error.find("Invalid API Key") != std::string::npos);
+}
+
+MACHA_FAST_TEST("hydration_catalogue",
+                test_a_truncated_or_foreign_torznab_answer_keeps_whole_items_and_never_crashes) {
+    // Proves malformed answers are read without a crash or an out-of-range
+    // read: a feed cut off inside an item keeps the whole items before it; an
+    // unclosed "<item" tag, a JSON body and an empty body list nothing.
+    const auto whole = torznab_feed(torznab_magnet_item("Whole", 'a'));
+    const std::array<std::pair<std::string, size_t>, 5> answers{{
+        {whole.substr(0, whole.find("</channel>")) +
+             "<item><title>Cut off</title><link>magnet:?xt=urn:btih:",
+         1},
+        {"<rss><channel><item", 0},
+        {"<rss><channel><item><title>No end", 0},
+        {R"({"error":"not a feed"})", 0},
+        {"", 0},
+    }};
+    for (const auto& [body, expected] : answers) {
+        auto http = std::make_unique<FakeHttpClient>();
+        http->add("t=search", 200, "application/rss+xml", body);
+        TorznabSearchProvider provider(torznab_provider("prowlarr", std::string(kTorznabUrl)),
+                                       std::move(http));
+        const auto results = provider.search("film");
+        CHECK(results.size() == expected);
+        if (expected == 1)
+            CHECK(results.front().title == "Whole");
+    }
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_a_search_asks_every_enabled_provider_and_keeps_their_order_and_failures) {
+    // Proves TorrentSearchManager::search, over real HTTP to a loopback
+    // indexer, asks each enabled provider once with the query, lists results
+    // in configured provider order, reports a failed provider by name without
+    // failing the search, never asks a disabled one, and gives each result a
+    // distinct reference that resolve turns back into its magnet or its
+    // absolute .torrent URL, as often as asked.
+    LoopbackIndexer indexer;
+    indexer.answer("/first", 200, "application/rss+xml",
+                   torznab_feed(torznab_magnet_item("First One", 'a') +
+                                "<item><title>First Two</title>"
+                                "<link>/dl/second.torrent</link></item>"));
+    indexer.answer("/broken", 502, "text/plain", "bad gateway");
+    indexer.answer("/disabled", 200, "application/rss+xml",
+                   torznab_feed(torznab_magnet_item("Never Asked", 'd')));
+    indexer.answer("/last", 200, "application/rss+xml",
+                   torznab_feed(torznab_magnet_item("Last One", 'c')));
+
+    TorrentConfig config;
+    config.search_providers.push_back(torznab_provider("first", indexer.url("/first")));
+    config.search_providers.push_back(torznab_provider("broken", indexer.url("/broken")));
+    auto disabled = torznab_provider("disabled", indexer.url("/disabled"));
+    disabled.enabled = false;
+    config.search_providers.push_back(disabled);
+    config.search_providers.push_back(torznab_provider("last", indexer.url("/last")));
+    TorrentSearchManager search(config);
+    CHECK(search.enabled());
+
+    const auto response = search.search("some film");
+    REQUIRE(response.results.size() == 3);
+    CHECK(response.results[0].title == "First One");
+    CHECK(response.results[0].provider == "first");
+    CHECK(response.results[1].title == "First Two");
+    CHECK(response.results[1].provider == "first");
+    CHECK(response.results[2].title == "Last One");
+    CHECK(response.results[2].provider == "last");
+    REQUIRE(response.errors.size() == 1);
+    CHECK(response.errors.at("broken") == "Torznab returned HTTP 502");
+
+    for (const auto* path : {"/first", "/broken", "/last"}) {
+        const auto asked = indexer.queries(path);
+        REQUIRE(asked.size() == 1);
+        CHECK(asked.front().at("t") == "search");
+        CHECK(asked.front().at("q") == "some film");
+    }
+    CHECK(indexer.queries("/disabled").empty());
+
+    std::set<std::string> refs;
+    for (const auto& result : response.results) {
+        CHECK(!result.acquisition_ref.empty());
+        refs.insert(result.acquisition_ref);
+    }
+    CHECK(refs.size() == 3);
+    CHECK(search.resolve(response.results[0].acquisition_ref) == torznab_magnet('a'));
+    CHECK(search.resolve(response.results[1].acquisition_ref) == indexer.url("/dl/second.torrent"));
+    CHECK(search.resolve(response.results[2].acquisition_ref) == torznab_magnet('c'));
+    CHECK(search.resolve(response.results[0].acquisition_ref) == torznab_magnet('a'));
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_a_provider_that_refuses_the_connection_or_sends_nothing_is_a_provider_error) {
+    // Proves a provider whose port refuses the connection, and one that
+    // accepts and closes without answering, are each reported as that
+    // provider's HTTP failure, while a working provider beside them still
+    // answers; with no provider at all a search is empty and not enabled.
+    const auto refused_port = free_port(); // probed free: nothing listens there
+    SilentListener silent;
+    LoopbackIndexer indexer;
+    indexer.answer("/ok", 200, "application/rss+xml",
+                   torznab_feed(torznab_magnet_item("Still Here", 'a')));
+
+    TorrentConfig config;
+    config.search_providers.push_back(
+        torznab_provider("refused", "http://127.0.0.1:" + std::to_string(refused_port) + "/api"));
+    config.search_providers.push_back(
+        torznab_provider("silent", "http://127.0.0.1:" + std::to_string(silent.port()) + "/api"));
+    config.search_providers.push_back(torznab_provider("working", indexer.url("/ok")));
+    TorrentSearchManager search(config);
+
+    const auto response = search.search("film");
+    REQUIRE(response.results.size() == 1);
+    CHECK(response.results.front().title == "Still Here");
+    CHECK(response.results.front().provider == "working");
+    REQUIRE(response.errors.size() == 2);
+    CHECK(response.errors.at("refused").starts_with("HTTP GET failed: "));
+    CHECK(response.errors.at("silent").starts_with("HTTP GET failed: "));
+
+    TorrentSearchManager none(TorrentConfig{});
+    CHECK(!none.enabled());
+    const auto empty = none.search("film");
+    CHECK(empty.results.empty());
+    CHECK(empty.errors.empty());
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_search_references_are_bounded_and_unknown_ones_resolve_to_nothing) {
+    // Proves resolve answers nothing for an empty or never-issued reference,
+    // and that the references held are bounded without handing out a dead one:
+    // five providers of 1000 results each give the first 4096, every one of
+    // which resolves; a second search retires the first's references, not its own.
+    std::string items;
+    for (int i = 0; i < 1000; ++i)
+        items += "<item><title>Item " + std::to_string(i) + "</title><link>/dl/" +
+                 std::to_string(i) + ".torrent</link></item>";
+    LoopbackIndexer indexer;
+    indexer.answer("/many", 200, "application/rss+xml", torznab_feed(items));
+
+    TorrentConfig config;
+    for (int i = 0; i < 5; ++i) {
+        auto provider = torznab_provider("many-" + std::to_string(i), indexer.url("/many"));
+        provider.max_results = 1000;
+        config.search_providers.push_back(provider);
+    }
+    TorrentSearchManager search(config);
+    CHECK(!search.resolve(""));
+    CHECK(!search.resolve("0123456789abcdef0123456789abcdef"));
+
+    const auto response = search.search("many");
+    CHECK(response.errors.empty());
+    REQUIRE(response.results.size() == 4096);
+    for (const auto& result : response.results)
+        CHECK(search.resolve(result.acquisition_ref).has_value());
+
+    std::this_thread::sleep_for(2ms);
+    const auto again = search.search("many");
+    REQUIRE(again.results.size() == 4096);
+    for (const auto& result : again.results)
+        CHECK(search.resolve(result.acquisition_ref).has_value());
+    CHECK(!search.resolve(response.results.front().acquisition_ref));
+}
+
+MACHA_TEST("hydration_catalogue",
+           test_the_search_route_hides_download_links_and_an_add_takes_a_result_by_reference) {
+    // Proves GET /api/v1/torrents/search answers each result's documented
+    // fields (null where the indexer said nothing) and each failed provider's
+    // message, never the magnet or .torrent URL behind a result; and that a
+    // POST of an acquisition_ref resolves it: a magnet result is taken as a
+    // cluster request, a .torrent result with no node to read it is refused
+    // as add_failed, and an unknown reference is 404 not_found.
+    const std::string hash = "1234567890123456789012345678901234567890";
+    LoopbackIndexer indexer;
+    indexer.answer("/feed", 200, "application/rss+xml",
+                   torznab_feed("<item><title>Magnet Result</title>"
+                                "<pubDate>Mon, 01 Sep 2026 12:00:00 +0000</pubDate>"
+                                "<size>4096</size>"
+                                "<torznab:attr name=\"seeders\" value=\"7\"/>"
+                                "<torznab:attr name=\"peers\" value=\"2\"/>"
+                                "<torznab:attr name=\"magneturl\" value=\"magnet:?xt=urn:btih:" +
+                                hash +
+                                "&amp;dn=Found\"/></item>"
+                                "<item><title>Torrent Result</title>"
+                                "<link>/dl/result.torrent</link></item>"));
+    indexer.answer("/down", 503, "text/plain", "maintenance");
+
+    TestNode fixture("torrent-search");
+    fixture.prepare();
+    fixture.start();
+    CatalogueHintQueue hints(fixture.config().state_path / "catalogue-hints");
+    IngestConfig ingest_config;
+    ingest_config.enabled = true;
+    ingest_config.staging_path = fixture.path() / "staging";
+    IngestManager ingest(fixture.node(), fixture.filesystem(), hints, ingest_config);
+    TorrentConfig torrent_config;
+    torrent_config.search_providers.push_back(torznab_provider("indexer", indexer.url("/feed")));
+    torrent_config.search_providers.push_back(torznab_provider("down", indexer.url("/down")));
+    TorrentSearchManager search(torrent_config);
+    SubsystemRegistry registry;
+    ClusterJobView cluster_jobs(fixture.node(), ingest, registry);
+    TorrentCoordinator coordinator(fixture.node(), fixture.metadata(), registry, cluster_jobs,
+                                   fixture.config().state_path);
+    AcquisitionApi acquisition(ingest, registry, search, cluster_jobs, coordinator);
+
+    auto request = api_request("GET", "/api/v1/torrents/search");
+    request.query["q"] = "result";
+    const auto found = acquisition.handle(request);
+    REQUIRE(found.status == 200);
+    const std::string text(found.body.begin(), found.body.end());
+    CHECK(text.find("urn:btih") == std::string::npos);
+    CHECK(text.find("/dl/result.torrent") == std::string::npos);
+    const auto body = api_body(found);
+    const auto& results = body.find("results")->asArray();
+    REQUIRE(results.size() == 2);
+
+    const auto& magnet = results[0];
+    CHECK(magnet.find("provider")->asString() == "indexer");
+    CHECK(magnet.find("title")->asString() == "Magnet Result");
+    CHECK(magnet.find("size_bytes")->asUInt64() == 4096);
+    CHECK(magnet.find("seeders")->asUInt64() == 7);
+    CHECK(magnet.find("leechers")->asUInt64() == 2);
+    CHECK(magnet.find("published")->asString() == "Mon, 01 Sep 2026 12:00:00 +0000");
+    CHECK(magnet.find("magnet_uri") == nullptr);
+    CHECK(magnet.find("torrent_url") == nullptr);
+
+    const auto& torrent = results[1];
+    CHECK(torrent.find("title")->asString() == "Torrent Result");
+    CHECK(torrent.find("size_bytes")->isNull());
+    CHECK(torrent.find("seeders")->isNull());
+    CHECK(torrent.find("leechers")->isNull());
+    CHECK(torrent.find("published")->isNull());
+
+    const auto* provider_errors = body.find("provider_errors");
+    REQUIRE(provider_errors != nullptr);
+    REQUIRE(provider_errors->find("down") != nullptr);
+    CHECK(provider_errors->find("down")->asString() == "Torznab returned HTTP 503");
+    CHECK(provider_errors->find("indexer") == nullptr);
+
+    const auto add = [&](std::string_view ref) {
+        const auto json = R"({"acquisition_ref":")" + std::string(ref) + R"("})";
+        return acquisition.handle(
+            api_request("POST", "/api/v1/torrents/jobs", Bytes(json.begin(), json.end())));
+    };
+    const auto taken = add(magnet.find("acquisition_ref")->asString());
+    REQUIRE(taken.status == 202);
+    CHECK(api_body(taken).find("info_hash")->asString() == hash);
+    CHECK(api_body(taken).find("job")->find("phase")->asString() == "awaiting_node");
+
+    const auto unreadable = add(torrent.find("acquisition_ref")->asString());
+    CHECK(unreadable.status == 409);
+    CHECK(api_body(unreadable).find("error")->find("code")->asString() == "placement_failed");
+    CHECK(api_body(unreadable).find("error")->find("reason")->asString() == "add_failed");
+
+    const auto unknown = add("0123456789abcdef0123456789abcdef");
+    CHECK(unknown.status == 404);
+    CHECK(api_body(unknown).find("error")->find("code")->asString() == "not_found");
+}
 
 } // namespace

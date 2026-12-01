@@ -53,7 +53,7 @@ Clients can read the validated profile without opening the media:
 GET /api/v1/catalogue/media/{url-encoded-macha-media-id}/profile
 ```
 
-The response contains `schema_version` (currently 3), `media_id`, `format`,
+The response contains `schema_version` (currently 4), `media_id`, `format`,
 `size` (the file's bytes), `duration_ms`, aggregate `bitrate`, and per stream
 `index`, `type`, `codec`, `profile`, `language`, `width`, `height`,
 `channels`, `sample_rate`, `bit_depth`, `level`, `color_transfer`,
@@ -106,7 +106,7 @@ is never built on the playback path. The response is `immutable` with the
 media id as its `ETag`. Codes: `400 bad_media_id`, `404 not_found` (this node
 cannot find the file), `422 keyframes_not_supported` (a container that keeps
 no byte index: only MP4 and Matroska do), `422 keyframes_failed` (the file
-could not be read, with the failure axes of a profile failure). One index is
+could not be read; `reason` says why, as for a profile failure). One index is
 built at a time on a node.
 
 Pre-session availability is guaranteed for a `macha:` identity, so a miss is
@@ -124,6 +124,33 @@ not normally a deferral. The order is:
 The `202` is a residual fallback rather than the ordinary miss path. It is
 advisory in either case: it does not prevent a client from starting normal
 playback negotiation immediately.
+
+## Skip segments
+
+The stretches of a media a viewer may skip: data only, each client presents
+its own skip button.
+
+```text
+GET /api/v1/catalogue/media/{url-encoded-macha-media-id}/segments
+```
+
+```json
+{"status": "ok", "media_id": "macha:...", "segments": [
+  {"kind": "intro",   "start_ms": 61000,   "end_ms": 151000,  "source": "chapter"},
+  {"kind": "credits", "start_ms": 1440000, "end_ms": 1500000, "source": "chapter"}]}
+```
+
+`kind` is `intro`, `recap`, `credits` or `preview`; `credits` also marks where
+an "up next" prompt may show. `source` says where a segment came from:
+`chapter`, the container's chapters, read with the profile. A chapter names a
+segment when its title is one, from its first word with at most a qualifier
+after (`Intro`, `Opening Credits`, `Recap`, `Previously on ...`, `End
+Credits`, `Ending 2`, `Outro`, `Preview`, `Next Time ...`; `OP` and `ED` as the
+whole title), in any case; adjacent chapters of one kind join. Segments are in
+start order. A media with none answers an empty list. Media the route cannot
+place answers exactly as the profile route does (the table above), with
+`422 segments_not_applicable` for a book. Segments can gain other sources
+later, so the answer is served `no-cache`.
 
 ## Commit protocol
 
@@ -144,7 +171,7 @@ The committing node holding the objects is enough to commit. Maintenance separat
 
 If an active metadata replica loses a control object, the missing immutable object is fetched from another active replica. The committed root remains valid meanwhile; maintenance subsequently converges control objects to all active replicas.
 
-Control garbage collection uses its own live set and grace period. It does not interact with DATA placement.
+Control garbage collection uses its own live set and grace period. It does not interact with DATA placement. It is the store's sweep, driven by the maintenance pass, and runs only on a node with `maintenance.collect_garbage` set (see [Garbage collection](operations.md#garbage-collection)).
 
 ## Artwork
 

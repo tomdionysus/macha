@@ -1,0 +1,6 @@
+# The node and its tools document themselves with --help and in /usr/share/doc/macha.
+macha: no-manual-page [usr/bin/macha]
+macha: no-manual-page [usr/bin/macha-metadata-dump]
+macha: no-manual-page [usr/bin/macha-metadata-repair]
+macha: no-manual-page [usr/bin/macha-recover]
+macha: no-manual-page [usr/bin/macha-users]

@@ -17,7 +17,7 @@ fuse:
 
 `state_path` contains node identity, namespace metadata state, maintenance state and-unless overridden-the metadata control-object store. `key_file` must contain the same secret material on every node in a cluster. `fuse.mount_path` is optional; omit it to run without a FUSE mount.
 
-A `state_path` holding Macha state with no layout marker is refused; start from an empty directory.
+`state_path` is the node's one state directory: Macha's, Dannan's and the store's. A `state_path` holding a store with no layout marker is refused, and one in Macha's earlier layout v18 is refused naming `dagda-migrate` (see [Storage](storage.md#fresh-storage-boundary)); start from an empty directory, in which only key custody is made before the first start.
 
 ```yaml
 service_startup_no_progress_ms: 120000
@@ -44,6 +44,53 @@ node as `nodes[].node_name` (`null` when unset), beside `host` and never in
 place of it: `host` stays the address peers and tools connect to. Nothing
 routes, ranks or authenticates on the name.
 
+## Key custody
+
+```yaml
+custody:
+  credential: macha-custody
+  credentials_directory: /run/macha-credentials   # optional
+```
+
+The node's key custody: its node key and the root its node-local keys are derived
+from, sealed in `<state_path>/identity/custody`. `credential` names the systemd
+credential holding the root that file is sealed under; the unit loads it with
+`LoadCredentialEncrypted=` and the node reads it from `$CREDENTIALS_DIRECTORY` at
+each start, so a node restarts unattended after a power cut. `credentials_directory`
+reads it from another directory instead (a node run outside systemd). The store
+keeps its ledgers under a key custody derives, so a node without `custody` does not
+open its store and fails its start saying so.
+
+Custody is made once per node, with the node stopped, before the first start that
+names it, by Dannan's `dannan-custody(1)`:
+
+```sh
+dannan-custody init --state <state_path> --credential macha-custody \
+  | systemd-creds encrypt --name=macha-custody - /etc/credstore.encrypted/macha-custody
+systemd-run --wait --pipe -p LoadCredentialEncrypted=macha-custody \
+  dannan-custody show --state <state_path> --credential macha-custody
+```
+
+`init` writes the custody file and prints the new root straight into
+`systemd-creds encrypt`, so it is never kept in clear; `show` proves the sealed
+credential opens custody as the unit will read it. The shipped `macha.service`
+loads `macha-custody` with `LoadCredentialEncrypted=`, searching systemd's
+credstore directories. To use another name, set it in `custody.credential` and
+load it in a drop-in (`sudo systemctl edit macha.service`):
+
+```ini
+[Service]
+LoadCredentialEncrypted=<name>
+```
+
+Without systemd (macOS, or a node run by hand), `credentials_directory` names a
+directory holding a file called after the credential, containing the root as
+`init` prints it. That keeps the root on disk in clear: make the directory
+readable by the node's user alone. Custody is never replaced; a node
+whose custody or credential is missing, or whose root does not open it, refuses to
+start and says which. Back up the custody file and the sealed root off the node.
+Changing `custody` needs a restart.
+
 ## Runtime memory bound
 
 ```yaml
@@ -68,13 +115,21 @@ configured and shrunk size. The observation log reports each part once a
 minute: `memory_limit_bytes`, `memory_budget_bytes` (the parts' total),
 `memory_in_flight_capacity_bytes` and `memory_in_flight_bytes`,
 `memory_metadata_cache_bytes`, `memory_ledger_caches_bytes`,
-`memory_catalogue_bytes`, beside `rss_bytes`.
+`memory_catalogue_bytes`, beside `rss_bytes`. Under glibc's allocator it also
+reports the allocator's own account, summed over every arena:
+`allocator_heap_bytes` (taken from the system for its heaps),
+`allocator_mapped_bytes` (blocks held as their own mappings),
+`allocator_in_use_bytes` (allocated) and `allocator_free_bytes` (freed, but
+still held by the allocator rather than returned to the system).
 
 `retained_memory_bytes` is the process-wide admission budget for heap objects
 which survive an asynchronous boundary, including FUSE write/operation state,
-RPC queues and active playback fragment stores.
+RPC queues and active playback fragment stores. Dannan's transport draws on the
+same budget and reserves; its pool of large transfer buffers, reused rather than
+freed, is bounded at a third of it (256 MiB at the default), and repair's window
+is an eighth of it, under that bound (see [Maintenance](#maintenance)).
 
-The reserves are headroom within that total: each must be non-zero, and together they must fit in `retained_memory_bytes`, or the node refuses to start. The control, viewer and loader reserves are and they are the
+The reserves are headroom within that total: each must be non-zero, and together they must fit in `retained_memory_bytes`, or the node refuses to start. The control, viewer and loader reserves are the
 [governing laws](principles-and-laws.md#scheduling-laws) expressed as memory: durable
 loader work cannot consume viewer or control headroom (laws 1 and 2), and
 speculative work preserves a loader floor beneath it (law 3). Reconstructible
@@ -146,9 +201,9 @@ The metadata store has an independent limit and never consumes DATA quota.
 Each store keeps a held ledger under `<state_path>/ledger/`: which objects it
 holds, loose or packed, journaled before they change and checkpointed into a
 trie on disk, so a restart knows what it holds without walking its disk (`data-<disk token>`
-per DATA backend, named by the disk's own identity, and `control`). The
-first start on a version that keeps one walks the store once to seed it, in
-the background; every later start reads it, and lists any packed object it
+per DATA backend, named by the disk's own identity, and `control`). A store
+whose ledger is not yet seeded walks itself once to seed it, in the
+background; every later start reads it, and lists any packed object it
 does not yet (packs are replayed at every start). Maintenance checks each held
 ledger against its disk a pass a day, `objects/xx/yy` directories at four a
 second (one every four seconds while viewers or loaders are active): a file
@@ -658,7 +713,10 @@ maintenance:
   convergence_settle_ms: 1000
   convergence_max_delay_ms: 10000
   garbage_grace_ms: 2592000000
+  collect_garbage: false
 ```
+
+**Maintenance reclaims nothing unless `collect_garbage` is true.** It turns on the destructive half of maintenance: retiring tombstones, releasing retention claims, and the CONTROL and DATA sweeps. Off (the default), the pass sweeps nothing; deleting a file still removes the copies no claim holds and the namespace no longer names, and repair, the availability survey, rebalance, scrub, compaction and the ledger's verify run either way.
 
 **A failed metadata convergence run retries once things settle.** Its retry backs off from 30 s (`no_progress_backoff_ms` clamped to 5..30 s), doubling to `no_progress_backoff_ms`. A peer joining or leaving, a new head from a peer, or a local commit brings the retry forward: it runs `convergence_settle_ms` after the last such event, so a burst of them costs one run, and never later than `convergence_max_delay_ms` after the first, so a steady stream cannot hold it off. A run that has not failed is not delayed: the first event runs it at once, and the events during it become one follow-up. `convergence_settle_ms` is 0..300000 (0 retries on the first event); `convergence_max_delay_ms` is from `convergence_settle_ms` to 3600000.
 
@@ -673,13 +731,15 @@ Maintenance performs DATA repair/rebalance/GC/scrub and catalogue control conver
 
 **A new object's second copy is sent at once, but only where there is room.** Each object written to a single node is pushed straight to another placement owner by prompt replication, ahead of repair. It skips an owner whose gossiped storage has less than an extent free, and gives up on an object after five refused sends (30 s doubling to 4 min), leaving it to repair. `diagnostics.prompt_replication` in `GET /api/v1/status/diagnostics` counts `copies`, `failures`, `skipped_no_room` and `dropped`; `queued` is the number of objects still waiting for their second copy.
 
-**Replica repair is paced, never stopped.** While any higher class is busy -- a viewer, mounted reads, or the loader (ingest, torrents, FUSE publication) -- repair runs in bounded turns followed by a proportional cooldown, receiving `repair_weight` time for every `foreground_weight` of theirs (95:5 by default, the same duty-cycle form as `fuse.viewer_weight`/`loader_weight`). When nothing else is busy it runs unrestricted within `idle_bandwidth_fraction`. Its turns end between operations: an extent already in flight completes and is kept. Both weights must be 1..10000; zero is refused, because a repair that stops while the node is busy never restores a copy on a node that is always busy, and a lost copy is lost data (law 4).
+**Replica repair is paced, never stopped.** While any higher class is busy -- a viewer, mounted reads, or the loader (ingest, torrents, FUSE publication) -- repair runs in bounded turns followed by a proportional cooldown, receiving `repair_weight` time for every `foreground_weight` of theirs (95:5 by default, the same duty-cycle form as `fuse.viewer_weight`/`loader_weight`). When nothing of a higher class is present, here or at a peer, it runs unrestricted at the whole measured link. Its turns end between operations: an extent already in flight completes and is kept. Both weights must be 1..10000; zero is refused, because a repair that stops while the node is busy never restores a copy on a node that is always busy, and a lost copy is lost data (law 4).
 
-`busy_bandwidth_fraction` governs rebalance and scrub only; repair always earns credit at `idle_bandwidth_fraction` and shares time by the weights.
+`busy_bandwidth_fraction` governs rebalance and scrub only. Repair earns credit at `idle_bandwidth_fraction` of the link only while a higher class is present, here or at a peer, and shares time by the weights; with none present it earns at the whole link, bounded by `max_bandwidth`.
 
-**Credit pays for transfers, not for finding them.** A repair step runs whenever its share allows. It takes up to 64 of its own objects at a time and asks each peer about them together (`have_valid_objects`, 16 objects a request, every request in flight at once), and the peer checks each copy by reading, decrypting and hashing it, so a corrupt copy counts as missing and is replaced. A push is charged the object's own size and a pull a full extent (its size is not known until it arrives); a step stops at the first transfer its credit cannot yet cover and resumes there when the credit is due. Pushes go out in batches of up to 8 objects and two extents of payload, all in flight at once. A pass keeps its place when the live set changes (another pass follows one that spanned a change) and across a restart (`<state_path>/repair/push-position`).
+**Credit pays for transfers, not for finding them.** A repair step runs whenever its share allows. It works from what the availability survey learns, by difference, of what each peer holds: an object a preferred owner lacks is offered to that owner before it is sent, so each copy moves once, and an object this node should hold and lacks is pulled from a node that has it. A copy found corrupt, by scrub or a read, is removed and then repaired as missing. A step stops at the first transfer its credit or its window cannot yet cover and resumes there when the credit is due. A pass whose lists change under it is followed by another. Repair is Dagda's; see its [documentation](https://github.com/tomdionysus/dagda) for the mechanism.
 
-The credit rate is `idle_bandwidth_fraction` of the node's measured throughput to its peers. Only transfers of at least half an extent are measured: a smaller one is mostly a round trip and the far end's write, and counting it put the estimate at a few percent of the real link.
+The credit rate is the node's measured throughput to its peers, or `idle_bandwidth_fraction` of it while a higher class is present. Only transfers of at least half an extent are measured: a smaller one is mostly a round trip and the far end's write, and counting it put the estimate at a few percent of the real link.
+
+**Repair's memory follows the node's budget, not the link.** The bytes repair has in flight are at most an eighth of `runtime.retained_memory_bytes`, never less than one extent, however fast the link is measured to be. Resident, that is the window queued to send plus about one extent being read.
 
 **A peer's viewers pace repair too.** When another node reports foreground or read-ahead cluster traffic (`nodes[].traffic` in Status) in its latest telemetry, repair takes its weighted turns exactly as it does for this node's own viewers: its transfers share those viewers' links. It is paced, never stopped. A node is usually serving someone, and a copy not restored now makes a later viewer wait.
 
@@ -948,6 +1008,6 @@ A node configured with a `root` that does not exist, or one with no index docume
 
 ## Logging
 
-`log_level` accepts `ALL`, `DEBUG`, `INFO`, `WARN`, or `ERROR`. `ffmpeg_log_level` is an independent libav threshold and can be more verbose than the Macha application threshold.
+`log_level` accepts `ALL`, `DEBUG`, `INFO`, `WARN`, or `ERROR`. `ffmpeg_log_level` is an independent libav threshold and can be more verbose than the Macha application threshold. Dannan's and Dagda's own lines go through the same log under `log_level`, each led by its scope (for example `dagda.gc:`).
 
 `torrent.log_level` is the same kind of independent threshold for the libtorrent alert stream. `INFO` (the default) keeps the explicit lines -- listen results, DHT bootstrap, port mapping, every warning -- and drops the per-alert chatter. `DEBUG` bridges every alert the session subscribes to (tracker announces, DHT traffic, peer errors), which on a busy node is well over a thousand journal lines a minute and will evict the rest of the journal within hours. `ALL` additionally subscribes libtorrent's internal tracker, peer, session, torrent and DHT log categories. It applies live on reconfigure.

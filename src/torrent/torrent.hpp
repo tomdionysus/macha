@@ -199,7 +199,8 @@ class TorrentService {
     virtual bool resume(std::string_view id) = 0;
     virtual bool retry(std::string_view id) = 0;
     virtual bool cancel(std::string_view id) = 0;
-    virtual bool clear(std::string_view id) = 0;
+    // `source`: the clear's answer about the payload, carried in its request.
+    virtual bool clear(std::string_view id, ClearSource source) = 0;
 
     // Adds a torrent on this node; the caller (ClusterJobView) chose the node.
     struct Placement {

@@ -88,7 +88,7 @@ class CatalogueMediaInput final : public MediaInput {
         return size_;
     }
     size_t read(uint64_t offset, std::span<uint8_t> destination, Clock::time_point deadline,
-                std::atomic_bool* cancelled) override {
+                std::shared_ptr<std::atomic_bool> cancelled) override {
         if (offset >= size_)
             return 0;
         const auto wanted =
@@ -341,8 +341,16 @@ int32_t plausible_year_ceiling() {
 
 std::optional<int32_t> year_from(std::string_view text) {
     static const std::regex re(R"((?:19|20)[0-9]{2})");
+    // A span of years ("1990-2007") dates its first.
+    static const std::regex span(
+        R"((?:^|[^0-9])((?:19|20)[0-9]{2})\s*-\s*(?:19|20)[0-9]{2}(?:$|[^0-9]))");
     static const int32_t ceiling = plausible_year_ceiling();
     std::string owned(text);
+    if (std::smatch first; std::regex_search(owned, first, span)) {
+        const auto value = std::stoi(first[1].str());
+        if (value <= ceiling)
+            return value;
+    }
     std::optional<int32_t> result;
     for (std::sregex_iterator it(owned.begin(), owned.end(), re), end; it != end; ++it) {
         const auto pos = static_cast<size_t>((*it).position());
@@ -412,7 +420,7 @@ std::string clean_series_name(std::string value) {
     // Cut from the first bundle marker ("Season 1-4 S01-S04", "Complete
     // Series"): it describes the layout, not the series title.
     static const std::regex bundle_suffix(
-        R"((?:[ ._\-]+)(?:(?:season|seasons|series)[ ._\-]*[0-9]{1,2}[ ._\-]*-[ ._\-]*[0-9]{1,2}|s[0-9]{1,2}[ ._\-]*-[ ._\-]*s?[0-9]{1,2}|complete(?:[ ._\-]+series)?)(?:[ ._\-].*)?$)",
+        R"((?:[ ._\-]+)(?:(?:season|seasons|series)[ ._\-]*[0-9]{1,2}[ ._\-]*-[ ._\-]*[0-9]{1,2}|s[0-9]{1,2}[ ._\-]*-[ ._\-]*s?[0-9]{1,2}|(?:the[ ._\-]+)?complete(?:[ ._\-]+(?:series|collection))?)(?:[ ._\-].*)?$)",
         std::regex::icase);
     value = std::regex_replace(value, bundle_suffix, "");
 
@@ -442,6 +450,8 @@ std::string clean_episode_title(std::string value) {
 }
 
 std::string clean_music_artist_directory(std::string value) {
+    if (value == unknown_artist_folder)
+        return {};
     static const std::regex discography_suffix(R"(^\s*(.+?)\s+[ ._-]*discography(?:[ ._@\[(].*)?$)",
                                                std::regex::icase);
     std::smatch match;
@@ -451,6 +461,8 @@ std::string clean_music_artist_directory(std::string value) {
 }
 
 std::string clean_music_album_directory(std::string value, std::optional<int32_t>& year) {
+    if (value == unknown_album_folder)
+        return {};
     static const std::regex year_prefix(R"(^\s*((?:19|20)[0-9]{2})\s*[ ._-]+\s*(.+?)\s*$)",
                                         std::regex::icase);
     std::smatch match;
@@ -462,6 +474,13 @@ std::string clean_music_album_directory(std::string value, std::optional<int32_t
     return clean_title(value);
 }
 
+// A title cut where its year began keeps no bracket the year opened ("Some
+// Film (2010)", "Some Film [2015 rip]").
+std::string without_opened_bracket(const std::string& value) {
+    static const std::regex opened(R"([\s._\-]*[(\[{][\s._\-]*$)");
+    return std::regex_replace(value, opened, "");
+}
+
 std::string movie_title_before_year(std::string value, const std::optional<int32_t>& year) {
     if (year) {
         auto pos = value.find(std::to_string(*year));
@@ -471,6 +490,7 @@ std::string movie_title_before_year(std::string value, const std::optional<int32
             else
                 value.resize(pos);
         }
+        value = without_opened_bracket(value);
     }
     value = strip_release_noise(std::move(value));
 
@@ -504,16 +524,21 @@ struct EpisodePattern {
     std::optional<int32_t> episode_end;
 };
 
+// "Show S01E02", "S01 - E02", "Show 1x02" and "Show Season 1 Episode 02".
 std::optional<EpisodePattern> episode_pattern(std::string_view value) {
     static const std::regex se_re(
-        R"((.*?)(?:[ ._-]+|^)s(\d{1,2})e(\d{1,3})(?:[ ._-]*(?:-|e)[ ._-]*e?(\d{1,3}))?(?:[ ._-]+(.*))?$)",
+        R"((.*?)(?:[ ._-]+|^)s(\d{1,2})[ ._-]*e(\d{1,3})(?:[ ._-]*(?:-|e)[ ._-]*e?(\d{1,3}))?(?:[ ._-]+(.*))?$)",
         std::regex::icase);
     static const std::regex x_re(
         R"((.*?)(?:[ ._-]+|^)(\d{1,2})x(\d{1,3})(?:[ ._-]*-[ ._-]*(\d{1,3}))?(?:[ ._-]+(.*))?$)",
         std::regex::icase);
+    static const std::regex words_re(
+        R"((.*?)(?:[ ._-]+|^)season[ ._-]*(\d{1,2})[ ._,-]*episode[ ._-]*(\d{1,3})(?:[ ._-]*-[ ._-]*(\d{1,3}))?(?:[ ._-]+(.*))?$)",
+        std::regex::icase);
     std::string owned(value);
     std::smatch match;
-    if (!std::regex_match(owned, match, se_re) && !std::regex_match(owned, match, x_re))
+    if (!std::regex_match(owned, match, se_re) && !std::regex_match(owned, match, x_re) &&
+        !std::regex_match(owned, match, words_re))
         return {};
     EpisodePattern out;
     out.prefix = match[1].str();
@@ -543,6 +568,18 @@ std::optional<int32_t> season_directory_number(std::string_view value) {
 std::string strip_collection_ordinal(const std::string& value) {
     static const std::regex ordinal(R"(^\s*0[0-9]{1,2}[ ._-]+)");
     return std::regex_replace(value, ordinal, "");
+}
+
+// A running number before an episode's series ("10 - Some Show S2e02"); a
+// series that is a number ("123 - S01E01") has nothing after its dash.
+std::string strip_episode_ordinal(const std::string& value) {
+    static const std::regex ordinal(R"(^\s*[0-9]{1,3}\s+-\s+(?=\S))");
+    return std::regex_replace(strip_collection_ordinal(value), ordinal, "");
+}
+
+// The file sits in a folder of extras: a folder that cannot name its series.
+bool in_extras_folder(const std::vector<std::string>& parts) {
+    return parts.size() >= 2 && media_extras_folder(parts[parts.size() - 2]);
 }
 
 std::pair<std::string, std::optional<std::string>> strip_movie_edition(std::string value) {
@@ -610,6 +647,7 @@ std::string title_for_movie_year(std::string core, const YearPosition& year) {
         core.erase(0, year.length);
     } else {
         core.resize(year.pos);
+        core = without_opened_bracket(core);
     }
     core = strip_collection_ordinal(core);
     return clean_title(core);
@@ -760,7 +798,7 @@ class FilenameEpisodeCandidateGenerator final : public MediaProbeCandidateGenera
         auto pattern = episode_pattern(stem(path));
         if (!pattern)
             return {};
-        const auto prefix = strip_collection_ordinal(pattern->prefix);
+        const auto prefix = strip_episode_ordinal(pattern->prefix);
         if (clean_series_name(prefix).empty())
             return {};
         auto probe = make_probe(path, entry, MediaProbeKind::episode);
@@ -830,7 +868,7 @@ class DirectoryEpisodeCandidateGenerator final : public MediaProbeCandidateGener
         if (!pattern)
             return {};
         const auto parts = components(path);
-        if (parts.size() < 2)
+        if (parts.size() < 2 || in_extras_folder(parts))
             return {};
 
         size_t series_index = parts.size() - 2;
@@ -2036,6 +2074,15 @@ std::vector<MediaProbeCandidate> probe_host_media_candidates(const std::filesyst
         MediaProbeContext{{}, path.generic_string(), entry, embedded ? &*embedded : nullptr});
 }
 
+bool media_extras_folder(std::string_view name) {
+    static const std::regex word(R"((^|[^a-z0-9])(featurettes?|extras?|bonus)($|[^a-z0-9]))",
+                                 std::regex::icase);
+    static const std::regex whole(R"(behind the scenes|deleted scenes|interviews|trailers|shorts)",
+                                  std::regex::icase);
+    const std::string owned(name);
+    return std::regex_search(owned, word) || std::regex_match(owned, whole);
+}
+
 std::optional<MediaProbe> probe_media_path(std::string_view path, const FsEntry& entry) {
     auto candidates = probe_media_candidates(path, entry);
     if (candidates.empty())
@@ -2205,6 +2252,19 @@ std::optional<ProviderMatch> TmdbProvider::lookup(const MediaProbe& probe) {
                 q.emplace_back("primary_release_year", std::to_string(*probe.year));
             auto search = api("/search/movie", q);
             auto found = best_result(search, probe.title, "title", probe.year, "release_date");
+            // A file dated by its premiere can be a year off TMDB's primary release
+            // date: once more without the year, accepting the title a year either side.
+            std::optional<Json> unfiltered;
+            if (!found && probe.year) {
+                unfiltered =
+                    api("/search/movie", {{"query", probe.title}, {"language", config_.language}});
+                found = best_result(*unfiltered, probe.title, "title", probe.year, "release_date",
+                                    true);
+                const auto found_year =
+                    found ? json_year(found->find("release_date")) : std::optional<int32_t>{};
+                if (!found_year || std::abs(*found_year - *probe.year) > 1)
+                    found = nullptr;
+            }
             if (!found) {
                 provider_cache_store(movie_cache_, cache_bytes_, key, std::optional<Json>{});
                 return {};
@@ -2626,16 +2686,48 @@ std::optional<Json> MusicBrainzProvider::release_by_id(std::string_view release_
     return detail;
 }
 
+// MusicBrainz credits guests in the artist ("Artist feat. Guest") and tags join
+// several with ';' ("Artist A;Artist B"); compare on the primary artist.
+std::string primary_artist_credit(const std::string& credit) {
+    static const std::regex secondary(
+        R"(\s*;.*$|\s+(?:feat\.?|ft\.?|featuring|with|&|vs\.?|x)\s+.*$)", std::regex::icase);
+    return std::regex_replace(credit, secondary, "");
+}
+
+// What a tag or folder adds to an album's title that the release lacks: a
+// release format ("Some Album CDM"), a disc ("Some Album [Disc 1]"), a live or
+// edition note, or a label and catalogue number ("(Some Label, 6 12345 67890 1)").
+// Unchanged when nothing would be left.
+std::string music_album_without_decorations(const std::string& album) {
+    static const std::regex bracketed(
+        R"(\s*[(\[]\s*(?:(?:disc|disk|cd)\s*\d+|live|(?:non[ -]?)?remaster(?:ed)?|)"
+        R"((?:the\s+)?collector'?s\s+edition|(?:deluxe|special|expanded|anniversary)\s+edition|)"
+        R"([^)\]]*\d{5,}[^)\]]*|[^)\]]*\b(?:records|recordings|entertainment)\b[^)\]]*)\s*[)\]])",
+        std::regex::icase);
+    static const std::regex trailing(
+        R"(\s+(?:(?:cd|disc|disk)\s*\d+|cdm|cds|cdr|cd|web|vinyl|lp|ep|e\.p\.)\s*$)",
+        std::regex::icase);
+    auto out = std::regex_replace(album, bracketed, "");
+    for (std::string before; before != out;) {
+        before = out;
+        out = std::regex_replace(out, trailing, "");
+    }
+    out = trim(out);
+    return out.empty() ? album : out;
+}
+
 std::optional<Json> MusicBrainzProvider::find_release(const MediaProbe& probe) {
     if (probe.musicbrainz_release_id)
         return release_by_id(*probe.musicbrainz_release_id);
     if (probe.artist.empty() || probe.album.empty())
         return {};
-    auto key = normalized(probe.artist) + "|" + normalized(probe.album);
+    const auto album = music_album_without_decorations(probe.album);
+    const auto artist = primary_artist_credit(probe.artist);
+    auto key = normalized(artist) + "|" + normalized(album);
     if (auto it = release_cache_.find(key); it != release_cache_.end())
         return it->second;
-    auto query = "release:\"" + lucene_quote(probe.album) + "\" AND artist:\"" +
-                 lucene_quote(probe.artist) + "\"";
+    auto query =
+        "release:\"" + lucene_quote(album) + "\" AND artist:\"" + lucene_quote(artist) + "\"";
     auto search = api("/release", {{"query", query}, {"limit", "10"}});
     auto releases = search.find("releases");
     if (!releases || !releases->isArray() || releases->asArray().empty()) {
@@ -2646,10 +2738,11 @@ std::optional<Json> MusicBrainzProvider::find_release(const MediaProbe& probe) {
     int best_score = -1;
     for (const auto& candidate : releases->asArray()) {
         int score = 0;
-        if (normalized(json_string(candidate.find("title"))) == normalized(probe.album))
+        if (normalized(music_album_without_decorations(json_string(candidate.find("title")))) ==
+            normalized(album))
             score += 100;
-        if (normalized(artist_credit_name(candidate.find("artist-credit"))) ==
-            normalized(probe.artist))
+        if (normalized(primary_artist_credit(
+                artist_credit_name(candidate.find("artist-credit")))) == normalized(artist))
             score += 80;
         if (auto provider_score = json_i32(candidate.find("score")))
             score += *provider_score / 10;
@@ -2691,14 +2784,6 @@ static std::string music_title_without_decorations(const std::string& title) {
     while (!stripped.empty() && stripped.front() == ' ')
         stripped.erase(stripped.begin());
     return stripped;
-}
-
-// MusicBrainz credits guests in the artist ("Artist feat. Guest");
-// compare on the primary artist the path carries.
-static std::string primary_artist_credit(const std::string& credit) {
-    static const std::regex secondary(R"(\s+(?:feat\.?|ft\.?|featuring|with|&|vs\.?|x)\s+.*$)",
-                                      std::regex::icase);
-    return std::regex_replace(credit, secondary, "");
 }
 
 std::optional<Json> MusicBrainzProvider::find_recording(const MediaProbe& probe) {
@@ -4543,8 +4628,7 @@ void add_artwork(CatalogueItem& item, CatalogueArtwork art) {
 bool CatalogueScanner::stage_remote_artwork(ProviderMatch& match,
                                             const std::function<bool(std::string_view)>& locked,
                                             std::stop_token stop, size_t max_artwork_bytes,
-                                            DistributedStore::DurabilityBatch& artwork_batch,
-                                            FrameType frame) {
+                                            ArtworkTickets& artwork_batch, FrameType frame) {
     struct Fetch {
         const RemoteArtwork* art{};
         CatalogueItem* target{};
@@ -4814,7 +4898,7 @@ ProviderRefMatch CatalogueScanner::match_unmatched_ref(const CatalogueHint& hint
         throw ProviderRequestError(404, "provider_not_found", "the record names no playable item");
     const auto leaf_id = leaf->id;
 
-    DistributedStore::DurabilityBatch artwork_batch;
+    ArtworkTickets artwork_batch;
     const auto locked = [&](std::string_view item_id) {
         auto item = catalogue_.get(item_id);
         if (!item)
@@ -4825,7 +4909,7 @@ ProviderRefMatch CatalogueScanner::match_unmatched_ref(const CatalogueHint& hint
     const auto lookup_ms = stage_ms();
     (void)stage_remote_artwork(*match, locked, {}, max_artwork_bytes, artwork_batch, frame);
     const auto artwork_ms = stage_ms();
-    if (!catalogue_.artwork_durability_barrier(artwork_batch, frame))
+    if (!catalogue_.artwork_durability_barrier(artwork_batch))
         throw CatalogueUnavailable("catalogue artwork durability floor unavailable");
     const auto barrier_ms = stage_ms();
     catalogue_.reconcile_scanner(match->items, {probe.media_id}, false, {}, {}, {}, frame);
@@ -5075,8 +5159,7 @@ bool stale_scanner_book(const CatalogueItem& item) {
 std::optional<CatalogueScanner::PreparedHintMatch>
 CatalogueScanner::prepare_hint(const CatalogueHint& hint, const std::stop_token& stop,
                                const MetadataSnapshot& namespace_snapshot,
-                               uint64_t snapshot_taken_unix_ms,
-                               DistributedStore::DurabilityBatch& artwork_batch) {
+                               uint64_t snapshot_taken_unix_ms, ArtworkTickets& artwork_batch) {
     if (stop.stop_requested())
         return {};
     CatalogueScannerConfig config;
@@ -5357,7 +5440,7 @@ CatalogueScanner::HintBatchResult CatalogueScanner::process_hint_batch(const std
     HintBatchResult out;
     std::vector<PreparedHintMatch> prepared;
     prepared.reserve(max_hints);
-    DistributedStore::DurabilityBatch artwork_batch;
+    ArtworkTickets artwork_batch;
 
     // One namespace view per batch, taken lazily: an empty queue does no
     // metadata work. Normally a cache read.

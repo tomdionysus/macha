@@ -27,10 +27,9 @@
 
 namespace macha {
 
-// The adverts Macha puts in its node record; Dannan carries them unread.
+// The adverts Macha puts in its node record; Dannan carries them unread. The
+// store's figures are the store node's adverts (dagda/store/placement.h).
 namespace advert {
-inline const std::string capacity = "macha/capacity";
-inline const std::string used = "macha/used";
 inline const std::string metadata_generation = "macha/metadata-generation";
 inline const std::string metadata_write_replicas = "macha/metadata-write-replicas";
 // Present while the node hosts extents, whatever its value: Dagda's name, which the
@@ -44,14 +43,6 @@ inline dannan::net::MessageType dannan_type(MessageType type) noexcept {
 }
 inline MessageType macha_type(dannan::net::MessageType type) noexcept {
     return static_cast<MessageType>(static_cast<uint16_t>(type));
-}
-
-// The two enums have equal values, 1 to 5.
-inline dannan::sched::FrameType dannan_frame(FrameType frame) noexcept {
-    return static_cast<dannan::sched::FrameType>(static_cast<uint8_t>(frame));
-}
-inline FrameType macha_frame(dannan::sched::FrameType frame) noexcept {
-    return static_cast<FrameType>(static_cast<uint8_t>(frame));
 }
 
 inline dannan::identity::NodeId dannan_id(const NodeId& id) noexcept {
@@ -69,9 +60,9 @@ dannan::net::Message dannan_message(const RpcMessage& message);
 RpcMessage macha_message(dannan::net::Message message);
 
 // A node record as Macha's NodeInfo: place and identity from the record, the storage
-// figures, metadata generation and write floor from Macha's adverts (zero when
-// absent), inbound capability from the record's capability bit, hosts_extents from
-// the extents advert's presence.
+// capacity and use from the store's adverts, metadata generation and write floor from
+// Macha's (each zero when absent), inbound capability from the record's capability
+// bit, hosts_extents from the extents advert's presence.
 NodeInfo node_info_from(const dannan::membership::NodeRecord& record);
 
 // Macha's types with their wire rules (first cutover, section 7.2), registered before
@@ -100,6 +91,9 @@ IdentityAssociationReset macha_identity_reset(const dannan::membership::Identity
 
 PublicConnectivityStatus macha_connectivity(const dannan::reach::PublicConnectivityStatus& status);
 RpcStats macha_rpc_stats(const dannan::net::ClientStats& stats);
+// The type Status counts a message under: 0.94.2's, with Dagda's own types folded into
+// the type whose work they took over.
+MessageType status_message_type(dannan::net::MessageType type);
 RpcServerWorkStats macha_work_stats(const dannan::net::WorkStats& stats);
 
 // The node's inbound answer with Macha's configured modes beside it, and hosts_extents

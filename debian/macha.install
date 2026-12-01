@@ -1,0 +1,12 @@
+etc/macha/config.yaml
+etc/macha/macha.yaml.example
+usr/bin/macha
+usr/bin/macha-metadata-repair
+usr/bin/macha-metadata-dump
+usr/bin/macha-users
+usr/bin/macha-recover
+usr/lib/macha/libmacha_core.so
+usr/lib/macha/plugins/*.so
+usr/lib/systemd/system/macha.service
+usr/lib/sysusers.d/macha.conf
+usr/share/doc/macha

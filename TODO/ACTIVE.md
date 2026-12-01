@@ -1,123 +1,164 @@
 # Active tasks
 
-Last updated: 2026-11-12, on `port/dannan-dagda`. **State a branch's content from its diff and a node's state from
-its files, never from a prior note** (operator: "We can't afford drift like this."). The version before this
-rationalisation is `archive/2026-11-12-ACTIVE-before-rationalisation.md`. Alongside: `BACKLOG.md` (everything
-not in progress, by area), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, `archive/` (a record, not requirements).
+Last updated: 2026-11-30, on `feature/integration`. **State a branch's content from its diff and a node's state from
+its files, never from a prior note.** The version before this rationalisation is
+`archive/2026-11-29-ACTIVE-before-rationalisation.md`. Alongside: `BACKLOG.md` (not ordered),
+`2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated plans, `archive/`
+(a record, not requirements). **Commit hashes written anywhere in `TODO/` before 2026-11-25 05:00Z name commits from
+before that day's history rewrite** (and before 2026-11-20 18:10Z, from before that day's); the maintainer's backups
+hold the old-to-new maps.
 
-## Resume here
+## Where it stands
 
-**The work is the port onto Dannan and Dagda.** The first cutover, the transport, is done and live: both nodes run
-0.94.0 (Dannan 0.5.3 beneath Macha, the old transport removed). The build log, the rulings in the operator's words
-and what the second cutover must do are in [`2026-11-08-port.md`](2026-11-08-port.md). Issues found on the way and
-their owners: [`2026-11-08-found-issues.md`](2026-11-08-found-issues.md).
+- **Three live nodes, all on Macha 0.96.2 with Dannan 0.11.1 and Dagda 0.4.0**, healthy, 3 of 3 online and storing,
+  28 TiB, two copies on two different sites (live-a site-a, live-b site-b, live-c site-c). Details below.
+- **The branch:** `port/dannan-dagda` at 0.96.2 (`9e14c4a4`) plus TODO commits, pushed, untagged, not merged.
+  `develop` and `main` are 0.94.2 and older; merges, tags and the release go on the maintainer's word.
+- **History rewritten 2026-11-25** (the maintainer: no copyrightable material anywhere): every commit, tag and
+  message carries invented titles and names, tests and fixtures included; force-pushed. Every tracked file and
+  commit message from now on uses invented names only.
+- **live-c is filling:** repair still pushing onto it (live-b had sent 102.7 GB by 2026-11-29, its push phase not
+  complete). Nothing is at risk meanwhile: every extent keeps two copies.
+- **Repin to Dagda 0.5.0 on Dannan 0.12.2, in 0.97.0** (the maintainer, 2026-11-29). Dagda 0.5.0 is tagged
+  (main 13ae9ff): contract versions 1 and 2 still served; a node with heads opens a "lease" space at start; Dannan
+  0.12.2's pool fix closes the repair memory retention (the live-a creep). Read Dagda's "What a host does on adopting
+  0.5.0" and Dannan's "Adopting 0.12.0" first.
+- **No RSA anywhere we run or serve** (the maintainer, 2026-11-30; standing order in the global CLAUDE.md): SSH and
+  TLS on the live nodes, the build Pis and the router no longer offer or accept RSA. Never add any.
 
-**Where the branch is.** `port/dannan-dagda` at `0fefebe`, 26 commits past `develop` (`7efe943`, 0.93.6). Pushed to
-`604e276`; **four commits are local and unpushed** because GitHub CI would go red at their ASan step (below):
-`ba173f3` the CI kit, `08d7aa4` the clang-format pass, `ffc908c` and `0fefebe` the clang-tidy clean-up. 0.94.0 is
-`f28414e`, untagged; the last tag is 0.93.4.
+## Now, in order
 
-**This session's job, in order:**
-1. **The playback start leak** (operator's go pending): the new ASan gate found that every async transcode start
-   leaks its candidate session, since `63642c8` (2026-09-28). Defect, checked plan and verification in
-   [`2026-11-12-playback-start-leak.md`](2026-11-12-playback-start-leak.md). One Macha commit on the branch.
-2. **Finish the CI kit** (operator: "badges, github actions CI, the whole kit and caboodle"; reformat all then gate;
-   clang-tidy gated and everything fixed; he adds the Codecov token). Done: `.github/workflows/ci.yml` and
-   `codeql.yml` (Debian trixie, Dannan built from tag 0.5.3), `tools/ci.sh` (format, SPDX, the default preset with
-   every test binary, clang-tidy 19 with warnings as errors, ASan and UBSan, coverage), `tools/check-format.sh`,
-   `tools/check-spdx.sh`, `.clang-tidy`, `.editorconfig`, `CMakePresets.json` (default, asan, coverage), the
-   `coverage` target, README badges, CONTRIBUTING's notes. On a fresh clone of `0fefebe` in the local image
-   `macha-ci:trixie` (`build/ci-image/Dockerfile`; a run is `git clone /src /work` with `/src` read-only and output
-   under `build/ci-out/`; about 75 min, clang-tidy 50 of them, so background it): format, SPDX, build, 713 + 20 + 21
-   and clang-tidy pass; ASan fails on the leak above; coverage did not run. After the leak fix: the full
-   `tools/ci.sh` green on a fresh clone, then push.
-3. **Release 0.94.1**: CHANGELOG, CMake and README version; annotated tag `0.94.0` on `f28414e` and `0.94.1` on the
-   release commit; fast-forward `develop` to the branch and `main` to `develop`; push with tags; build on live-a,
-   ship the tarball, live-b first.
-4. **The store cutover (task 8)**: review Dagda by reading its code, then build it on the tag Dagda cuts. Dagda is on
-   `feature/manifest-lock` at `c264fa2` (a 0.1.2 version commit; tags `0.1.0` and `0.1.1` exist, 0.1.2 not yet);
-   `dagda-migrate` refusing a second manifest pass is the 0.1.2 change. Unproved for the cutover: live-a's
-   migration bytes and time at 6.3 TB (read rates measured: live-a 103 MB/s, live-b 87 MB/s, so about 2 to
-   2.5 days there and about 20 h on live-b). Dagda names its own deadlines; the rehearsal on dev-node passed.
-5. **Status thread names** (operator, 2026-11-11): the port maps Dannan's threads to Macha's names in Status
-   `threads[]`. Change every client (Core and each client session) to Dannan's real names, announced first, then
-   drop the mapping.
-
-**Peers:** the Dannan and Dagda sessions, by `SendMessage` (`ListAgents` shows them). They work on their own
-repositories, `../dannan` and `../dagda`; `../macha` is read-only to them. Dannan's `develop` is at `f7bd5eb`, the
-g++ warnings clean-up merged on this session's no-objection (reviewed from its description, not read); its push
-waits on the operator. Macha's CI pins Dannan to tag 0.5.3 (`DANNAN_VERSION` in `ci.yml`); bump it when a tag
-carries what Macha needs.
-
-## Waiting on the operator
-
-- **The async playback start leaks its candidate session** (2026-11-12, found by the new ASan gate; one session
-  per async transcode start since `63642c8`). Defect, checked plan and verification in
-  [`2026-11-12-playback-start-leak.md`](2026-11-12-playback-start-leak.md). Waiting on the go to fix it in Macha
-  before the push and 0.94.1.
-- **The Codecov token** for the repository (he said he will add it).
-- Carried, unchecked, not now: the media-kind import hint; truncated pack records (counted read failures, report
-  held, repair unchecked); the `*.pre-migration.*` archives; the replica journal reader, with no writer left.
-
-Answered 2026-11-12: build on live-a only, never on live-b (the Pi browns out); reformat the whole tree then
-gate; clang-tidy gated now and everything fixed; Dannan is public.
-
-## Open, in order (Macha, after the port's items above)
-
-1. **The heap corruption and the FUSE `rm` crash** (found-issues 1, 2). Left until after the port. The first P0 of
-   this series, a SIGSEGV on 0.92.4 at 2026-11-05 02:05:25Z, had no core; capture has been on since.
-2. **A full control store is silent; work that cannot complete is retried without backoff** (found-issues 3).
-3. **Cancelling an ingest job leaves its worker running** (found-issues 4).
-4. **The stop.** The survey's and inventory walk's stop checks are in 0.93.4; the release horizon's census
-   (`namespace_references`) and the tree diff under `census_follow` do not check it.
-5. **Import filing:** about 430 real episodes probed as films and went to `/Movies`; folder names such as
-   `Glass Harbour ( (1982)` (found-issues 9).
-6. **Books**, as the web client reported at 0.92.2: the Fenmoor series holds 3 of 49; three books send a
-   timestamp `published`; 11 send `published` and `language` null, a possible regression, unexamined; "Le Marc,
-   Ottilie K." splits into two authors. Stage 3, per-user media state, waits.
-7. **Failing tests, each P0 when it recurs** (carried, not rechecked on the current nodes; the three retired against
-   Dannan cases in 0.94.0 are dropped):
-   `availability/test_a_disk_coming_back_is_surveyed_without_a_namespace_change`,
-   `availability/test_two_nodes_survey_what_neither_holds`,
-   `rpc_cluster/test_two_node_mutual_bootstrap_metadata_write_floor`,
-   `filesystem_fuse/test_coalesced_delete_burst_wakes_at_exact_garbage_grace`,
-   `users/test_accounts_converge_across_nodes`. macOS torrent segfaults are the laptop's libraries: ignore there
-   only.
-8. The rest of found-issues, items 5 to 17 (8 is closed by the transport's removal; 14's `net.cpp` entries with it).
+1. **Release 0.97.0, in progress** (the maintainer, 2026-11-29: a full formal release;
+   `2026-11-29-release-0.97.0-plan.md`). Done on the integration (2026-11-29): clear asks before an owned source goes
+   with failed files (`d8c5001b`), sessions reach late joiners (`90558cff`), a reclaimed pipeline resumes at the
+   fragment asked for (`56ddfee6`). Next: the repin, the envelope once the clients are told, the announcements, then
+   packaging, CI, the gate, docs, tag and deploy. **The next release, integrated on `feature/integration`** (local; the maintainer, 2026-11-29: integrate now,
+   release later). Four branches merged onto the port head, green alone and together (suites 590 / 30 / 21,
+   2026-11-29):
+   - `feature/copied-video-plan`: found-issue 24, the stutters and slips (plan by video transform, plan
+     `2026-11-29-copied-video-plan-fix-plan.md`), and every fragment opening on a sync sample (the interleaver
+     drained at each cut);
+   - `feature/fuse-extents-on-open`: found-issue 23, an idle file's inode holds no extent list;
+   - `feature/match-fixes`: music decorations, extras under their title, film years a year off, `( (` folders,
+     `Unknown Album` tracks by recording; found-issue 25 instrumented;
+   - `feature/skip-segments`: phase 1, the `/segments` route from chapters (profile schema 4).
+   For the release (item 6): the CHANGELOG entry, the client announcement (`CLIENT-CONTRACTS.md`, both items),
+   then on the first node to run it rerun `build/stutter/repro.py` and measure the heap (`allocator_in_use`;
+   `extent_lists_loaded` small on an idle mount).
+2. **The stack's configuration, in the release after 0.97.0** (the maintainer, 2026-12-01: "Next release"; Dannan's
+   answer of 2026-12-01, from its `docs/config.md` and `docs/guide/settings.md`). Read `config.yaml` through
+   `dannan::config::Reader` with `add_node_settings(reader, "MACHA")` and `node_config()`, and run `main` through
+   `dannan::supervise::run_node_program`. Every node setting goes under `cluster.*` (`state_path`, `key_file`,
+   `custody` as `cluster.custody.*`, `network`'s listen keys as `cluster.listen.*`, `bootstrap`); `log_level` becomes
+   `log.level`; `node.*` is run_node_program's (Macha has no `node:` section, so there is no clash). Layers: defaults,
+   the file, `secrets.yaml` beside it, `MACHA_<KEY>`, `--<key>`. Unknown keys are warned about, not refused. SIGHUP
+   reloads; a second SIGTERM stops at once. Macha's own sections are read on Dannan 0.13.0's reader, whose shape
+   Dannan gave on 2026-12-01 (its `TODO/2026-12-01-config-native.md`): `Settings::document()` is `config.yaml` with
+   `secrets.yaml` merged over it as a `YAML::Node`; `Settings::node(key)` returns a block whole; sections declared as
+   `Setting::Kind::node` are read as nodes and not warned about; yaml-cpp joins Dannan's interface (on Dannan's
+   develop as `ffa2c95` for 0.13.0, with `supervise::add_program_settings`; libdannan-dev depends on
+   libyaml-cpp-dev; Dannan tells us when 0.13.0 is tagged). Operators
+   migrate once. Lugh and Manannan (0.12.4) are the reference consumers. Together with 0.12.0's readiness checks,
+   RateLimiter, stored password and ProcessCommands.
+   Dagda's caught-up signal (its `TODO/2026-12-01-caught-up.md` on `feature/caught-up`, a later minor release) is
+   for Macha's formation and FUSE initial-namespace waits: with no peer holding the space it answers
+   `caught_up: true` with `peers_compared: 0`, so Macha reads the count to tell "no peers" from caught up.
+3. **Skip intro and credits, phase 2:** done and green on `feature/skip-segments-fingerprints` (`6b5084fe`); ships
+   in the release after 0.97.0, once it has run on a node.
+4. **The classifier and matcher:** the rest of `BACKLOG.md`, "Import" (episodes filed as films, specials by title).
+5. **The repin** above: in 0.97.0 (item 1).
+6. **The release** (`project_release_procedure`). The maintainer's gate rule of 2026-12-01
+   (`CLAUDE-STYLE-2026.md`, Tests): the full local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs
+   only for a minor release (x.y.0), once; a finding is checked by the one configuration that found it, never by
+   rerunning the matrix. A patch release or a branch gets a release build and the suite on the cluster; its
+   sanitizers run on GitHub CI, read when it ends, never watched. A new Dannan or Dagda only at a minor release or
+   for a fix it carries. For 0.97.0: the one gate, then squash the port onto `develop`; GitHub CI green on `develop` (red since 2026-11-13 on the
+   ingest/torrent ASan CHECK: ASan's registry overwritten, libtorrent the uninstrumented suspect); debs; tag; merge
+   to `main`. Coverage at 0.95.5: 82.8% of lines; per file in `build/evidence/coverage-2026-11-23/list.txt`; untested (JSON `\u` escapes, FUSE chown/truncate/statfs, the remux packet
+   path, WebVTT, playback rollback, media error answers, unmatched probing, acquisition file actions, Torznab).
+7. **Report the Dannan and Dagda versions** in Status and the clients (`BACKLOG.md`, "Status and clients"); an API
+   change, announced to Core and every client first. The catalogue's common error envelope (0.95.7) is held the same
+   way (`CLIENT-CONTRACTS.md`).
+8. **GoogleTest:** Macha's `MACHA_TEST` cases move on their own branch, one process per case, the count matching
+   before and after; GoogleTest from Dannan's `dannan::testing` export.
+9. **The stack audits** (`2026-11-20-duplication-audit.md`, `2026-11-20-no-special-node-audit.md`) and **the deferred
+   API intents** (`2026-11-18-port-api-announcement.md`): through the coordinating session; on the maintainer's word.
+10. **Macha's defects**, `2026-11-08-found-issues.md` in its order (24 and 23 fixed on the integration, item 1). 22 (`hosts_extents: auto` makes a
+   node with disks cache-only when unreachable) waits: the maintainer, 2026-11-24, "revisit later".
 
 **Reopen on sight:** `credit wait abandoned`; `metadata merge recorded a conflict`; `RPC stalled (control)`; heap
-corruption (now seen on live-a, 2026-11-06).
+corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
-## Cluster state (2026-11-12, read from the nodes at 22:15Z)
+## In flight (2026-12-01)
 
-- **Both on 0.94.0** (`/api/v1/health` on each), service active. live-b 10:59Z, live-a 11:00Z, by
-  `build/install-0.94.0.sh` (untracked). Rollback per node: stop; move each of `membership/known-nodes.bin.macha`,
-  `connectivity/inbound.bin.macha`, `telemetry/last-known.bin.macha` back over its name (all six files present);
-  restore `/root/pre-0.94.0/` (`bin.tgz`, `macha.yaml`, `state.tgz`: 0.93.6); start. live-b lost power 2026-11-11
-  and came back 18:34Z (up 1 day 3 h at the read); live-a up 6 days.
-- **live-a** (root@192.0.2.50, reached locally; hostname node-c; Pi 5, 8 GB; domain site-a): `/usr/local`;
-  `/var/lib/macha`; DATA on `/mnt/diskB/data`, 6.3 TB used; control store `/var/lib/macha/metadata-objects`, limit 8G;
-  API on 192.0.2.50:7438. **The only build node** (operator, 2026-11-12: "DON'T build on live-b"), sources in
-  `/home/maintainer/macha`, Dannan 0.5.3 in `/home/maintainer/deps/prefix-0.5.3`. NVMe SMART `FAILED` on its temperature flag only.
-- **live-b** (root@live-b.example.net, Pi 5, 16 GB, domain site-b, inbound capable, dialled at
-  live-b.example.net:7437): DATA on `/mnt/diskB/data`, filling from live-a (6.0 MB/s with no viewer, paced to
-  the 5% share by one); control store limit 8G; API on 203.0.113.50:7438, reachable from inside only. The journal is
-  persistent. Power failures recur; no remote power control.
-- **Both:** `maintenance.idle_bandwidth_fraction` 0.5; config backups beside `/etc/macha/macha.yaml`. Debian 13,
-  aarch64, Boost 1.83. Core capture to `/mnt/diskB/crash`. Torrent on. One tree-backed head, SM19.
-- **Access:** the API needs a session; anonymous sessions are off. live-a's genesis root password is in
-  `/var/lib/macha/initial-root-password` (root only); the same account works on live-b. Scripts that read it are in
-  `build/baselines/`.
-- **Deploy:** build on live-a with the log and `$?` written to a file; `DESTDIR=/root/stage-V cmake --install build
-  --prefix /usr/local`; the tarball must carry `libdannan.so.0.5*` and `dannan-import-macha` beside Macha's files;
-  `tar czf /root/macha-V.tgz -C /root/stage-V usr`; on each node, one at a time, `/root/stop-with-stacks.sh`, then an
-  install script from `build/install-0.94.0.sh` with `TARBALL=` and `HEALTH=http://<api address>:7438/api/v1/health`,
-  which saves `/root/pre-V/` and rolls back if not healthy in 180 s. A config change: edit `/etc/macha/macha.yaml`
-  with a backup beside it, then `build/baselines/restart_check.sh` per node, one at a time.
-- **Laptop:** tree `build-port` (Dannan from `build/deps/prefix-0.5.3` first in `CMAKE_PREFIX_PATH`), `-j8`, tests
-  `--jobs 8` with `TMPDIR` under `build/tmp`. An Intel Mac; no torrent plugin; no LeakSanitizer (Linux only, so the
-  container). Scratch files and logs in `build/`. Code lookups through basemind; a hook blocks grep, sed, awk,
-  head, tail and cat on local files, so Python for text work.
+- **Repin done** (`4520edcf`): Dannan 0.12.2 / Dagda 0.5.0, suites 594 / 31 / 21; the status test's join race fixed.
+- **Packaging done** (`cf103db1`): `debian/`, `tools/build-deb.sh`, `docs/packaging.md`; config.yaml; the `macha`
+  service user; the allow_other check; the packaged web root. Built in a trixie container on build-2 against Dannan
+  0.12.4 and plain Dagda 0.5.0 debs: depends `libdannan0.12 (>= 0.12.4)`, `libdagda0.5.0 (>= 0.5.0)`, lintian
+  clean (CHANGELOG.md no longer taken as the Debian changelog).
+- **Gate, 2026-12-01:** ASan/UBSan green (597 / 31 / 21). TSan found a playback lock-order inversion, the FUSE
+  batch-identity recovery that published files empty, FUSE idle-accounting gaps and two test races; all fixed
+  (the maintainer: fix first). `tests/tsan.supp` covers uninstrumented system libraries only. The rerun is green
+  but for one known Dannan 0.12.x race (`TimeWait::poll` re-arm against cancel, `time_wait.cpp`), fixed in Dannan
+  0.13.0: Dannan's, recorded, not suppressed. Fuzzing: six targets; fuzz_json found -0 written as `-0` (fixed).
+- **Envelope:** prepared on `feature/catalogue-envelope` in the worktree ../macha-envelope (0.95.9 reverted, conflict
+  resolved), uncommitted and unbuilt; ships only once web, Android TV and phone are told.
+- **Announcements:** Core and Tizen were not running; the text to send is in CLIENT-CONTRACTS.md. Before any deploy.
+- **Next:** the fuzz rerun and coverage, the commit, CI, the announcement, squash, merge, tag, deploy from the
+  package with each node moved to the `macha` user.
+
+## Waiting on the maintainer
+
+- The word for the release (item 1, then item 6's gate).
+- Where the Dagda 0.3.3 debs go (built by Dagda, local only).
+- Carried, unchecked: the media-kind import hint; truncated pack records; the `*.pre-migration.*` archives; the
+  replica journal reader with no writer left.
+
+## The live nodes (read 2026-11-24; live-b and access 2026-11-29)
+
+Real names and addresses are in the untracked `CLAUDE.local.md`. Never build on a live node.
+
+- **live-a** (root@192.0.2.50, Pi 5, 8 GB, site-a, API 192.0.2.50:7438 behind haproxy for https, `bootstrap: []`).
+  Undervoltage logged through its boots; a power loss reset it 2026-11-24 11:34Z (the known supply problem; never
+  recommend another supply). Its import sources and the hand-run scripts are in `/root/diska-import/`.
+- **live-b** (Pi 5, 16 GB, site-b, API on its LAN address, not loopback, inbound at :7437, bootstrap live-a,
+  haproxy for https; haproxy's journal logs every request with its timings). Undervoltage since 2026-11-27, at its
+  worst dozens of events an hour (`throttled=0x50000`, 5 V at 4.85 V); it did not cause the 2026-11-28 stutters.
+- **live-c** (Pi 5, 4 GB, site-c, its own site since 2026-11-24): bootstrap live-a and live-b; memory sized for 4 GB
+  (retained 512M, reserves 128M viewer, 48M loader, 48M control); `hosts_extents: true` (set by hand, found-issue
+  22). State on the NVMe; DATA on a 10 TB USB disk (JMicron 152d:0580 under UAS; it dropped once, 2026-11-24 17:10Z;
+  the maintainer: leave UAS on and watch, the remedy on a repeat is `usb-storage.quirks=152d:0580:u`), ext4 labelled
+  `diskB`, mounted at `/mnt/diskB` with `nofail`, the unit requiring the mount. Its own DNS updater (Manannan 0.4.0,
+  one record, its own name) and haproxy with a Let's Encrypt certificate renewed by http-01 through haproxy (certbot
+  on 127.0.0.1:8888). Its install kit is in the untracked `build/cutover/`.
+- **All three:** Macha under `/usr/local` with `libdannan.so.0.11`, `libdagda.so.0.4.0`, `dannan-custody`,
+  `dannan-import-macha`, `dagda-migrate`; custody sealed by systemd-creds; DATA `/mnt/diskB/data`, cores to
+  `/mnt/diskB/crash`. Playback diagnosis: `build/stutter/repro.py` (untracked) opens a session on any node and checks
+  every fragment's fMP4 timing against the playlist. dht replicas 2, write_copies 1, metadata_write_copies 1, extent 4M; control store 8G;
+  `collect_garbage: true`. Observations once a minute in `/var/lib/macha/observation/observations.jsonl`.
+- **Deploying:** a tarball built on a Pi (`build/pi/macha_package.sh`) and an install script per release in the
+  untracked `build/cutover/stage-<version>/`, one node at a time, waiting for health before the next.
+- **Access:** anonymous sessions are off on this cluster, so the API needs a sign-in: `POST /api/v1/session` with
+  `{"credentials": {"username", "password"}}`. The test account's credentials are on live-a only (a two-line file:
+  never print it); a session minted there also works on the other nodes' https endpoints. Sync a tree to a Pi with
+  `rsync -rlp --checksum --exclude '/build*' --exclude /.git --exclude CLAUDE.md --exclude CLAUDE.local.md`; no `-t`,
+  no `--delete`.
+
+## Builds
+
+**No preferred node (the maintainer's rule, 2026-11-23):** take whichever Pi has the cores free now; rsync the tree
+there and build, installing any missing -dev package (1 core, nice 19, a board note). Wait only when none has them,
+with `claim-board wait --any`.
+
+The shared build Pis are build-1 `root@192.0.2.169`, build-2 `.170`, build-3 `.202` (Pi 5, 16 GB, Debian 13 arm64,
+shared by every session); build-4 left the build cluster and is live-c. No builds on the Mac. Claim per step, only
+the cores the step uses, release when it ends.
+
+build-2 holds the current tree `/home/maintainer/macha-repin` (`build`, 0.96.1, suite 584/584) and the prefixes
+`/home/maintainer/deps/prefix-dannan-0.11.1` and `prefix-dagda-0.4.0`. Scripts in `build/pi/`:
+`macha_repin_build.sh` (`J`), `macha_package.sh` (`S`, `B`, `V`, `DANNAN`, `DAGDA`, `OUTDIR`), `deps_repin.sh`,
+`macha_sanitize.sh`, `macha_coverage.sh`. Tests: `build/macha-tests --jobs N` (and `-runtime`, `-torrent`), or
+`--serial [--verbose] --filter NAME`; tee results into a log on the Pi. Format with the Pi's clang-format.
 
 ## Standing rules
 
@@ -126,30 +167,23 @@ corruption (now seen on live-a, 2026-11-06).
   Wait. 4. Thou Shalt Not Shoot Thyself In The Foot.
 - **Everything the API and the web serve is viewer work**, including the bytes still draining to a client.
 - **Pace, never gate.** No subsystem waits for a higher class to go idle; a new signal feeds the existing pacer.
-- **Local is always fast; the cluster converges behind.** A local operation never waits on a peer or walks the
-  namespace.
+- **Local is always fast; the cluster converges behind.** Absent nodes never block.
 - **No vacuous truths.** An empty set never satisfies "all" or "enough".
-- **Three answers, HTTP numbers below as above**: "here it is", "cannot, and that will not change", or "cannot say
-  now" (try later, bounded exponential backoff). Refusals carry an HTTP status and a snake_case code; nothing
+- **Three answers, HTTP numbers below as above**; refusals carry an HTTP status and a snake_case code; nothing
   matches English text.
 - **Proportion.** Account for and control what matters to the user's experience.
-- **Testing**: test the change once (the touched tests on the laptop, then all three suites on live-a, which are
-  the gate), deploy, measure. No repeat runs or soak runs; sanitizers only as a targeted debugger, except that
-  `tools/ci.sh` is the merge gate and runs ASan and UBSan on every push. A laptop under heavy load gives no verdict
-  on timing.
-- **Report findings before fixing; prove a mechanism before editing.** Design questions go to the operator with a
-  recommendation.
-- **Every response has a snake_case code; errors add a message; clients own sorting and presentation; every API
-  change is announced to Core and every client before it ships.**
-- **A Macha defect the port finds is fixed in Macha first**; the libraries match the fix. A Macha test retires only
-  against a named library case, recorded case by case.
-- **Deploying**: build once on live-a, run all three suites there, ship the `usr` tree; never both nodes down at
-  once. After any rejected or interrupted command, check what actually ran.
-- **Builds**: laptop `-j8` and tests `--jobs 8`. When a shared struct changes, rebuild every target. Never edit
-  sources under a running build. Format with clang-format 19; clang-tidy reports nothing; a suppression is a
-  `NOLINTNEXTLINE(check)` with its reason beside it.
-- **Git**: commit on the branch as work lands and push when the gate is green; stage named paths, never `-A`;
-  no attribution trailers; no em dashes in Macha.
-- **Reading the cluster**: correlate on the `Z` timestamp in the message. Record which host served a measurement.
+- **Fix forward, each mechanism proved before a change.** A Dannan or Dagda cause goes to its session with the
+  mechanism; a library's release is that library's and the maintainer's. A Macha defect is fixed in Macha first.
+- **Sanitizers** for a release or to hunt a named bug. **Testing**: once on a Pi; repeats only to measure a flake.
+- **Coverage about 100%**: every change brings tests reaching its lines; measured at a branch's pre-merge gate.
+- **Report findings before fixing.** Questions go to the maintainer through the question dialog, recommendation first.
+- **Every response has a snake_case code; clients own sorting and presentation; every API change is announced to Core
+  and every client before it ships.**
+- **One definition per concept**: a type Dannan or Dagda defines is aliased, never twinned. **Agreement is Dannan's.**
+- **Builds** only on the Pis, claimed per step, nice 19. clang-tidy reports nothing.
+- **Git**: features on their own branch, squashed onto the port; push `port/dannan-dagda` freely, anything else on his
+  word; no tag, merge or PR unasked; stage named paths; no attribution trailers; no em dashes; versions in full
+  x.y.z; placeholders only for hosts, addresses and people in tracked files; no copyrightable material: invented
+  titles, names, blurbs and metadata in code, comments, tests, fixtures, docs, TODO and messages.
+- **Text tools**: code lookups through basemind or Read; scratch files and logs in `build/`, never `/tmp`.
 - **The composition root is code**: concrete classes, constructor references, dependency order.
-- **The DATA store is `StoragePool`** over one `LocalStore` per backend; the control store is a `LocalStore`.

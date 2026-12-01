@@ -37,7 +37,7 @@ struct HttpRequest {
     Clock::time_point resume_deadline{};
     // The request's work class, from the route table; the work it does
     // carries it (frame_for(work) for its DATA work).
-    WorkClass work{WorkClass::viewer};
+    WorkClass work{WorkClass::foreground};
     // Every value of each repeatable query parameter, in order; `query` keeps
     // the last.
     std::map<std::string, std::vector<std::string>, std::less<>> query_all{};
@@ -175,11 +175,6 @@ class ReaderBody final : public HttpBodySource {
     }
 };
 
-// Runs a handler as HttpServer does, waiting out deferrals on the caller's
-// thread and re-running until it answers.
-HttpResponse http_resolve(const std::function<HttpResponse(const HttpRequest&)>& handler,
-                          HttpRequest request);
-
 struct HttpServerDiagnostics {
     struct Lane {
         uint64_t workers{};
@@ -244,7 +239,6 @@ class HttpServer {
     void start();
     void request_stop();
     void stop();
-    bool running() const;
     uint16_t bound_port() const;
     HttpServerDiagnostics diagnostics() const;
 

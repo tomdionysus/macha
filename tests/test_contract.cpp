@@ -4,7 +4,6 @@
 // cursor, budget, page. Each is tested over its whole phase space.
 #include "catalogue/catalogue.hpp"
 #include "cluster/data_work.hpp"
-#include "cluster/distributed_store.hpp"
 #include "contract/published.hpp"
 #include "contract/walk.hpp"
 #include "contract/work.hpp"
@@ -55,7 +54,7 @@ MACHA_FAST_TEST("contract", test_work_may_allow_itself_less_never_more) {
     // A memory-only read: viewer work allowing no network wait.
     const WorkContext read(FrameType::foreground, {}, nullptr, "read",
                            Waits::state_device | Waits::locks);
-    CHECK(read.work() == WorkClass::viewer);
+    CHECK(read.work() == WorkClass::foreground);
     CHECK(may_enter(read.allowed(), Waits::state_device));
     CHECK(!may_enter(read.allowed(), Waits::network));
     CHECK(!may_enter(read.allowed(), Waits::data_device));
@@ -129,20 +128,6 @@ MACHA_FAST_TEST("contract", test_work_context_deadline_and_cancellation) {
     cancelled = true;
     CHECK(context.cancelled());
     CHECK(!WorkContext().cancelled());
-}
-
-MACHA_FAST_TEST("contract", test_data_work_context_is_the_data_specialisation) {
-    const DataWorkContext data(FrameType::speculative, 4096);
-    const WorkContext& general = data;
-    CHECK(general.frame_type() == FrameType::speculative);
-    CHECK(data.quantum_bytes() == 4096);
-    bool refused = false;
-    try {
-        (void)DataWorkContext(FrameType::control);
-    } catch (const std::invalid_argument&) {
-        refused = true;
-    }
-    CHECK(refused);
 }
 
 // Every sequence of up to seven takes against every limit 0..5 and none.
@@ -406,12 +391,9 @@ MACHA_TEST("contract", test_the_wait_guard_on_a_cold_catalogue) {
     test_support::BareNode node(config, cluster.keys());
     node.start();
     REQUIRE(node.wait_local_state_ready(10s));
-    DistributedStore store(node, node.local_state(), node.resources.activity, node.resources.data,
-                           node.resources.memory, node.resources.events);
-    auto metadata_store = macha::test_support::distributed_store_for(node);
-    MetadataManager metadata(node, node.local_state(), node.metadata_server(), *metadata_store);
-    CatalogueManager catalogue(node, node.local_state(), node.metadata_server(), store, metadata,
-                               node.ledger());
+    MetadataManager metadata(node, node.local_state(), node.metadata_server(),
+                             node.store_context());
+    CatalogueManager catalogue(node, node.metadata_server(), node.store_context(), metadata);
 
     WaitGuard::set_mode(WaitGuard::Mode::throw_on_violation);
     const WorkContext control(FrameType::control, {}, nullptr, "test control");

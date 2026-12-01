@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# macha preinst: a node installed before the package keeps its configuration in
+# /etc/macha/macha.yaml. It is kept for the postinst, which moves it to config.yaml once,
+# before dpkg lays down the packaged example there.
+
+set -e
+
+case "$1" in
+    install | upgrade)
+        if [ -e /etc/macha/macha.yaml ] && [ ! -e /etc/macha/config.yaml ] &&
+            [ ! -e /etc/macha/macha.yaml.pre-package ]; then
+            cp -p /etc/macha/macha.yaml /etc/macha/macha.yaml.pre-package
+        fi
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0

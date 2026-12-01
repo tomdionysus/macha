@@ -10,6 +10,8 @@
 #include "log.hpp"
 #include "supervised.hpp"
 
+#include <dagda/store/distributed_store.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -174,6 +176,48 @@ Json file_json(const IngestFileProgress& file) {
     return o;
 }
 
+} // namespace
+
+namespace {
+Json failed_file_json(const IngestFailedFile& file) {
+    Json::Object o;
+    o["index"] = static_cast<uint64_t>(file.index);
+    o["source_path"] = file.source_path;
+    o["error_code"] = file.error_code;
+    o["error"] = file.error;
+    return o;
+}
+} // namespace
+
+Json ingest_failed_files_json(const std::vector<IngestFailedFile>& files) {
+    Json::Array out;
+    out.reserve(files.size());
+    for (const auto& file : files)
+        out.push_back(failed_file_json(file));
+    return out;
+}
+
+std::vector<IngestFailedFile> parse_ingest_failed_files(const Json& value) {
+    std::vector<IngestFailedFile> out;
+    if (!value.isArray())
+        return out;
+    for (const auto& item : value.asArray()) {
+        IngestFailedFile file;
+        if (const auto* index = item.find("index"); index && index->isNumber())
+            file.index = static_cast<size_t>(index->asUInt64());
+        if (const auto* path = item.find("source_path"); path && path->isString())
+            file.source_path = path->asString();
+        if (const auto* code = item.find("error_code"); code && code->isString())
+            file.error_code = code->asString();
+        if (const auto* error = item.find("error"); error && error->isString())
+            file.error = error->asString();
+        out.push_back(std::move(file));
+    }
+    return out;
+}
+
+namespace {
+
 Json job_json(const IngestJob& job) {
     Json::Object o;
     o["id"] = job.id;
@@ -300,17 +344,21 @@ IngestJob parse_job(const Json& value) {
 
 namespace {
 
+// The nearest folder of extras holding `source`, at or below `root`'s own
+// folder (an import of a show's Extras folder alone has it as its root).
+std::optional<std::filesystem::path> extras_folder_of(const std::filesystem::path& root,
+                                                      const std::filesystem::path& source) {
+    for (auto folder = source.parent_path(); !folder.empty(); folder = folder.parent_path()) {
+        if (media_extras_folder(folder.filename().string()))
+            return folder;
+        if (folder == root || folder == folder.parent_path())
+            break;
+    }
+    return {};
+}
+
 // By folder of the job's source: the series of the episodes under it, counted.
 using SeriesBelow = std::map<std::filesystem::path, std::map<std::string, size_t>>;
-
-// A folder of extras, by the names libraries and releases give them.
-bool extras_folder(const std::string& name) {
-    static const std::regex word(R"((^|[^a-z0-9])(featurettes?|extras?|bonus)($|[^a-z0-9]))",
-                                 std::regex::icase);
-    static const std::regex whole(R"(behind the scenes|deleted scenes|interviews|trailers|shorts)",
-                                  std::regex::icase);
-    return std::regex_search(name, word) || std::regex_match(name, whole);
-}
 
 // Where a file goes if it is an extra of a series: below the series' folder,
 // keeping the folders it has below its title, which is the outermost folder
@@ -331,7 +379,7 @@ std::optional<std::string> series_extra_destination(const std::filesystem::path&
                 std::max_element(found->second.begin(), found->second.end(),
                                  [](const auto& a, const auto& b) { return a.second < b.second; });
             if (std::none_of(folders.begin() + static_cast<std::ptrdiff_t>(first), folders.end(),
-                             extras_folder))
+                             [](const std::string& name) { return media_extras_folder(name); }))
                 return {};
             auto destination = most->first;
             for (size_t i = first; i < folders.size(); ++i)
@@ -580,12 +628,6 @@ void StagingArea::release(std::string_view owner) {
     reservations_.erase(std::string(owner));
 }
 
-uint64_t StagingArea::reservation(std::string_view owner) const {
-    Lock lock(mutex_);
-    auto it = reservations_.find(std::string(owner));
-    return it == reservations_.end() ? 0 : it->second;
-}
-
 std::filesystem::path StagingArea::trash_path() const {
     return config_.staging_path / ".trash";
 }
@@ -711,6 +753,7 @@ Bytes IngestManager::handle_jobs_query(std::span<const uint8_t> request_payload)
 Bytes IngestManager::handle_job_action(std::span<const uint8_t> request_payload) {
     std::string job_id, action;
     std::optional<size_t> file;
+    auto source = ClearSource::as_configured;
     try {
         const std::string text(reinterpret_cast<const char*>(request_payload.data()),
                                request_payload.size());
@@ -721,12 +764,15 @@ Bytes IngestManager::handle_job_action(std::span<const uint8_t> request_payload)
             action = act->asString();
         if (const auto* index = request.find("file"); index && index->isNumber())
             file = static_cast<size_t>(index->asUInt64());
+        if (const auto* word = request.find("source"); word && word->isString())
+            source = parse_clear_source(word->asString()).value_or(ClearSource::as_configured);
     } catch (const std::exception& error) {
         Log::debug("ingest job action request unreadable: " + std::string(error.what()));
     }
     Json::Object out;
     bool exists = job(job_id).has_value();
     bool changed = false;
+    std::vector<IngestFailedFile> failed_files;
     if (exists && file) {
         const auto result = file_action(job_id, *file, action);
         exists = result.exists;
@@ -738,11 +784,16 @@ Bytes IngestManager::handle_job_action(std::span<const uint8_t> request_payload)
             changed = resume(job_id);
         else if (action == "cancel")
             changed = cancel(job_id);
-        else if (action == "clear")
-            changed = clear(job_id);
+        else if (action == "clear") {
+            auto cleared = clear(job_id, source);
+            changed = cleared.cleared;
+            failed_files = std::move(cleared.failed_files);
+        }
     }
     out["exists"] = exists;
     out["changed"] = changed;
+    if (!failed_files.empty())
+        out["failed_files"] = ingest_failed_files_json(failed_files);
     if (auto updated = job(job_id))
         out["job"] = ingest_job_wire_json(*updated);
     else
@@ -1174,25 +1225,40 @@ bool IngestManager::cancel(std::string_view id) {
     return true;
 }
 
-bool IngestManager::clear(std::string_view id) {
+IngestManager::ClearOutcome IngestManager::clear(std::string_view id, ClearSource source) {
+    ClearOutcome outcome;
     IngestJob terminal_job;
     bool active = false;
     {
         Lock lock(mutex_);
         auto it = jobs_.find(std::string(id));
         if (it == jobs_.end())
-            return false;
+            return outcome;
         if (it->second.state != IngestJobState::completed &&
             it->second.state != IngestJobState::cancelled &&
             it->second.state != IngestJobState::failed)
-            return false;
+            return outcome;
         terminal_job = it->second;
         active = active_job_ids_.contains(it->first);
     }
 
+    // A source is only ever deleted when the job completed or owns it.
+    const bool deletable =
+        terminal_job.state == IngestJobState::completed || terminal_job.source_owned;
     const bool delete_source =
-        terminal_job.delete_source_on_clear &&
-        (terminal_job.state == IngestJobState::completed || terminal_job.source_owned);
+        deletable && (source == ClearSource::remove || (source == ClearSource::as_configured &&
+                                                        terminal_job.delete_source_on_clear));
+    // An owned source would take files that never arrived with it: ask first.
+    if (delete_source && source == ClearSource::as_configured && terminal_job.source_owned) {
+        for (size_t i = 0; i < terminal_job.files.size(); ++i)
+            if (const auto& file = terminal_job.files[i]; file.failed())
+                outcome.failed_files.push_back({i, file.source_path, file.error_code, file.error});
+        if (!outcome.failed_files.empty()) {
+            Log::info("ingest clear refused id=" + terminal_job.id +
+                      " failed_files=" + std::to_string(outcome.failed_files.size()));
+            return outcome;
+        }
+    }
     // A cancelled job's worker owns its files until it lets go at its next
     // control check.
     if (!active) {
@@ -1207,9 +1273,9 @@ bool IngestManager::clear(std::string_view id) {
         Lock lock(mutex_);
         auto it = jobs_.find(std::string(id));
         if (it == jobs_.end())
-            return false;
+            return outcome;
         if (it->second.state != terminal_job.state)
-            return false;
+            return outcome;
         jobs_.erase(it);
         save_state_locked();
         if (active) {
@@ -1226,7 +1292,8 @@ bool IngestManager::clear(std::string_view id) {
     }
     Log::info("ingest cleared id=" + terminal_job.id +
               (delete_source ? " source_deleted=true" : " source_deleted=false"));
-    return true;
+    outcome.cleared = true;
+    return outcome;
 }
 
 IngestManager::FileActionResult IngestManager::file_action(std::string_view id, size_t index,
@@ -1397,13 +1464,27 @@ void IngestManager::refresh_catalogue_jobs() {
 }
 
 void IngestManager::enqueue_catalogue_hints(IngestJob& job) {
-    for (const auto& file : job.files) {
-        if (!file.completed || !file.catalogue_candidate || file.destination_path.empty())
-            continue;
-        (void)hints_.submit(file.destination_path, "ingest", job.id, CatalogueHintPriority::ingest);
-        if (media_information_)
-            (void)media_information_->request_path(file.destination_path);
-    }
+    // One submission for the job: the queue writes its state once.
+    std::vector<CatalogueHintSubmission> submissions;
+    for (const auto& file : job.files)
+        if (file.completed && file.catalogue_candidate && !file.destination_path.empty())
+            submissions.push_back(
+                {file.destination_path, "ingest", job.id, CatalogueHintPriority::ingest});
+    if (submissions.empty())
+        return;
+    (void)hints_.submit_many(std::move(submissions));
+    if (media_information_)
+        for (const auto& file : job.files)
+            if (file.completed && file.catalogue_candidate && !file.destination_path.empty())
+                (void)media_information_->request_path(file.destination_path);
+}
+
+void IngestManager::submit_file_hint(const IngestJob& job, const IngestFileProgress& file) {
+    if (!file.catalogue_candidate || file.destination_path.empty())
+        return;
+    (void)hints_.submit(file.destination_path, "ingest", job.id, CatalogueHintPriority::ingest);
+    if (media_information_)
+        (void)media_information_->request_path(file.destination_path);
 }
 
 std::string IngestManager::select_job_locked() const {
@@ -1560,7 +1641,6 @@ void IngestManager::process_job(const std::string& id, const std::stop_token& st
             job.state == IngestJobState::blocked)
             return;
 
-        enqueue_catalogue_hints(job);
         const auto summary = hints_.summary("ingest", job.id);
         job.catalogue_total = summary.total;
         job.catalogue_pending = summary.pending;
@@ -1624,7 +1704,7 @@ void IngestManager::process_job(const std::string& id, const std::stop_token& st
         // No node present can take the bytes now (a disk offline, stalled or
         // full): the job keeps its progress, blocks as storage_unavailable and
         // retries after blocked_retry.
-        if (dynamic_cast<const StorageUnavailable*>(&e) ||
+        if (dynamic_cast<const dagda::store::StorageUnavailable*>(&e) ||
             dynamic_cast<const FsStorageUnavailable*>(&e)) {
             const auto line = "ingest blocked id=" + id + ": " + e.what() + "; retrying";
             if (retrying_storage)
@@ -1764,6 +1844,8 @@ bool IngestManager::plan_job(IngestJob& job, const std::stop_token& stop) {
     };
     std::vector<Probed> probed;
     SeriesBelow series_below;
+    // A film's source folder to its destination folder, for the extras beside it.
+    std::map<std::filesystem::path, std::string> film_folders;
     for (const auto& source : host_files) {
         std::error_code size_error;
         const auto size = std::filesystem::file_size(source, size_error);
@@ -1784,15 +1866,21 @@ bool IngestManager::plan_job(IngestJob& job, const std::stop_token& stop) {
                     break;
             }
         }
+        if (kind == MediaProbeKind::movie && !extras_folder_of(job.source_path, source))
+            film_folders.emplace(source.parent_path(),
+                                 std::filesystem::path(destination).parent_path().generic_string());
         probed.push_back({source, size, std::move(destination), kind});
     }
 
     for (auto& [source, size, chosen, kind] : probed) {
         std::string destination = chosen;
-        // Probing as a film, it is an extra of the series it came with.
-        const auto extra = kind == MediaProbeKind::movie
-                               ? series_extra_destination(job.source_path, source, series_below)
-                               : std::nullopt;
+        // Probing as a film, it is an extra of the series it came with, or else of
+        // the title the folder above its extras folder names: never a film of its own.
+        auto extra = kind == MediaProbeKind::movie
+                         ? series_extra_destination(job.source_path, source, series_below)
+                         : std::nullopt;
+        if (!extra && kind == MediaProbeKind::movie)
+            extra = title_extra_destination(job.source_path, source, film_folders);
         if (extra)
             destination = with_existing_case(*extra);
 
@@ -1878,6 +1966,58 @@ bool IngestManager::plan_job(IngestJob& job, const std::stop_token& stop) {
     return true;
 }
 
+std::optional<std::string> IngestManager::title_extra_destination(
+    const std::filesystem::path& root, const std::filesystem::path& source,
+    const std::map<std::filesystem::path, std::string>& film_folders) {
+    const auto extras = extras_folder_of(root, source);
+    if (!extras)
+        return {};
+    const auto title_folder = extras->parent_path();
+    // The extras folder and any folders below it keep their names.
+    std::string below;
+    for (const auto& part : source.parent_path().lexically_relative(title_folder))
+        if (part != ".")
+            below += "/" + safe_component(part.string());
+    below += "/" + safe_component(source.filename().string(), "media");
+
+    if (const auto film = film_folders.find(title_folder); film != film_folders.end())
+        return normalize_path(film->second + below);
+
+    const auto name = title_folder.filename().string();
+    if (name.empty())
+        return {};
+    const auto& scanner = node_.config().catalogue.scanner;
+    // The names the probe would give the folder: a show's (as an episode's series
+    // folder) and a film's (as a film's own name).
+    FsEntry media;
+    media.size = 1;
+    if (scanner.tv.enabled && !scanner.tv.roots.empty()) {
+        const auto as_episode =
+            probe_media_candidates((title_folder / "S01E01.mkv").generic_string(), media);
+        if (!as_episode.empty() && as_episode.front().probe.kind == MediaProbeKind::episode &&
+            !as_episode.front().probe.series.empty()) {
+            const auto show = join_namespace(scanner.tv.roots.front(),
+                                             {safe_component(as_episode.front().probe.series)});
+            // The caller spells the destination as the library already does.
+            if (exists_ignoring_case(show))
+                return normalize_path(show + below);
+        }
+    }
+    if (scanner.movies.enabled && !scanner.movies.roots.empty()) {
+        const auto as_film =
+            probe_media_candidates((title_folder / (name + ".mkv")).generic_string(), media);
+        if (!as_film.empty() && as_film.front().probe.kind == MediaProbeKind::movie &&
+            !as_film.front().probe.title.empty()) {
+            const auto& probe = as_film.front().probe;
+            auto title = safe_component(probe.title, name);
+            if (probe.year)
+                title += " (" + std::to_string(*probe.year) + ")";
+            return normalize_path(join_namespace(scanner.movies.roots.front(), {title}) + below);
+        }
+    }
+    return {};
+}
+
 std::string IngestManager::choose_destination(const std::filesystem::path& source, uint64_t size,
                                               MediaProbeKind& kind) {
     auto candidates = probe_host_media_candidates(source, size);
@@ -1912,8 +2052,8 @@ std::string IngestManager::choose_destination(const std::filesystem::path& sourc
     case MediaProbeKind::track: {
         if (!scanner.music.enabled || scanner.music.roots.empty())
             return {};
-        auto artist = safe_component(probe.artist, "Unknown Artist");
-        auto album = safe_component(probe.album, "Unknown Album");
+        auto artist = safe_component(probe.artist, std::string(unknown_artist_folder));
+        auto album = safe_component(probe.album, std::string(unknown_album_folder));
         return join_namespace(scanner.music.roots.front(), {artist, album, filename});
     }
     case MediaProbeKind::book: {
@@ -2059,13 +2199,8 @@ bool IngestManager::copy_file(IngestJob& job, IngestFileProgress& file,
             const auto final = fs_.getattr(file.destination_path);
             if (final.type == EntryType::file && final.size == file.size) {
                 file.copied = file.size;
+                submit_file_hint(job, file);
                 file.completed = true;
-                if (file.catalogue_candidate) {
-                    (void)hints_.submit(file.destination_path, "ingest", job.id,
-                                        CatalogueHintPriority::ingest);
-                    if (media_information_)
-                        (void)media_information_->request_path(file.destination_path);
-                }
                 refresh_progress(job);
                 return true;
             }
@@ -2091,16 +2226,11 @@ bool IngestManager::copy_file(IngestJob& job, IngestFileProgress& file,
                 fs_.commit_file(file.temporary_path, partial, file.size, *extents, nullptr);
                 fs_.rename(file.temporary_path, file.destination_path, true);
                 file.copied = file.size;
-                file.completed = true;
                 Log::info("ingest adopted published extents path=" + file.destination_path +
                           " extents=" + std::to_string(extents->size()) +
                           " bytes=" + std::to_string(file.size));
-                if (file.catalogue_candidate) {
-                    (void)hints_.submit(file.destination_path, "ingest", job.id,
-                                        CatalogueHintPriority::ingest);
-                    if (media_information_)
-                        (void)media_information_->request_path(file.destination_path);
-                }
+                submit_file_hint(job, file);
+                file.completed = true;
                 ++job.files_completed;
                 refresh_progress(job);
                 return true;
@@ -2281,12 +2411,8 @@ bool IngestManager::copy_file(IngestJob& job, IngestFileProgress& file,
         throw IngestFileError("destination_conflict",
                               "ingest destination appeared during the copy");
     }
+    submit_file_hint(job, file);
     file.completed = true;
-    if (file.catalogue_candidate) {
-        (void)hints_.submit(file.destination_path, "ingest", job.id, CatalogueHintPriority::ingest);
-        if (media_information_)
-            (void)media_information_->request_path(file.destination_path);
-    }
     ++job.files_completed;
     refresh_progress(job);
     return true;
@@ -2567,13 +2693,6 @@ void IngestManager::cleanup_partials(const IngestJob& job) {
                           " reason=" + e.what());
         }
     }
-}
-
-bool IngestManager::should_pause_or_cancel(const IngestJob& job) const {
-    Lock lock(mutex_);
-    auto it = jobs_.find(job.id);
-    return it == jobs_.end() || it->second.state == IngestJobState::paused ||
-           it->second.state == IngestJobState::cancelled;
 }
 
 } // namespace macha

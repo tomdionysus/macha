@@ -7,3 +7,14 @@
 
 # Claude Code personal settings (never commit: machine-local permission choices)
 .claude/settings.local.json
+
+# Debian package builds: the generated changelog and debhelper output.
+/debian/changelog
+/debian/build/
+/debian/macha/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper.log
+/debian/tmp/

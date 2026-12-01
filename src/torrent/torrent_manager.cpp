@@ -154,13 +154,10 @@ struct TorrentManager::Impl {
         : session(make_session_params(config, advertise, std::move(disk_hooks))) {}
 };
 
-TorrentManager::TorrentManager(NodeRuntime& node, LocalState& local,
-                               DataResourceArbiter& data_resources, IngestManager& ingest,
-                               TorrentConfig config, const std::filesystem::path& state_path,
-                               const TimeSource& time)
-    : node_(node), local_(local), data_resources_(data_resources), ingest_(ingest), time_(time),
-      config_(std::move(config)), enabled_(config_.enabled),
-      state_file_(state_path / "torrent" / "jobs.json"),
+TorrentManager::TorrentManager(NodeRuntime& node, IngestManager& ingest, TorrentConfig config,
+                               const std::filesystem::path& state_path, const TimeSource& time)
+    : node_(node), ingest_(ingest), time_(time), config_(std::move(config)),
+      enabled_(config_.enabled), state_file_(state_path / "torrent" / "jobs.json"),
       resume_dir_(state_path / "torrent" / "resume") {
     if (!config_.enabled)
         return;
@@ -307,7 +304,7 @@ Bytes TorrentManager::handle_job_action(std::span<const uint8_t> request_payload
         else if (action == "cancel")
             changed = cancel(job_id);
         else if (action == "clear")
-            changed = clear(job_id);
+            changed = clear(job_id, ClearSource::as_configured);
     }
     out["changed"] = changed;
     if (auto updated = job(job_id))
@@ -940,7 +937,7 @@ bool TorrentManager::cancel(std::string_view id) {
     return true;
 }
 
-bool TorrentManager::clear(std::string_view id) {
+bool TorrentManager::clear(std::string_view id, ClearSource source) {
     TorrentJob terminal_job;
     {
         Lock lock(mutex_);
@@ -960,13 +957,24 @@ bool TorrentManager::clear(std::string_view id) {
     bool linked_cleared = false;
     if (terminal_job.ingest_job_id) {
         if (auto linked = ingest_.job(*terminal_job.ingest_job_id)) {
-            if (!ingest_.clear(*terminal_job.ingest_job_id))
+            auto cleared = ingest_.clear(*terminal_job.ingest_job_id, source);
+            // The API asks before recording a clear whose import failed files;
+            // one that could not ask keeps the payload rather than guess.
+            if (!cleared.cleared && !cleared.failed_files.empty()) {
+                Log::warn("torrent clear keeps the payload id=" + terminal_job.id +
+                          ": its import has " + std::to_string(cleared.failed_files.size()) +
+                          " failed files and the clear did not say");
+                cleared = ingest_.clear(*terminal_job.ingest_job_id, ClearSource::keep);
+            }
+            if (!cleared.cleared)
                 return false;
             linked_cleared = true;
         }
     }
-    if (!linked_cleared && ingest_.delete_owned_source_on_clear() &&
-        !ingest_.staging().discard(terminal_job.save_path)) {
+    const bool delete_payload =
+        source == ClearSource::remove ||
+        (source == ClearSource::as_configured && ingest_.delete_owned_source_on_clear());
+    if (!linked_cleared && delete_payload && !ingest_.staging().discard(terminal_job.save_path)) {
         std::error_code ec;
         std::filesystem::remove_all(terminal_job.save_path, ec);
         if (ec)
@@ -1268,18 +1276,29 @@ TorrentDiskHooks TorrentManager::disk_hooks() const {
         Lock lock(mutex_);
         hooks.threads = config_.disk_threads;
     }
-    hooks.admit = loader_admission(data_resources_);
+    dagda::Context* store = &ingest_.filesystem().context();
+    hooks.admit = loader_admission(*store);
     // Every verified extent is published durably at loader class into the
     // ingest's store and journalled; the ingest commits files by naming them.
     hooks.extent_size = node_.config().extent_size;
     hooks.verifications = verifications_;
-    FileSystem* fs = &ingest_.filesystem();
-    hooks.publish = [fs](std::span<const uint8_t> bytes,
-                         std::atomic_bool& abort) -> std::optional<ObjectId> {
+    hooks.publish =
+        [store](std::span<const uint8_t> bytes,
+                const std::shared_ptr<std::atomic_bool>& abort) -> std::optional<ObjectId> {
+        // One copy on disk (Macha's floor) before the extent is journalled;
+        // the rest is prompt replication's.
+        const auto id = object_id(bytes);
+        dagda::store::WriteOptions options;
+        options.ack_level = dagda::store::Durability::persisted;
+        options.frame = FrameType::loader;
+        options.cancelled = abort;
         try {
-            return fs->store().put(bytes, FrameType::loader, &abort);
+            const auto evidence = store->objects().write(id, bytes, std::move(options));
+            if (evidence.cancelled || evidence.holders() == 0)
+                return std::nullopt;
+            return id;
         } catch (const std::exception& e) {
-            if (!abort.load())
+            if (!abort->load())
                 Log::debug(std::string("torrent extent put failed: ") + e.what());
             return std::nullopt;
         }
@@ -1322,10 +1341,9 @@ TorrentDiskHooks TorrentManager::disk_hooks() const {
         return shared;
     };
     (void)shares_data_device();
-    hooks.observe = [monitor = &local_.data().service_monitor(),
-                     shares_data_device](std::chrono::nanoseconds elapsed, uint64_t bytes) {
+    hooks.observe = [store, shares_data_device](std::chrono::nanoseconds elapsed, uint64_t bytes) {
         if (shares_data_device())
-            monitor->note(elapsed, bytes);
+            store->devices().note_io(elapsed, bytes);
     };
     Log::info("torrent disk backend threads=" + std::to_string(hooks.threads) +
               " admission=loader");

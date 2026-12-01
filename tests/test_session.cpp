@@ -2,6 +2,8 @@
 #include "api/session_api.hpp"
 #include "test_backend_support.hpp"
 
+#include <algorithm>
+
 using namespace macha;
 using namespace std::chrono_literals;
 using namespace macha::test_support;
@@ -235,6 +237,46 @@ MACHA_TEST("session", test_session_cluster_propagation) {
 
     REQUIRE(
         wait_until([&] { return n2.sessions().validate(minted.bearer_token).has_value(); }, 2s));
+
+    n2.stop();
+    n1.stop();
+}
+
+MACHA_TEST("session", test_a_node_joining_later_learns_every_session) {
+    // The gossip carries only recent sessions, and few of them. A node that
+    // joins after sessions were minted, or comes back after being away, is
+    // sent every session the others hold, so a bearer token works on every
+    // node whenever it was minted.
+    TestCluster cluster;
+    const auto p1 = free_port();
+    const auto p2 = free_port();
+    auto c1 = cluster.node_config("n1", p1, {{"127.0.0.1", p2}});
+    auto c2 = cluster.node_config("n2", p2, {{"127.0.0.1", p1}});
+    c1.replication = c2.replication = 1;
+    c1.metadata_write_copies = c2.metadata_write_copies = 1;
+    c1.heartbeat = c2.heartbeat = 20ms;
+
+    BareNode n1(c1, cluster.keys());
+    n1.start();
+    // More than one gossip round carries, minted before the second node exists.
+    std::vector<std::string> tokens;
+    for (int i = 0; i < 300; ++i) {
+        auto minted = n1.sessions().create({"anonymous"});
+        REQUIRE(minted.has_value());
+        tokens.push_back(minted->bearer_token);
+    }
+
+    BareNode n2(c2, cluster.keys());
+    n2.start();
+    REQUIRE(wait_until([&] {
+        return n1.membership().active().size() >= 2 && n2.membership().active().size() >= 2;
+    }));
+    const auto learned = [&] {
+        return std::all_of(tokens.begin(), tokens.end(), [&](const std::string& token) {
+            return n2.sessions().validate(token).has_value();
+        });
+    };
+    CHECK(wait_until(learned, 10s));
 
     n2.stop();
     n1.stop();

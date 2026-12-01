@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cluster/dannan_bridge.hpp"
 
+#include <dagda/store/messages.h>
+#include <dagda/store/placement.h>
+
 #include "log.hpp"
 
 #include <algorithm>
@@ -75,6 +78,12 @@ dannan::NodeConfig dannan_node_config(const Config& config, dannan::identity::Cl
     out.loader_reserve_bytes = config.runtime.loader_memory_reserve_bytes;
     out.reassembly_reserve_bytes = config.runtime.reassembly_memory_reserve_bytes;
     out.memory_limit_bytes = 0;
+    // The node's pool of large transfer buffers, charged to the same budget: a third of it
+    // (256 MiB at the default 768 MiB). Repair's window stays under it less four extents.
+    out.transfer_buffers_bound = config.runtime.retained_memory_bytes / 3;
+    if (!config.custody.credential.empty())
+        out.custody = dannan::identity::KeySource::systemd_credential(
+            config.custody.credential, config.custody.credentials_directory);
     return out;
 }
 
@@ -161,7 +170,32 @@ RpcServerWorkStats::Timing macha_timing(const dannan::net::Timing& timing) {
     out.handler_us_max = timing.handler_us_max;
     return out;
 }
+
 } // namespace
+
+// Status keeps 0.94.2's message_timings keys: Macha's name for each number. The store
+// node's types kept their numbers, so they read as before. Dagda's own types, which
+// 0.94.2 never sent, are counted under the type whose work they took over, so no key is
+// added or renamed. The intent is Dagda's registered names (`dagda.<name>`) once Macha's
+// functional fidelity on the store node is shown; until then the API does not move.
+MessageType status_message_type(dannan::net::MessageType type) {
+    namespace store = dagda::store::message;
+    if (type == store::durability_covered)
+        return MessageType::object_durability_barrier;
+    if (type == store::remove_objects)
+        return MessageType::delete_object;
+    if (type == store::offer_objects)
+        return MessageType::have_objects;
+    if (type == store::offer_objects_reply)
+        return MessageType::have_objects_reply;
+    if (type == store::get_objects)
+        return MessageType::get_object;
+    if (type == store::get_objects_reply)
+        return MessageType::object_reply;
+    if (type == store::remove_objects_reply)
+        return MessageType::bool_reply;
+    return macha_type(type);
+}
 
 RpcServerWorkStats macha_work_stats(const dannan::net::WorkStats& stats) {
     RpcServerWorkStats out;
@@ -174,9 +208,17 @@ RpcServerWorkStats macha_work_stats(const dannan::net::WorkStats& stats) {
     out.data_pending_bytes = stats.data_pending_bytes;
     out.rejected_jobs = stats.rejected;
     for (const auto& [frame, timing] : stats.frame_timings)
-        out.frame_timings[macha_frame(frame)] = macha_timing(timing);
-    for (const auto& [type, timing] : stats.message_timings)
-        out.message_timings[macha_type(type)] = macha_timing(timing);
+        out.frame_timings[frame] = macha_timing(timing);
+    // Several types can share a key (status_message_type): their timings add.
+    for (const auto& [type, timing] : stats.message_timings) {
+        auto& into = out.message_timings[status_message_type(type)];
+        const auto add = macha_timing(timing);
+        into.requests += add.requests;
+        into.queue_wait_us_total += add.queue_wait_us_total;
+        into.queue_wait_us_max = std::max(into.queue_wait_us_max, add.queue_wait_us_max);
+        into.handler_us_total += add.handler_us_total;
+        into.handler_us_max = std::max(into.handler_us_max, add.handler_us_max);
+    }
     return out;
 }
 
@@ -252,8 +294,8 @@ NodeInfo node_info_from(const dannan::membership::NodeRecord& record) {
     node.port = record.port;
     node.failure_domain = record.failure_domain;
     node.seen_unix_ms = record.seen_unix_ms;
-    node.capacity = record.advert_u64(advert::capacity).value_or(0);
-    node.used = record.advert_u64(advert::used).value_or(0);
+    node.capacity = record.advert_u64(dagda::store::capacity_advert).value_or(0);
+    node.used = dagda::store::used_of(record);
     node.metadata_generation = record.advert_u64(advert::metadata_generation).value_or(0);
     node.metadata_write_replicas_required =
         static_cast<uint32_t>(record.advert_u64(advert::metadata_write_replicas).value_or(0));
@@ -283,6 +325,8 @@ Registration rule(std::string name, Lanes lanes, Frames frames, bool notificatio
     return out;
 }
 
+// The store's types (objects, presence, claims, deletes, trie questions and their
+// replies, bool_reply among them) are the store node's, registered by Dagda's node.
 std::vector<MachaRegistration> build_registrations() {
     std::vector<MachaRegistration> out;
     const auto control = [&](MessageType type, Frames frames = Frames::any,
@@ -290,13 +334,6 @@ std::vector<MachaRegistration> build_registrations() {
         out.push_back(
             {type, rule(message_type_name(type), Lanes::control, frames, notification, ordered)});
     };
-    const auto data = [&](MessageType type) {
-        out.push_back({type, rule(message_type_name(type), Lanes::data, Frames::not_control)});
-    };
-
-    control(MessageType::have_object);
-    data(MessageType::get_object);
-    data(MessageType::put_object);
     control(MessageType::get_metadata);
     control(MessageType::cas_metadata);
     control(MessageType::seed_metadata);
@@ -310,41 +347,28 @@ std::vector<MachaRegistration> build_registrations() {
     }
     control(MessageType::get_committed_metadata, Frames::control_only);
     control(MessageType::checkpoint_metadata);
-    control(MessageType::delete_object);
     control(MessageType::commit_metadata);
     control(MessageType::cas_metadata_delta);
-    control(MessageType::get_control_object);
-    control(MessageType::put_control_object);
     control(MessageType::get_metadata_identity);
-    data(MessageType::put_object_deferred);
-    data(MessageType::object_durability_barrier);
     control(MessageType::get_metadata_history_entry);
     control(MessageType::has_metadata_history_entry);
     control(MessageType::put_metadata_history_entry, Frames::any, false, true);
     control(MessageType::get_metadata_heads);
     control(MessageType::put_metadata_commit, Frames::any, false, true);
     control(MessageType::accept_metadata_commit, Frames::any, false, true);
-    control(MessageType::retain_objects);
     control(MessageType::get_ingest_jobs);
     control(MessageType::ingest_job_action);
     control(MessageType::get_torrent_jobs);
     control(MessageType::torrent_job_action);
     control(MessageType::session_sync, Frames::control_only, true);
-    control(MessageType::have_objects);
     control(MessageType::get_metadata_history_record);
     control(MessageType::user_sync, Frames::control_only, true);
-    control(MessageType::have_control_objects, Frames::control_only);
     control(MessageType::torrent_intent);
-    control(MessageType::have_valid_objects);
-    control(MessageType::trie_diff);
     control(MessageType::get_unmatched_hints);
     control(MessageType::submit_ingest_job);
 
-    control(MessageType::bool_reply);
-    data(MessageType::object_reply);
     control(MessageType::metadata_reply);
     control(MessageType::cas_reply);
-    control(MessageType::control_object_reply);
     control(MessageType::metadata_identity_reply);
     control(MessageType::metadata_history_entry_reply);
     control(MessageType::metadata_heads_reply);
@@ -353,12 +377,8 @@ std::vector<MachaRegistration> build_registrations() {
     control(MessageType::torrent_jobs_reply);
     control(MessageType::torrent_job_action_reply);
     control(MessageType::session_sync_reply, Frames::control_only);
-    control(MessageType::have_objects_reply);
     control(MessageType::user_sync_reply, Frames::control_only);
-    control(MessageType::have_control_objects_reply, Frames::control_only);
     control(MessageType::torrent_intent_reply);
-    control(MessageType::have_valid_objects_reply);
-    control(MessageType::trie_diff_reply);
     control(MessageType::unmatched_hints_reply);
     control(MessageType::ingest_submit_reply);
     return out;
