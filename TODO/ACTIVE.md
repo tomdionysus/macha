@@ -92,9 +92,12 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   filesystem, fuse, catalogue, ingest, torrent, books, streaming, hydration, runtime, session, web) declared
   `Kind::node` and parsed by the existing `parse_*` from `Settings::document()`, their unknown keys warned, not
   refused; flat keys `plugin_path`, `ffmpeg_log_level`, `service_startup_*_ms`, `rpc.{control,data}_stall_notice_ms`,
-  `rpc.{control,data}_no_progress_ms`, and the seven interim `cluster.*` keys above. Design first: Macha's
-  `key_file` (ClusterKeys master, `dannan_cluster_key()` derives) against Dannan's `cluster.key` file format, and
-  whether `Config`'s node fields come from `node_config()` (one definition) or typed reads. (2) the converter
+  `rpc.{control,data}_no_progress_ms`, and the seven interim `cluster.*` keys above. Design, settled
+  2026-12-02: the key file is compatible as it is (Dannan's `load_cluster_key` is SHA-256 of the trimmed file, then
+  `dannan/auth/1` and `dannan/cluster-id/1`, exactly `dannan_cluster_key()`); `cluster.key` replaces `key_file`, and
+  Macha still calls `load_cluster_keys()` on that path for its own keys. `Config`'s node fields come from
+  `node_config(settings)` (Dannan's parse, one definition), each only where its `cluster.*` key was given
+  (`settings.find`), so Macha's own defaults stand. (2) the converter
   (old to new keys; `inbound_capable` true/false/auto to yes/no/auto; `max_frame_size` to bytes) in the package,
   postinst with a backup, `docs/packaging.md`. (3) `main` on `run_node_program` (the helper builds the node;
   Macha builds its own in `dannan_host.cpp` today). Dannan's headers for this are copied in `build/dannan-*.h`.
