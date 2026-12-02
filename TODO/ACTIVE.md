@@ -51,6 +51,14 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   remux_unavailable, fallback removed). Both green on build-1 (segment-clock: the media_engine suite, 8; remux-unavailable: media_playback 21, media_engine
   7). `feature/session-renewal` (`3c94d564`): PATCH /api/v1/session, `session.ttl_ms` and `max_lifetime_ms`; not built
   yet. Next: build and test it, then the 0.13.0 repin and config.
+- **Exact-start remux, timeline shift (the maintainer, 2026-12-02: "Try a timeline shift first"; raised by Tizen).**
+  A remux generation copies from the keyframe at or before the request (`seek_offset_ms` the rest); the Samsung's
+  player starts only at a keyframe, so seeks and skips land up to a GOP off (Tizen measured: offset 2.954 s played
+  from the next keyframe). Try: keep the copy from the keyframe but put the generation's timeline origin at the
+  request, the frames before it presenting below zero (negative composition offsets, or an `elst` in the init), so
+  a player decodes from the keyframe and shows from the request, `seek_offset_ms` 0. Behind a switch; test on the
+  Samsung (Tizen session) before it becomes the default. Not chosen: re-encoding the partial GOP (no hardware
+  encoder on the Pis; weeks). Tizen meanwhile aims seeks at keyframes from the playlist.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
