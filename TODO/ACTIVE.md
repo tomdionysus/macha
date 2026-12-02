@@ -29,7 +29,11 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   Stutter repro, "Travelers" (`macha:9d773252...`) at 600 s, 40 fragments, transcode and remux: no inter-fragment
   gap on either track, drift a constant -0.043 s, A/V start skew at most +0.204 s. `allocator_in_use` is not in the
   diagnostics; RSS about 1.0 GB minutes after start (live-b 1.9 GB, live-c 1.3 GB, both a week up); recheck later.
-- **Next, in order:** (1) done; (2) done, debs staged, awaiting publication; (3) done on live-a; (2, old text) build the package from
+- **2026-12-02 01:22Z, every node on the 0.97.1 package** (the maintainer published it). live-b 01:15Z and live-c
+  01:22Z moved from the 0.96.2 tarball by `/root/pre-0.97.1/cutover.sh` on each (backups of `/etc/macha`, the unit and
+  drop-ins, and the tarball manifest beside it); both run as `macha`, FUSE mounted, health ok; cluster healthy, 3/3
+  online, metadata writable 3/3. live-b keeps its `dannan-root` custody drop-in. Tizen and Android TV told.
+- **Next, in order:** (1) done; (2) done, published; (3) done on every node; (2, old text) build the package from
   the tag on a build Pi (`build/pi/macha_deb_container.sh` with `/home/maintainer/macha-deb` checked out at the
   tag; stage the debs in `tomcully-apt/incoming/macha/0.97.1/`); the maintainer publishes; (3) `apt install macha`
   on live-a and confirm FUSE mounts; (4) live-b, then live-c, one at a time, by `docs/packaging.md` "Moving a node
@@ -44,7 +48,9 @@ Start fresh; before the context passes about 200k tokens, write this section aga
 - **0.98.0 branches (2026-12-02, local, unpushed):** `feature/segment-clock` (`add94cb1`, segments on the playback
   clock, profile schema 5; release build running on build-1 in `/home/maintainer/macha-repin/build-0.98` against
   Dannan 0.12.4 and plain Dagda 0.5.0 prefixes copied from build-2) and `feature/remux-unavailable` (`a392fca8`, 422
-  remux_unavailable, fallback removed). Neither tested yet. Next: session renewal, then the 0.13.0 repin and config.
+  remux_unavailable, fallback removed). Both green on build-1 (segment-clock: the media_engine suite, 8; remux-unavailable: media_playback 21, media_engine
+  7). `feature/session-renewal` (`3c94d564`): PATCH /api/v1/session, `session.ttl_ms` and `max_lifetime_ms`; not built
+  yet. Next: build and test it, then the 0.13.0 repin and config.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
