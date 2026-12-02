@@ -77,13 +77,13 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   after 02:05Z; files in `/root/elst-probe`, delete after). **Next:** the Tizen session plays all three on the
   Samsung and reports where each starts (control from 96.555 s; a pass shows 102.0 s). Only on a pass build it
   into Macha behind the per-session switch.
-- **Repin and config, `feature/stack-config` (2026-12-02):** pins moved to Dannan 0.13.0 and Dagda 0.5.1
+- **Repin and config, `feature/stack-config` (2026-12-02):** pins moved to Dannan 0.13.1 and Dagda 0.5.1
   (`9f72886`, Dagda's 0.5.1 on 0.13.0, untagged until its CI ends; caught-up is Dagda 0.6.0). Prefixes on build-2
   in `/home/maintainer/deps/prefix-{dannan-0.13.0,dagda-0.5.1}`; Macha builds in `/home/maintainer/macha-stack`.
   No Dannan decoder is called, so lenient decoding needs nothing. The maintainer's choices: UPnP, the connectivity
   check and the external IP timeout go to Dannan's node settings (Dannan agreed, 0.13.1, ABI-compatible, a
   patch pin move: `cluster.upnp.{enabled,external_port,discovery_timeout_ms,lease_seconds}`,
-  `cluster.connectivity_check.{enabled,timeout_ms}`, `cluster.external_ip.timeout_ms`; Macha reads them until then); the stall notices and no-progress deadlines stay Macha's own (its per-call waits); operators'
+  `cluster.connectivity_check.{enabled,timeout_ms}`, `cluster.external_ip.timeout_ms`); the stall notices and no-progress deadlines stay Macha's own (its per-call waits); operators'
   files move by a converter in the package, run from postinst with a backup.
   **Done:** `3c67c634` (local, unpushed): the pins, `refuse_unreachable_cluster = true` and `forget_after` at least
   twice `dead_after` (each broke a test on 0.13.0; the maintainer chose both), CHANGELOG; suite 598/598 on build-2.
@@ -92,7 +92,7 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   filesystem, fuse, catalogue, ingest, torrent, books, streaming, hydration, runtime, session, web) declared
   `Kind::node` and parsed by the existing `parse_*` from `Settings::document()`, their unknown keys warned, not
   refused; flat keys `plugin_path`, `ffmpeg_log_level`, `service_startup_*_ms`, `rpc.{control,data}_stall_notice_ms`,
-  `rpc.{control,data}_no_progress_ms`, and the seven interim `cluster.*` keys above. Design, settled
+  `rpc.{control,data}_no_progress_ms`; the seven connectivity keys are Dannan's (0.13.1), read by `node_config()`. Design, settled
   2026-12-02: the key file is compatible as it is (Dannan's `load_cluster_key` is SHA-256 of the trimmed file, then
   `dannan/auth/1` and `dannan/cluster-id/1`, exactly `dannan_cluster_key()`); `cluster.key` replaces `key_file`, and
   Macha still calls `load_cluster_keys()` on that path for its own keys. `Config`'s node fields come from

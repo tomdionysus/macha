@@ -18,7 +18,7 @@ Build-Depends:
  libswscale-dev,
  libswresample-dev,
  libtorrent-rasterbar-dev,
- libdannan-dev (>= 0.13.0),
+ libdannan-dev (>= 0.13.1),
  libdannan-dev (<< 0.14~),
  libdagda-dev (>= 0.5.1),
  libdagda-dev (<< 0.5.2~),

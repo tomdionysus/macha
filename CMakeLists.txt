@@ -168,9 +168,9 @@ find_package(CURL REQUIRED)
 # because src/http/http_compression.cpp calls deflate() itself.
 find_package(ZLIB REQUIRED)
 find_package(yaml-cpp QUIET)
-# The cluster's transport and node: Dannan 0.13.0, or a later patch of the same
+# The cluster's transport and node: Dannan 0.13.1, or a later patch of the same
 # minor (a patch keeps the minor's ABI; a minor is a new API).
-find_package(dannan 0.13.0 CONFIG REQUIRED)
+find_package(dannan 0.13.1 CONFIG REQUIRED)
 # The store: Dagda, the exact release, built on the same Dannan.
 find_package(dagda 0.5.1 CONFIG REQUIRED)
 

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Built on Dannan 0.13.0 (from 0.12.4) and Dagda 0.5.1 (from 0.5.0). Install both first: `libdannan0.13` and
+- Built on Dannan 0.13.1 (from 0.12.4) and Dagda 0.5.1 (from 0.5.0). Install both first: `libdannan0.13` and
   `libdagda0.5.1`. A node now forwards circuits for peers that cannot reach each other directly (Dannan's relay,
   on by default). A founding node no one can dial is still refused at start, and a peer is still never forgotten
   before it could be declared dead (`forget_after` at least twice `dead_after`), each now set by Macha itself.
