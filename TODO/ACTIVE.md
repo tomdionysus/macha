@@ -51,10 +51,8 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   clock, profile schema 5; release build running on build-1 in `/home/maintainer/macha-repin/build-0.98` against
   Dannan 0.12.4 and plain Dagda 0.5.0 prefixes copied from build-2) and `feature/remux-unavailable` (`a392fca8`, 422
   remux_unavailable, fallback removed). Both green on build-1 (segment-clock: the media_engine suite, 8; remux-unavailable: media_playback 21, media_engine
-  7). `feature/session-renewal` (`3c94d564`): PATCH /api/v1/session, `session.ttl_ms` and `max_lifetime_ms`; not built
-  yet. Its build and the session and config tests run detached on build-2 (`/home/maintainer/session-renewal-run.sh`, claim
-  "macha-19" until 03:43Z): read `/home/maintainer/session-renewal.result` there (build rc, failures only, "finished"), then
-  release the claim. Next: the exact-start timeline shift (below), then the 0.13.0 repin and config.
+  7). `feature/session-renewal` (`3c94d564`): PATCH /api/v1/session, `session.ttl_ms` and `max_lifetime_ms`; green on
+  build-2 (2026-12-02 02:15Z: release build rc 0, session 18/18, config 9/9; claim released). Next: the exact-start timeline shift (below), then the 0.13.0 repin and config.
 - **Exact-start remux, timeline shift (the maintainer, 2026-12-02: "Try a timeline shift first"; raised by Tizen).**
   A remux generation copies from the keyframe at or before the request (`seek_offset_ms` the rest); the Samsung's
   player starts only at a keyframe, so seeks and skips land up to a GOP off (Tizen measured: offset 2.954 s played
