@@ -18,10 +18,10 @@ Build-Depends:
  libswscale-dev,
  libswresample-dev,
  libtorrent-rasterbar-dev,
- libdannan-dev (>= 0.12.4),
- libdannan-dev (<< 0.13~),
- libdagda-dev (>= 0.5.0),
- libdagda-dev (<< 0.5.1~),
+ libdannan-dev (>= 0.13.0),
+ libdannan-dev (<< 0.14~),
+ libdagda-dev (>= 0.5.1),
+ libdagda-dev (<< 0.5.2~),
  fuse3 <!nocheck>,
 Standards-Version: 4.7.0
 Homepage: https://github.com/tomdionysus/macha

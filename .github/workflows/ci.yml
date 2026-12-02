@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 env:
-  DANNAN_VERSION: "0.12.4"
-  DAGDA_VERSION: "0.5.0"
+  DANNAN_VERSION: "0.13.0"
+  DAGDA_VERSION: "0.5.1"
 
 jobs:
   build-and-test:

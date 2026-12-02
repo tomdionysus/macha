@@ -77,6 +77,14 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   after 02:05Z; files in `/root/elst-probe`, delete after). **Next:** the Tizen session plays all three on the
   Samsung and reports where each starts (control from 96.555 s; a pass shows 102.0 s). Only on a pass build it
   into Macha behind the per-session switch.
+- **Repin and config, `feature/stack-config` (2026-12-02):** pins moved to Dannan 0.13.0 and Dagda 0.5.1
+  (`9f72886`, Dagda's 0.5.1 on 0.13.0, untagged until its CI ends; caught-up is Dagda 0.6.0). Prefixes on build-2
+  in `/home/maintainer/deps/prefix-{dannan-0.13.0,dagda-0.5.1}`; Macha builds in `/home/maintainer/macha-stack`.
+  No Dannan decoder is called, so lenient decoding needs nothing. The maintainer's choices: UPnP, the connectivity
+  check and the external IP timeout go to Dannan's node settings (Dannan agreed, 0.13.1, ABI-compatible, a
+  patch pin move: `cluster.upnp.{enabled,external_port,discovery_timeout_ms,lease_seconds}`,
+  `cluster.connectivity_check.{enabled,timeout_ms}`, `cluster.external_ip.timeout_ms`; Macha reads them until then); the stall notices and no-progress deadlines stay Macha's own (its per-call waits); operators'
+  files move by a converter in the package, run from postinst with a backup.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).

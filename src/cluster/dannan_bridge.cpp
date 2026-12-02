@@ -51,10 +51,14 @@ dannan::NodeConfig dannan_node_config(const Config& config, dannan::identity::Cl
     }
     out.heartbeat = config.heartbeat;
     out.dead_after = config.dead_after;
-    out.forget_after = config.maintenance.garbage_grace;
+    // A peer is never forgotten before it could be declared dead.
+    out.forget_after =
+        std::max<std::chrono::milliseconds>(config.maintenance.garbage_grace, 2 * config.dead_after);
     out.telemetry_interval = config.telemetry_interval;
     out.connect_timeout = config.connect_timeout;
     out.max_frame = config.max_frame_size;
+    // A founding node no one can dial could never be joined: refused at start.
+    out.refuse_unreachable_cluster = true;
     // Each call names its own deadline and watch; none is applied node-wide.
     out.control_no_progress = std::chrono::milliseconds(0);
     out.data_no_progress = std::chrono::milliseconds(0);
