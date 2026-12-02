@@ -15,15 +15,16 @@ Start fresh; before the context passes about 200k tokens, write this section aga
 - **Released:** 0.97.0 (develop `f4aaa422`, main `d7f370de`, tag `0.97.0`, GitHub CI and CodeQL green, GitHub
   release with the arm64 deb). The maintainer published Macha 0.97.0, Dannan 0.12.4 and Dagda 0.5.0 to the
   tomcully.com apt repository (verified: index entries present, the deb's SHA-256 matches the build).
-- **0.97.1, committed, not tagged:** develop `e78e3b4f` (pushed): the packaged node's FUSE mount (lift the
-  mountpoint's immutable flag for fusermount3, set it again after), apt install docs, the tarball-to-package steps.
-  Release build and suite green on build-2 (598 / 31 / 21). GitHub CI run 46738807431 was in progress when paused:
-  read its result (`gh run view 46738807431`), do not watch it.
+- **0.97.1, tagged and pushed (2026-12-02):** release `e78e3b4f`, main `f4cd2c71`, tag `0.97.1`; GitHub CI run
+  46738807431 green. The packaged node's FUSE mount (lift the mountpoint's immutable flag for fusermount3, set it
+  again after), apt install docs, the tarball-to-package steps. The deb is built on build-2 from the tag (the
+  build script is untracked: copied to `/home/maintainer/macha_deb_container.sh`; the tag pushed into
+  `/home/maintainer/macha-deb` from the Mac, the Pi has no GitHub access).
 - **Live nodes:** live-a moved to the 0.97.0 package (runs as `macha`, healthy, metadata writable 3/3) but **its
   FUSE mount is down** until 0.97.1 (fusermount3 refuses the immutable mountpoint). Its backup and the cutover
   script are in `/root/pre-0.97.0/` there; `/mnt/diskB` itself was given to `macha` (the FUSE journal's
   directory). live-b and live-c are still on the 0.96.2 tarball, FUSE working. The rollout is paused.
-- **Next, in order:** (1) if CI is green, merge develop to main, tag `0.97.1`, push; (2) build the package from
+- **Next, in order:** (1) done; (2) build the package from
   the tag on a build Pi (`build/pi/macha_deb_container.sh` with `/home/maintainer/macha-deb` checked out at the
   tag; stage the debs in `tomcully-apt/incoming/macha/0.97.1/`); the maintainer publishes; (3) `apt install macha`
   on live-a and confirm FUSE mounts; (4) live-b, then live-c, one at a time, by `docs/packaging.md` "Moving a node
@@ -31,8 +32,11 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   file list; chown the paths listed there; the secrets `0640` group `macha`); (5) on the first 0.97.1 node rerun
   `build/stutter/repro.py` and check the heap; (6) GitHub release 0.97.1 (notes from the CHANGELOG, the deb
   attached).
-- **Owed:** Tizen: a media id with intro or credits chapters, and whether the container's start time is already
-  subtracted from chapter times (check on the first real file). Core: confirm when 0.98.0 (session renewal,
+- **Found 2026-12-02, reported, not fixed:** skip segments are raw container chapter times (`probe_chapters`,
+  `media_engine.cpp`), while the playback clock runs from `format->start_time`; a file with a nonzero start time
+  gets segments late by it. Tizen told not to offset in the client (sent two test ids on live-a). Awaiting the
+  maintainer's word on 0.98.0.
+- **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
 - **Rules from 2026-12-01** (`CLAUDE-STYLE-2026.md`, Tests): full matrix only for x.y.0, once, reruns only until a
