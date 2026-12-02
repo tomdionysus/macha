@@ -85,6 +85,19 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   patch pin move: `cluster.upnp.{enabled,external_port,discovery_timeout_ms,lease_seconds}`,
   `cluster.connectivity_check.{enabled,timeout_ms}`, `cluster.external_ip.timeout_ms`; Macha reads them until then); the stall notices and no-progress deadlines stay Macha's own (its per-call waits); operators'
   files move by a converter in the package, run from postinst with a backup.
+  **Done:** `3c67c634` (local, unpushed): the pins, `refuse_unreachable_cluster = true` and `forget_after` at least
+  twice `dead_after` (each broke a test on 0.13.0; the maintainer chose both), CHANGELOG; suite 598/598 on build-2.
+  **Next, the config reader, in steps:** (1) `config.cpp` reads through `dannan::config::Reader` with
+  `supervise::add_program_settings(reader, "MACHA")`; Macha's sections (storage, cache, dht, maintenance,
+  filesystem, fuse, catalogue, ingest, torrent, books, streaming, hydration, runtime, session, web) declared
+  `Kind::node` and parsed by the existing `parse_*` from `Settings::document()`, their unknown keys warned, not
+  refused; flat keys `plugin_path`, `ffmpeg_log_level`, `service_startup_*_ms`, `rpc.{control,data}_stall_notice_ms`,
+  `rpc.{control,data}_no_progress_ms`, and the seven interim `cluster.*` keys above. Design first: Macha's
+  `key_file` (ClusterKeys master, `dannan_cluster_key()` derives) against Dannan's `cluster.key` file format, and
+  whether `Config`'s node fields come from `node_config()` (one definition) or typed reads. (2) the converter
+  (old to new keys; `inbound_capable` true/false/auto to yes/no/auto; `max_frame_size` to bytes) in the package,
+  postinst with a backup, `docs/packaging.md`. (3) `main` on `run_node_program` (the helper builds the node;
+  Macha builds its own in `dannan_host.cpp` today). Dannan's headers for this are copied in `build/dannan-*.h`.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
