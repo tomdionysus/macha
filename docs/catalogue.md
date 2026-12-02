@@ -146,8 +146,9 @@ an "up next" prompt may show. `source` says where a segment came from:
 segment when its title is one, from its first word with at most a qualifier
 after (`Intro`, `Opening Credits`, `Recap`, `Previously on ...`, `End
 Credits`, `Ending 2`, `Outro`, `Preview`, `Next Time ...`; `OP` and `ED` as the
-whole title), in any case; adjacent chapters of one kind join. Segments are in
-start order. A media with none answers an empty list. Media the route cannot
+whole title), in any case; adjacent chapters of one kind join. Times are on
+the playback clock, from the container's start time, so a client seeks to them
+as given. Segments are in start order. A media with none answers an empty list. Media the route cannot
 place answers exactly as the profile route does (the table above), with
 `422 segments_not_applicable` for a book. Segments can gain other sources
 later, so the answer is served `no-cache`.

@@ -403,16 +403,24 @@ std::string stream_language(const AVStream* stream) {
     return {};
 }
 
-// The container's chapters in milliseconds, with their titles; one that ends
-// before it starts is not a chapter.
+// The container's chapters in milliseconds on the playback clock, which runs
+// from the container's start time; with their titles. A chapter that ends
+// before it starts, or before playback begins, is not one; one that starts
+// before playback begins starts at 0.
 std::vector<MediaChapter> probe_chapters(const AVFormatContext* format) {
+    const int64_t start_ms =
+        format->start_time == AV_NOPTS_VALUE
+            ? 0
+            : av_rescale_q(format->start_time, AV_TIME_BASE_Q, AVRational{1, 1000});
     std::vector<MediaChapter> out;
     for (unsigned i = 0; i < format->nb_chapters; ++i) {
         const auto* chapter = format->chapters[i];
         MediaChapter item;
-        item.start_ms = av_rescale_q(chapter->start, chapter->time_base, AVRational{1, 1000});
-        item.end_ms = av_rescale_q(chapter->end, chapter->time_base, AVRational{1, 1000});
-        if (item.start_ms < 0 || item.end_ms <= item.start_ms)
+        item.start_ms =
+            av_rescale_q(chapter->start, chapter->time_base, AVRational{1, 1000}) - start_ms;
+        item.end_ms = av_rescale_q(chapter->end, chapter->time_base, AVRational{1, 1000}) - start_ms;
+        item.start_ms = std::max<int64_t>(item.start_ms, 0);
+        if (item.end_ms <= item.start_ms)
             continue;
         if (const auto* tag = av_dict_get(chapter->metadata, "title", nullptr, 0);
             tag && tag->value)

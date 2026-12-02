@@ -1,5 +1,12 @@
 # Current release
 
+## Unreleased
+
+- API: skip segments are on the playback clock. A container whose start time is not 0 (MPEG-TS, some MP4 edit
+  lists) had its segments late by that start time; chapter times now count from it, a chapter straddling it starts
+  at 0 and one wholly before it is dropped. The stored profile is schema 5, so an older profile with video is
+  probed again on its next use.
+
 ## 0.97.1: the packaged node mounts FUSE
 
 - FUSE: a node running as the `macha` user (the package) mounts. Macha keeps the mountpoint immutable

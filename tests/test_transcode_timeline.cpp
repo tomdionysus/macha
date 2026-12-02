@@ -115,6 +115,11 @@ struct SourceShape {
     // Audio stored this far behind the video it accompanies, as many real files
     // do; written without interleaving so the file keeps that order.
     double audio_lag_seconds{};
+    // Every timestamp written this far after zero, so the container's start
+    // time is not 0, as MPEG-TS and some MP4 edit lists have.
+    double start_offset_seconds{};
+    // Chapters, in container time (the offset included).
+    std::vector<MediaChapter> chapters;
 };
 
 void write_cue(AVFormatContext* out, AVStream* stream, const SubtitleCue& cue) {
@@ -244,6 +249,25 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
         subtitle_stream->time_base = AVRational{1, 1000};
         require_av(av_dict_set(&subtitle_stream->metadata, "language", "eng", 0),
                    "set source subtitle language");
+    }
+
+    out->output_ts_offset = static_cast<int64_t>(shape.start_offset_seconds * AV_TIME_BASE);
+    for (const auto& chapter : shape.chapters) {
+        auto** grown = static_cast<AVChapter**>(
+            av_realloc_array(out->chapters, out->nb_chapters + 1, sizeof(AVChapter*)));
+        if (!grown)
+            throw std::runtime_error("allocate source chapters");
+        out->chapters = grown;
+        auto* item = static_cast<AVChapter*>(av_mallocz(sizeof(AVChapter)));
+        if (!item)
+            throw std::runtime_error("allocate source chapter");
+        item->id = out->nb_chapters + 1;
+        item->time_base = AVRational{1, 1000};
+        item->start = chapter.start_ms;
+        item->end = chapter.end_ms;
+        require_av(av_dict_set(&item->metadata, "title", chapter.title.c_str(), 0),
+                   "set source chapter title");
+        out->chapters[out->nb_chapters++] = item;
     }
 
     require_av(avio_open(&out->pb, path.c_str(), AVIO_FLAG_WRITE), "open source file");
@@ -1197,6 +1221,49 @@ RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
 }
 
 } // namespace
+
+MACHA_TEST("media_engine", test_chapters_are_on_the_playback_clock) {
+    // Playback runs from the container's start time, so a chapter's times are
+    // reported from it: a container starting at 7 s puts a chapter written at
+    // 17 s at 10 s. One straddling the start begins at 0; one wholly before it
+    // is not reported.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    for (const double offset : {0.0, 7.0}) {
+        const int64_t offset_ms = std::llround(offset * 1000.0);
+        SourceShape shape;
+        shape.seconds = 30.0;
+        shape.start_offset_seconds = offset;
+        shape.chapters = {{offset_ms + 4000, offset_ms + 14000, "Intro"},
+                          {offset_ms + 14000, offset_ms + 30000, "Story"}};
+        if (offset_ms > 0)
+            shape.chapters.insert(shape.chapters.begin(),
+                                  {{offset_ms - 3000, offset_ms - 1000, "Before"},
+                                   {offset_ms - 2000, offset_ms + 4000, "Recap"}});
+        else
+            shape.chapters.insert(shape.chapters.begin(), {0, 4000, "Recap"});
+        const auto synthesized = synthesize_source(temp.path() / "chapters.mkv", "matroska", shape);
+        MediaSource source;
+        source.media_id = "macha:chapters";
+        source.logical_path = "/TV/chapters.mkv";
+        source.size = synthesized.bytes.size();
+        source.open = [&synthesized](MediaReadPurpose) {
+            return std::make_shared<MemoryInput>(synthesized.bytes);
+        };
+        const auto probe = engine->probe(source, std::chrono::milliseconds{30000});
+        // The same playback times whatever the container's start time.
+        const std::vector<MediaChapter> expected = {
+            {0, 4000, "Recap"}, {4000, 14000, "Intro"}, {14000, 30000, "Story"}};
+        REQUIRE(probe.chapters.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+            CHECK(probe.chapters[i].start_ms == expected[i].start_ms);
+            CHECK(probe.chapters[i].end_ms == expected[i].end_ms);
+            CHECK(probe.chapters[i].title == expected[i].title);
+        }
+    }
+}
 
 MACHA_TEST("media_engine",
            test_a_remux_copies_every_packet_into_fragments_cut_at_planned_keyframes) {
