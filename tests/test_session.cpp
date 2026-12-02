@@ -115,9 +115,62 @@ MACHA_FAST_TEST("session", test_session_revoke_invalidates_immediately) {
     CHECK(introspected.status == 401);
 }
 
+MACHA_FAST_TEST("session", test_session_renews_until_signed_out) {
+    // PATCH renews the caller's own session with the same token; a signed-out
+    // session stays out.
+    TestCluster cluster;
+    BareNode node(cluster.node_config("n1"), cluster.keys());
+    give_anonymous_account(node);
+    SessionApi api(node, node.accounts());
+
+    auto created = api.handle(session_request("POST"));
+    REQUIRE(created.status == 201);
+    auto body = Json::parse(std::string(created.body.begin(), created.body.end()));
+    const auto token = body.find("token")->asString();
+    const auto first_expiry = body.find("expires_unix_ms")->asInt64();
+    const auto renewable_until = body.find("renewable_until_unix_ms")->asInt64();
+    CHECK(renewable_until >= first_expiry);
+
+    auto validated = node.sessions().validate(token);
+    REQUIRE(validated.has_value());
+    const auto identity = session_identity(*validated);
+
+    std::this_thread::sleep_for(5ms);
+    auto renewed = api.handle(session_request("PATCH", identity));
+    REQUIRE(renewed.status == 200);
+    auto renewed_body = Json::parse(std::string(renewed.body.begin(), renewed.body.end()));
+    CHECK(renewed_body.find("status")->asString() == "ok");
+    CHECK(renewed_body.find("expires_unix_ms")->asInt64() > first_expiry);
+    CHECK(renewed_body.find("renewable_until_unix_ms")->asInt64() == renewable_until);
+    CHECK(renewed_body.find("token") == nullptr);
+    CHECK(node.sessions().validate(token).has_value());
+
+    REQUIRE(api.handle(session_request("DELETE", identity)).status == 204);
+    CHECK(api.handle(session_request("PATCH", identity)).status == 401);
+    CHECK(!node.sessions().validate(token).has_value());
+}
+
+MACHA_FAST_TEST("session", test_session_renewal_never_passes_the_lifetime_cap) {
+    // The cap counts from the mint: renewing keeps the session to it, and once
+    // there the session expires however often it was renewed.
+    SessionManager manager(1min, 200ms, 16);
+    auto minted = manager.create({"anonymous"});
+    REQUIRE(minted.has_value());
+    const auto cap = manager.renewable_until_unix_ms(minted->session);
+    CHECK(cap == minted->session.created_unix_ms + 200);
+    CHECK(minted->session.expires_unix_ms == cap);
+    auto renewed = manager.renew(minted->session.token_hash);
+    REQUIRE(renewed.has_value());
+    CHECK(renewed->expires_unix_ms == cap);
+    CHECK(renewed->version == minted->session.version + 1);
+    std::this_thread::sleep_for(250ms);
+    CHECK(!manager.renew(minted->session.token_hash).has_value());
+    CHECK(!manager.validate(minted->bearer_token).has_value());
+}
+
 MACHA_FAST_TEST("session", test_session_expiry) {
     TempDir dir;
-    SessionManager manager(50ms, 16, dir.path() / "sessions.bin");
+    SessionManager manager(50ms, 1h, 16, dir.path() / "sessions.bin");
     auto minted_opt = manager.create({"anonymous"});
     REQUIRE(minted_opt.has_value());
     auto& minted = *minted_opt;
@@ -132,7 +185,7 @@ MACHA_FAST_TEST("session", test_session_expiry) {
 
 MACHA_FAST_TEST("session", test_session_create_enforces_max_sessions) {
     // create() enforces max_sessions locally, not only apply() on the gossip path.
-    SessionManager manager(1min, 2);
+    SessionManager manager(1min, 1h, 2);
     REQUIRE(manager.create({"anonymous"}).has_value());
     REQUIRE(manager.create({"anonymous"}).has_value());
     CHECK(!manager.create({"anonymous"}).has_value());
@@ -161,7 +214,7 @@ MACHA_FAST_TEST("session", test_session_lww_tie_prefers_revoked) {
     revoked.revoked = true;
 
     {
-        SessionManager manager(1min, 16);
+        SessionManager manager(1min, 1h, 16);
         CHECK(manager.apply(base));
         // Same version, revoked side must win regardless of which arrived first.
         CHECK(manager.apply(revoked));
@@ -170,7 +223,7 @@ MACHA_FAST_TEST("session", test_session_lww_tie_prefers_revoked) {
         CHECK(found->revoked);
     }
     {
-        SessionManager manager(1min, 16);
+        SessionManager manager(1min, 1h, 16);
         CHECK(manager.apply(revoked));
         // A non-revoked record at the same version must not un-revoke it.
         CHECK(!manager.apply(base));
@@ -185,7 +238,7 @@ MACHA_FAST_TEST("session", test_session_survives_persist_reload) {
     const auto path = dir.path() / "sessions.bin";
     std::string token;
     {
-        SessionManager manager(1min, 16, path);
+        SessionManager manager(1min, 1h, 16, path);
         auto minted_opt = manager.create({"anonymous"});
         REQUIRE(minted_opt.has_value());
         auto& minted = *minted_opt;
@@ -193,20 +246,20 @@ MACHA_FAST_TEST("session", test_session_survives_persist_reload) {
         manager.persist();
     }
     {
-        SessionManager reloaded(1min, 16, path);
+        SessionManager reloaded(1min, 1h, 16, path);
         auto validated = reloaded.validate(token);
         REQUIRE(validated.has_value());
         CHECK(session_has_role(*validated, "anonymous"));
     }
     // An already-expired session must not be reloaded as live.
     {
-        SessionManager manager(50ms, 16, path);
+        SessionManager manager(50ms, 1h, 16, path);
         auto minted_opt = manager.create({"anonymous"});
         REQUIRE(minted_opt.has_value());
         auto& minted = *minted_opt;
         std::this_thread::sleep_for(80ms);
         manager.persist();
-        SessionManager reloaded(50ms, 16, path);
+        SessionManager reloaded(50ms, 1h, 16, path);
         CHECK(!reloaded.validate(minted.bearer_token).has_value());
     }
 }

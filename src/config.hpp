@@ -583,8 +583,11 @@ struct RuntimeConfig {
 };
 
 struct SessionConfig {
-    // Fixed lifetime from creation (no sliding renewal); then POST /api/v1/session again.
-    std::chrono::milliseconds anonymous_ttl{std::chrono::hours(24 * 30)};
+    // A session lives this long from its mint or its last renewal (PATCH
+    // /api/v1/session), and never past max_lifetime from its mint; then the
+    // client signs in again.
+    std::chrono::milliseconds ttl{std::chrono::hours(24 * 30)};
+    std::chrono::milliseconds max_lifetime{std::chrono::hours(24 * 90)};
     size_t max_sessions{4096};
     // POST /api/v1/session without credentials mints a session for the
     // "anonymous" account, with that account's current roles (set through the

@@ -369,8 +369,12 @@ void validate(Config& config) {
     if (config.streaming.session_unused_idle < std::chrono::seconds(30))
         throw std::runtime_error("streaming.session_unused_idle_ms must be >= 30000");
     // No ordering check against session_idle: the reaper takes the lesser.
-    if (config.session.anonymous_ttl < std::chrono::minutes(1))
-        throw std::runtime_error("session.anonymous_ttl_ms must be >= 60000");
+    if (config.session.ttl < std::chrono::minutes(1))
+        throw std::runtime_error("session.ttl_ms must be >= 60000");
+    if (config.session.max_lifetime < std::chrono::hours(24 * 30) ||
+        config.session.max_lifetime < config.session.ttl)
+        throw std::runtime_error(
+            "session.max_lifetime_ms must be at least 30 days and at least session.ttl_ms");
     if (!config.session.max_sessions || config.session.max_sessions > 1'000'000)
         throw std::runtime_error("session.max_sessions must be 1..1000000");
     // Scheme, host, optional port; no path, since clients treat it as an origin.

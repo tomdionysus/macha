@@ -31,7 +31,7 @@ constexpr auto gossip_reannounce_interval = std::chrono::seconds(30);
 Accounts::Accounts(const Config& cfg, const NodeIdentity& identity, NodeRuntime& node,
                    MessageRoutes& routes)
     : cfg_(cfg), identity_(identity), node_(node), routes_(routes),
-      sessions_(cfg.session.anonymous_ttl, cfg.session.max_sessions,
+      sessions_(cfg.session.ttl, cfg.session.max_lifetime, cfg.session.max_sessions,
                 cfg.state_path / "sessions" / "sessions.bin"),
       users_(cfg.session.max_users, cfg.state_path / "users" / "users.bin",
              hkdf_sha256(

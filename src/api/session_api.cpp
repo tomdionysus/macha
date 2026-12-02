@@ -16,15 +16,18 @@ Json parse_body(const HttpRequest& request) {
     return root;
 }
 
-Json session_json(const AuthSession& session, const UserStore& users, std::string_view token = {}) {
+Json session_json(const AuthSession& session, const SessionManager& sessions,
+                  const UserStore& users, std::string_view token = {}) {
     Json::Array roles;
     for (const auto& role : session.roles)
         roles.emplace_back(role);
     Json::Object out;
+    out["status"] = "ok";
     out["id"] = session.id;
     out["roles"] = std::move(roles);
     out["created_unix_ms"] = static_cast<uint64_t>(session.created_unix_ms);
     out["expires_unix_ms"] = static_cast<uint64_t>(session.expires_unix_ms);
+    out["renewable_until_unix_ms"] = sessions.renewable_until_unix_ms(session);
     if (!session.user_id.empty()) {
         out["user_id"] = session.user_id;
         // The name too: every client shows who is signed in, and would otherwise
@@ -159,7 +162,9 @@ HttpResponse SessionApi::handle(const HttpRequest& request) {
                                   "this node's session capacity is exhausted; retry shortly");
             accounts_.propagate_session(minted->session);
             return http_json(
-                201, session_json(minted->session, accounts_.users(), minted->bearer_token).dump());
+                201, session_json(minted->session, sessions_, accounts_.users(),
+                                  minted->bearer_token)
+                         .dump());
         }
 
         // Every other route under /api/v1/session acts on the caller's current
@@ -171,7 +176,16 @@ HttpResponse SessionApi::handle(const HttpRequest& request) {
             auto session = sessions_.find(request.session->token_hash);
             if (!session)
                 return http_error(401, "unauthorized", "session is no longer valid");
-            return http_json(200, session_json(*session, accounts_.users()).dump());
+            return http_json(200, session_json(*session, sessions_, accounts_.users()).dump());
+        }
+
+        // Renews the caller's own session, same token; replicated as a mint is.
+        if (request.method == "PATCH") {
+            auto renewed = sessions_.renew(request.session->token_hash);
+            if (!renewed)
+                return http_error(401, "unauthorized", "session is no longer valid");
+            accounts_.propagate_session(*renewed);
+            return http_json(200, session_json(*renewed, sessions_, accounts_.users()).dump());
         }
 
         if (request.method == "DELETE") {

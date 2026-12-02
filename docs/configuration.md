@@ -942,7 +942,8 @@ how long after a torrent completes it is removed; it is reported as
 ```yaml
 session:
   allow_anonymous: true
-  anonymous_ttl_ms: 2592000000
+  ttl_ms: 2592000000
+  max_lifetime_ms: 7776000000
   max_sessions: 4096
   max_users: 4096
   max_concurrent_password_checks: 2
@@ -951,7 +952,8 @@ session:
 ```
 
 - `allow_anonymous` (default true): `POST /api/v1/session` without credentials mints a session for the `anonymous` account, with that account's current roles. False requires a sign-in for everything.
-- `anonymous_ttl_ms` (30 days, at least 60000): a session's lifetime from creation. There is no renewal; a client signs in again.
+- `ttl_ms` (30 days, at least 60000): how long a session lasts from its sign-in or its last renewal. `PATCH /api/v1/session` with the session's own bearer token renews it, same token, to the lesser of `ttl_ms` from now and `max_lifetime_ms` from its sign-in, and answers `200` with `expires_unix_ms` and `renewable_until_unix_ms`; a revoked, signed-out or expired session is `401`. The old name `anonymous_ttl_ms` is read as this, with a warning.
+- `max_lifetime_ms` (90 days, at least 30 days and at least `ttl_ms`): the absolute cap from sign-in; after it the client signs in again. Sign-out and revocation stay final.
 - `max_sessions` (4096, 1..1000000) and `max_users` (4096): limits on sessions and accounts.
 - `max_concurrent_password_checks` (2): scrypt checks in flight on this node, at least 1 and below `catalogue.api.control_workers` (see API server above). It is a local brake and is not replicated.
 - `failed_login_attempts` (5) and `failed_login_lockout_ms` (30000): repeated failed sign-ins lock the account out briefly.

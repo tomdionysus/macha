@@ -105,9 +105,10 @@ std::vector<AuthSession> decode_sessions(std::span<const uint8_t> bytes) {
     return values;
 }
 
-SessionManager::SessionManager(std::chrono::milliseconds anonymous_ttl, size_t max_sessions,
+SessionManager::SessionManager(std::chrono::milliseconds ttl,
+                               std::chrono::milliseconds max_lifetime, size_t max_sessions,
                                std::filesystem::path persisted_path)
-    : anonymous_ttl_(anonymous_ttl), max_sessions_(max_sessions),
+    : ttl_(ttl), max_lifetime_(max_lifetime), max_sessions_(max_sessions),
       persisted_path_(std::move(persisted_path)) {
     if (persisted_path_.empty() || !std::filesystem::exists(persisted_path_))
         return;
@@ -171,7 +172,8 @@ std::optional<MintedSession> SessionManager::create(std::vector<std::string> rol
     session.user_id = std::move(user_id);
     session.credential_generation = credential_generation;
     session.created_unix_ms = now;
-    session.expires_unix_ms = now + static_cast<uint64_t>(anonymous_ttl_.count());
+    session.expires_unix_ms = std::min(now + static_cast<uint64_t>(ttl_.count()),
+                                       renewable_until_unix_ms(session));
     session.version = 1;
 
     {
@@ -211,6 +213,24 @@ std::optional<AuthSession> SessionManager::revoke(const Hash256& token_hash) {
     ++found->second.session.version;
     found->second.received = Clock::now();
     return found->second.session;
+}
+
+std::optional<AuthSession> SessionManager::renew(const Hash256& token_hash) {
+    WriteLock lock(mutex_);
+    auto found = by_token_hash_.find(token_hash);
+    const auto now = unix_ms();
+    if (found == by_token_hash_.end() || !session_live(found->second.session, now))
+        return std::nullopt;
+    auto& session = found->second.session;
+    session.expires_unix_ms =
+        std::min(now + static_cast<uint64_t>(ttl_.count()), renewable_until_unix_ms(session));
+    ++session.version;
+    found->second.received = Clock::now();
+    return session;
+}
+
+uint64_t SessionManager::renewable_until_unix_ms(const AuthSession& session) const {
+    return session.created_unix_ms + static_cast<uint64_t>(max_lifetime_.count());
 }
 
 std::vector<AuthSession> SessionManager::recent(std::chrono::milliseconds max_age,

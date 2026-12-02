@@ -657,8 +657,10 @@ session:
   # login everywhere, which a television cannot practically do.
   allow_anonymous: true
 
-  # Sessions last this long from creation; there is no renewal.
-  anonymous_ttl_ms: 2592000000
+  # A session lasts this long from its sign-in or its last renewal (PATCH
+  # /api/v1/session), and never past max_lifetime_ms from its sign-in.
+  ttl_ms: 2592000000
+  max_lifetime_ms: 7776000000
   max_sessions: 4096
   max_users: 4096
 

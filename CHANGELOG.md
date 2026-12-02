@@ -1,5 +1,13 @@
 # Current release
 
+## Unreleased
+
+- API: `PATCH /api/v1/session` renews the caller's own session, same token, to the lesser of `session.ttl_ms` from
+  now and `session.max_lifetime_ms` (90 days, at least 30) from sign-in; the change replicates as a sign-in does.
+  Every session answer carries `renewable_until_unix_ms` and `status`. A revoked, signed-out or expired session is
+  `401`.
+- Configuration: `session.anonymous_ttl_ms` is now `session.ttl_ms`; the old name is read, with a warning.
+
 ## 0.97.1: the packaged node mounts FUSE
 
 - FUSE: a node running as the `macha` user (the package) mounts. Macha keeps the mountpoint immutable

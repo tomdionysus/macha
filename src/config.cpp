@@ -917,9 +917,14 @@ void parse_session(const ConfigNode& root, Config& c) {
     auto session = root["session"];
     if (!session)
         return;
-    if (session["anonymous_ttl_ms"])
-        c.session.anonymous_ttl =
-            milliseconds(session["anonymous_ttl_ms"], "session.anonymous_ttl_ms");
+    if (session["anonymous_ttl_ms"] && !session["ttl_ms"]) {
+        Log::warn("config: session.anonymous_ttl_ms is now session.ttl_ms; read as that");
+        c.session.ttl = milliseconds(session["anonymous_ttl_ms"], "session.anonymous_ttl_ms");
+    }
+    if (session["ttl_ms"])
+        c.session.ttl = milliseconds(session["ttl_ms"], "session.ttl_ms");
+    if (session["max_lifetime_ms"])
+        c.session.max_lifetime = milliseconds(session["max_lifetime_ms"], "session.max_lifetime_ms");
     if (session["max_sessions"])
         c.session.max_sessions = session["max_sessions"].as<size_t>();
     if (session["allow_anonymous"])

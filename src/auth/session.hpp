@@ -55,8 +55,8 @@ struct MintedSession {
 // is the invalidation everywhere else.
 class SessionManager {
   public:
-    SessionManager(std::chrono::milliseconds anonymous_ttl, size_t max_sessions,
-                   std::filesystem::path persisted_path = {});
+    SessionManager(std::chrono::milliseconds ttl, std::chrono::milliseconds max_lifetime,
+                   size_t max_sessions, std::filesystem::path persisted_path = {});
 
     // Hot path, once per gated request: one shared-lock lookup, no other locks.
     std::optional<AuthSession> validate(std::string_view bearer_token) const;
@@ -69,6 +69,12 @@ class SessionManager {
                                         uint64_t credential_generation = 0);
     bool apply(AuthSession); // local merge, LWW by version
     std::optional<AuthSession> revoke(const Hash256& token_hash);
+    // Extends a live session to the lesser of ttl from now and max_lifetime
+    // from its mint; nullopt when it is revoked, expired or unknown. The
+    // caller propagates the result, as for a mint.
+    std::optional<AuthSession> renew(const Hash256& token_hash);
+    // The latest a session can be renewed to.
+    uint64_t renewable_until_unix_ms(const AuthSession&) const;
 
     std::vector<AuthSession> recent(std::chrono::milliseconds max_age,
                                     size_t max_records = 4096) const;
@@ -85,7 +91,8 @@ class SessionManager {
 
     mutable SharedMutex mutex_;
     std::map<Hash256, Record> by_token_hash_ MACHA_GUARDED_BY(mutex_);
-    const std::chrono::milliseconds anonymous_ttl_;
+    const std::chrono::milliseconds ttl_;
+    const std::chrono::milliseconds max_lifetime_;
     const size_t max_sessions_;
     const std::filesystem::path persisted_path_;
 };
