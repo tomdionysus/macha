@@ -24,7 +24,12 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   FUSE mount is down** until 0.97.1 (fusermount3 refuses the immutable mountpoint). Its backup and the cutover
   script are in `/root/pre-0.97.0/` there; `/mnt/diskB` itself was given to `macha` (the FUSE journal's
   directory). live-b and live-c are still on the 0.96.2 tarball, FUSE working. The rollout is paused.
-- **Next, in order:** (1) done; (2) build the package from
+- **2026-12-02 00:30Z, live-a on 0.97.1** from the staged deb (the maintainer's word: install before publication).
+  FUSE mounts, owned by `macha`, `allow_other` off, so only `macha` reads it (root's `ls` is refused, as designed).
+  Stutter repro, "Travelers" (`macha:9d773252...`) at 600 s, 40 fragments, transcode and remux: no inter-fragment
+  gap on either track, drift a constant -0.043 s, A/V start skew at most +0.204 s. `allocator_in_use` is not in the
+  diagnostics; RSS about 1.0 GB minutes after start (live-b 1.9 GB, live-c 1.3 GB, both a week up); recheck later.
+- **Next, in order:** (1) done; (2) done, debs staged, awaiting publication; (3) done on live-a; (2, old text) build the package from
   the tag on a build Pi (`build/pi/macha_deb_container.sh` with `/home/maintainer/macha-deb` checked out at the
   tag; stage the debs in `tomcully-apt/incoming/macha/0.97.1/`); the maintainer publishes; (3) `apt install macha`
   on live-a and confirm FUSE mounts; (4) live-b, then live-c, one at a time, by `docs/packaging.md` "Moving a node
