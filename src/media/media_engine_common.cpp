@@ -229,6 +229,8 @@ std::string_view media_failure_name(MediaFailure failure) noexcept {
         return "source_unsupported";
     case MediaFailure::timed_out:
         return "source_read_timed_out";
+    case MediaFailure::unusable_keyframe_index:
+        return "unusable_keyframe_index";
     }
     return "source_unreadable";
 }
@@ -248,6 +250,11 @@ FailureAxes media_failure_axes(MediaFailure failure) noexcept {
     case MediaFailure::timed_out:
         // This node's view of the bytes; another node may read them fine.
         axes.scope = FailureScope::node;
+        break;
+    case MediaFailure::unusable_keyframe_index:
+        // The same index on every node; a video transcode plays it.
+        axes.scope = FailureScope::request;
+        axes.alternative_may_succeed = true;
         break;
     }
     return axes;

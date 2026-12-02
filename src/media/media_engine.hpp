@@ -89,6 +89,9 @@ enum class MediaFailure : uint8_t {
     // The bytes were read and are not media this build can demux.
     unsupported,
     timed_out,
+    // A copied video's keyframe index cannot place fragments; the source plays
+    // if the video is transcoded.
+    unusable_keyframe_index,
 };
 
 std::string_view media_failure_name(MediaFailure) noexcept;
@@ -352,10 +355,11 @@ class MediaEngine {
     }
     virtual MediaEngineStatus status() const = 0;
     virtual MediaProbeResult probe(const MediaSource&, std::chrono::milliseconds timeout = {}) = 0;
+    // Throws MediaError unusable_keyframe_index when a copied video's keyframe
+    // index cannot place its fragments; the video is never transcoded instead.
     virtual HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan&,
                                        double source_duration_seconds,
                                        std::chrono::milliseconds segment_duration,
-                                       bool allow_video_transcode_fallback,
                                        std::chrono::milliseconds timeout = {}) = 0;
     virtual std::unique_ptr<MediaEngineSession>
     start_hls(const MediaSource&, const HlsVodPlan&, std::chrono::milliseconds segment_duration,

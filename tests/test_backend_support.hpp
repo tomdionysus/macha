@@ -166,7 +166,7 @@ class FakeMediaEngine : public MediaEngine {
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan& plan,
                                double duration_seconds, std::chrono::milliseconds segment_duration,
-                               bool, std::chrono::milliseconds = {}) override {
+                               std::chrono::milliseconds = {}) override {
         ++vod_prepares_;
         HlsVodPlan vod;
         vod.playback = plan;
@@ -251,7 +251,7 @@ class FailingProbeMediaEngine final : public MediaEngine {
         throw std::runtime_error("synthetic probe failure");
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan&, double,
-                               std::chrono::milliseconds, bool,
+                               std::chrono::milliseconds,
                                std::chrono::milliseconds = {}) override {
         throw std::runtime_error("prepare_hls_vod must not be called after a failed probe");
     }
@@ -298,7 +298,7 @@ class AttachedPictureAudioEngine final : public MediaEngine {
         return result;
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan&, double,
-                               std::chrono::milliseconds, bool,
+                               std::chrono::milliseconds,
                                std::chrono::milliseconds = {}) override {
         throw std::runtime_error("attached-picture MP3 should direct-play without HLS planning");
     }
@@ -336,7 +336,7 @@ class BlockingMediaEngine final : public MediaEngine {
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan& plan,
                                double duration_seconds, std::chrono::milliseconds segment_duration,
-                               bool, std::chrono::milliseconds = {}) override {
+                               std::chrono::milliseconds = {}) override {
         HlsVodPlan vod;
         vod.playback = plan;
         const double segment = segment_duration.count() / 1000.0;

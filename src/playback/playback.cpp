@@ -262,6 +262,14 @@ class PlaybackStageError final : public std::runtime_error {
     }
 }
 
+// A copied video the planner cannot place is remux_unavailable, whatever stage
+// found it; every other stage failure is named by its stage.
+std::string stage_error_code(const PlaybackStageError& e) {
+    if (e.failure() == MediaFailure::unusable_keyframe_index)
+        return "remux_unavailable";
+    return "playback_" + e.stage() + "_failed";
+}
+
 PlaybackStageError stage_error(std::string trace, std::string stage, const std::exception& error) {
     if (const auto* media = dynamic_cast<const MediaError*>(&error))
         return PlaybackStageError(std::move(trace), std::move(stage), media->what(),
@@ -1265,7 +1273,7 @@ struct PlaybackManager::Impl {
         try {
             std::rethrow_exception(std::move(error));
         } catch (const PlaybackStageError& e) {
-            Json::Object out{{"code", "playback_" + e.stage() + "_failed"},
+            Json::Object out{{"code", stage_error_code(e)},
                              {"message", std::string(e.what())},
                              {"trace", e.trace()},
                              {"stage", e.stage()},
@@ -2358,9 +2366,14 @@ struct PlaybackManager::Impl {
 
         const auto settings = current_config();
         auto started = Clock::now();
-        auto prepared = engine->prepare_hls_vod(
-            session.source, session.plan, session.probe.duration_seconds, settings.segment_duration,
-            session.preferences.mode != "remux" && false, settings.probe_timeout);
+        HlsVodPlan prepared;
+        try {
+            prepared =
+                engine->prepare_hls_vod(session.source, session.plan, session.probe.duration_seconds,
+                                        settings.segment_duration, settings.probe_timeout);
+        } catch (const MediaError& e) {
+            throw stage_error(std::string(trace), "plan", e);
+        }
         session.plan = prepared.playback;
         Log::debug("playback[" + std::string(trace) +
                    "] VOD plan ready mode=" + playback_mode_name(session.plan.mode) +
@@ -4536,7 +4549,7 @@ HttpResponse PlaybackManager::handle(const HttpRequest& request) {
                   " elapsed_ms=" + std::to_string(elapsed) + " error=" + e.what());
         // The common error envelope: error.code to branch on, error.message
         // for a human, everything else on the same object.
-        Json::Object error{{"code", "playback_" + e.stage() + "_failed"},
+        Json::Object error{{"code", stage_error_code(e)},
                            {"message", std::string(e.what())},
                            {"trace", e.trace()},
                            {"stage", e.stage()}};
@@ -4548,7 +4561,8 @@ HttpResponse PlaybackManager::handle(const HttpRequest& request) {
         if (e.failure()) {
             error["reason"] = std::string(media_failure_name(*e.failure()));
             axes = media_failure_axes(*e.failure());
-            if (*e.failure() == MediaFailure::unsupported)
+            if (*e.failure() == MediaFailure::unsupported ||
+                *e.failure() == MediaFailure::unusable_keyframe_index)
                 status = 422;
         }
         if (axes.scope)

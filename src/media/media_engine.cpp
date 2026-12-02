@@ -2250,7 +2250,6 @@ class LibavMediaEngine final : public MediaEngine {
     HlsVodPlan prepare_hls_vod(const MediaSource& source, const PlaybackPlan& requested,
                                double source_duration_seconds,
                                std::chrono::milliseconds segment_duration,
-                               bool allow_video_transcode_fallback,
                                std::chrono::milliseconds timeout) override {
         if (timeout.count() <= 0)
             timeout = config_.probe_timeout;
@@ -2312,21 +2311,13 @@ class LibavMediaEngine final : public MediaEngine {
                 } else {
                     // Name the reason: entry count and keyframe gaps (tail included), to tell a
                     // partial index from a long-GOP encode.
-                    Log::debug("media VOD planner rejected unusable remux keyframe index media=" +
-                               source.media_id + " entries=" +
-                               std::to_string(avformat_index_get_entries_count(stream)) +
-                               index_density_log(index_keyframes, source_duration_seconds));
-                    if (!allow_video_transcode_fallback || !status_.h264_encoder)
-                        throw std::runtime_error(
-                            "remux VOD requires a usable video keyframe index; H.264 fallback is "
-                            "not permitted or unavailable");
-                    result.playback.video = MediaTransform::transcode;
-                    result.playback.video_codec = "h264";
-                    result.playback.mode = PlaybackMode::transcode;
-                    result.video_random_access_points.clear();
-                    Log::info(
-                        "media VOD planner falling back from remux to video transcode media=" +
-                        source.media_id + " reason=unusable-keyframe-index");
+                    Log::info("media VOD planner refused copied video, unusable keyframe index media=" +
+                              source.media_id + " entries=" +
+                              std::to_string(avformat_index_get_entries_count(stream)) +
+                              index_density_log(index_keyframes, source_duration_seconds));
+                    throw MediaError(MediaFailure::unusable_keyframe_index,
+                                     "the video's keyframe index cannot place fragments; copy is "
+                                     "unavailable, a video transcode plays it");
                 }
             }
 

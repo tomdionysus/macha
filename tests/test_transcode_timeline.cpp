@@ -639,7 +639,7 @@ TranscodeRun transcode(MediaEngine& engine, const Synthesized& synthesized,
     plan.audio_codec = "aac";
     plan.seek = prepared_at.value_or(seek);
 
-    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, kSegmentDuration, false,
+    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, kSegmentDuration,
                                       std::chrono::milliseconds{60000});
     REQUIRE(!vod.segment_durations.empty());
     REQUIRE(vod.playback.video == video);
@@ -1153,7 +1153,7 @@ RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
     plan.video_codec = "mpeg4";
     plan.audio_codec = "aac";
 
-    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, segment_duration, false,
+    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, segment_duration,
                                       std::chrono::milliseconds{60000});
     REQUIRE(!vod.segment_durations.empty());
     // Still a copy: the planner used the keyframe index rather than refusing it.

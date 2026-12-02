@@ -221,7 +221,7 @@ class CoalescingProbeMediaEngine final : public MediaEngine {
         return result;
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan&, double,
-                               std::chrono::milliseconds, bool,
+                               std::chrono::milliseconds,
                                std::chrono::milliseconds = {}) override {
         throw std::runtime_error("direct test must not prepare HLS");
     }
@@ -265,7 +265,7 @@ class GatedSubtitleMediaEngine final : public MediaEngine {
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan& plan,
                                double duration_seconds, std::chrono::milliseconds segment_duration,
-                               bool, std::chrono::milliseconds = {}) override {
+                               std::chrono::milliseconds = {}) override {
         HlsVodPlan vod;
         vod.playback = plan;
         const double segment = segment_duration.count() / 1000.0;
@@ -340,7 +340,7 @@ class PriorityMediaInformationEngine final : public MediaEngine {
         return result;
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan&, double,
-                               std::chrono::milliseconds, bool,
+                               std::chrono::milliseconds,
                                std::chrono::milliseconds = {}) override {
         throw std::runtime_error("media information test does not prepare VOD");
     }
@@ -413,6 +413,20 @@ class TwoAudioFakeMediaEngine final : public FakeMediaEngine {
     }
 };
 
+// A source whose keyframe index cannot place fragments: copied video is
+// refused, a video transcode plans as usual.
+class UnusableIndexMediaEngine final : public FakeMediaEngine {
+  public:
+    HlsVodPlan prepare_hls_vod(const MediaSource& source, const PlaybackPlan& plan,
+                               double duration_seconds, std::chrono::milliseconds segment_duration,
+                               std::chrono::milliseconds timeout = {}) override {
+        if (plan.video == MediaTransform::copy)
+            throw MediaError(MediaFailure::unusable_keyframe_index, "synthetic unusable index");
+        return FakeMediaEngine::prepare_hls_vod(source, plan, duration_seconds, segment_duration,
+                                                timeout);
+    }
+};
+
 // A remux engine with a keyframe every 10 s, so an off-keyframe seek lands
 // before the request (FakeMediaEngine's keyframe a second keeps whole-second
 // seeks exact).
@@ -420,11 +434,9 @@ class KeyframedRemuxMediaEngine final : public FakeMediaEngine {
   public:
     HlsVodPlan prepare_hls_vod(const MediaSource& source, const PlaybackPlan& plan,
                                double duration_seconds, std::chrono::milliseconds segment_duration,
-                               bool allow_video_transcode_fallback,
                                std::chrono::milliseconds timeout = {}) override {
-        auto vod =
-            FakeMediaEngine::prepare_hls_vod(source, plan, duration_seconds, segment_duration,
-                                             allow_video_transcode_fallback, timeout);
+        auto vod = FakeMediaEngine::prepare_hls_vod(source, plan, duration_seconds,
+                                                    segment_duration, timeout);
         vod.video_random_access_points.clear();
         for (double seconds = 0.0; seconds < duration_seconds; seconds += 10.0)
             vod.video_random_access_points.push_back(seconds);
@@ -507,7 +519,7 @@ class ProgressingMediaEngine final : public MediaEngine {
     }
     HlsVodPlan prepare_hls_vod(const MediaSource&, const PlaybackPlan& plan,
                                double duration_seconds, std::chrono::milliseconds segment_duration,
-                               bool, std::chrono::milliseconds = {}) override {
+                               std::chrono::milliseconds = {}) override {
         HlsVodPlan vod;
         vod.playback = plan;
         const double segment = segment_duration.count() / 1000.0;
@@ -1315,6 +1327,36 @@ MACHA_TEST("media_playback", test_http_server_serves_streams_concurrently) {
     CHECK(slow_response.find("200 OK") != std::string::npos);
     CHECK(slow_response.size() >= 128 * 1024);
     server.stop();
+}
+
+MACHA_TEST("media_playback", test_a_remux_the_index_cannot_place_is_refused_not_transcoded) {
+    // The video is never transcoded in place of a copy: the create is 422
+    // remux_unavailable, and the client asks again with a video transcode,
+    // which plays.
+    PlaybackNode node;
+    const auto media_id = node.write("/media/unindexed.mkv", pattern(64 * 1024, 5));
+    auto streaming = node.streaming();
+    streaming.startup_timeout = 2s;
+    auto playback = node.playback(streaming, std::make_shared<UnusableIndexMediaEngine>());
+
+    auto refused = create_session(*playback, media_id,
+                                  Json::Object{{"mode", "remux"}, {"container", "fmp4"}});
+    CHECK(refused.status == 422);
+    const auto body = body_of(refused);
+    const auto* error = body.find("error");
+    REQUIRE(error != nullptr);
+    CHECK(error->find("code")->asString() == "remux_unavailable");
+    CHECK(error->find("reason")->asString() == "unusable_keyframe_index");
+    CHECK(error->find("scope")->asString() == "request");
+    CHECK(error->find("node_healthy")->asBool());
+    CHECK(error->find("alternative_may_succeed")->asBool());
+
+    auto played = create_session(*playback, media_id,
+                                 Json::Object{{"mode", "transcode"},
+                                              {"video", "transcode"},
+                                              {"container", "fmp4"}});
+    CHECK(played.status == 201);
+    CHECK(body_of(played).find("mode")->asString() == "transcode");
 }
 
 MACHA_TEST("media_playback", test_playback_performs_the_instruction_it_is_given) {

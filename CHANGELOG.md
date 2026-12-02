@@ -1,5 +1,12 @@
 # Current release
 
+## Unreleased
+
+- API: copied video whose keyframe index cannot place fragments is refused `422 remux_unavailable`, `reason:
+  unusable_keyframe_index`, `scope: request`, `alternative_may_succeed: true`, on a create, a `PATCH` and a reused
+  plan; the client asks again with a video transcode. It was a `503 playback_unavailable` before, and the planner's
+  unused H.264 fallback is gone.
+
 ## 0.97.1: the packaged node mounts FUSE
 
 - FUSE: a node running as the `macha` user (the package) mounts. Macha keeps the mountpoint immutable
