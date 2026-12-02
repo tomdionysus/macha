@@ -71,6 +71,14 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   that ignore `elst` (MSE-based ones) start at the keyframe as today, so the switch is per session (a
   preference) and the Tizen session tests it. Tizen's baseline: skip intro on `macha:070e3a05...` asks 102000,
   gets seek 96555 + offset 5445, plays from 96.555 s, 0.64 s to playing.
+  **Proof first (the maintainer, 2026-12-02), built:** `build/exact-start/elst_probe.py` fetched that request's
+  remux generation (8 fragments) and wrote three playlists over the same fragments: `control` (as today), `elst0`
+  (edit list, duration 0, the form ffmpeg writes) and `elstdur` (explicit duration); the shift absorbs the audio's
+  existing 20 ms empty edit first. ffmpeg honours both: presentation starts at the request on both tracks. Served
+  LAN-only at `http://<live-a LAN>:8099/{control,elst0,elstdur}.m3u8` (unit `elst-probe-http`, stops itself 12 h
+  after 02:05Z; files in `/root/elst-probe`, delete after). **Next:** the Tizen session plays all three on the
+  Samsung and reports where each starts (control from 96.555 s; a pass shows 102.0 s). Only on a pass build it
+  into Macha behind the per-session switch.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
