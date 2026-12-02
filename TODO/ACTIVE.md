@@ -63,6 +63,14 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   a player decodes from the keyframe and shows from the request, `seek_offset_ms` 0. Behind a switch; test on the
   Samsung (Tizen session) before it becomes the default. Not chosen: re-encoding the partial GOP (no hardware
   encoder on the Pis; weeks). Tizen meanwhile aims seeks at keyframes from the playlist.
+  Design notes (2026-12-02): the pipeline (`media_engine.cpp` ~1636-1740) makes output timestamps relative to
+  `plan.seek` (the keyframe) and muxes fMP4 with `negative_cts_offsets` and `avoid_negative_ts
+  MAKE_NON_NEGATIVE`. Negative decode times are impossible in fMP4 (`tfdt` is unsigned) and the muxer would shift
+  them back, so the shift is an edit list: keep `tfdt` from 0 at the keyframe and write an `elst` in the init whose
+  `media_time` is `seek_offset_ms` in the track timescale, the playlist then counting from the request. Players
+  that ignore `elst` (MSE-based ones) start at the keyframe as today, so the switch is per session (a
+  preference) and the Tizen session tests it. Tizen's baseline: skip intro on `macha:070e3a05...` asks 102000,
+  gets seek 96555 + offset 5445, plays from 96.555 s, 0.64 s to playing.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
