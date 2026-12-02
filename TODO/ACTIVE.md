@@ -8,7 +8,9 @@ its files, never from a prior note.** The version before this rationalisation is
 before that day's history rewrite** (and before 2026-11-20 18:10Z, from before that day's); the maintainer's backups
 hold the old-to-new maps.
 
-## Resume here (paused 2026-12-01 ~21:00Z on the maintainer's token-cost decision)
+## Resume here (written 2026-12-02 ~01:55Z for a restart)
+
+The maintainer chose leaner sessions (2026-12-01): small reads, short replies, scripted steps.
 
 Start fresh; before the context passes about 200k tokens, write this section again and ask for a /clear.
 
@@ -50,7 +52,9 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   Dannan 0.12.4 and plain Dagda 0.5.0 prefixes copied from build-2) and `feature/remux-unavailable` (`a392fca8`, 422
   remux_unavailable, fallback removed). Both green on build-1 (segment-clock: the media_engine suite, 8; remux-unavailable: media_playback 21, media_engine
   7). `feature/session-renewal` (`3c94d564`): PATCH /api/v1/session, `session.ttl_ms` and `max_lifetime_ms`; not built
-  yet. Next: build and test it, then the 0.13.0 repin and config.
+  yet. Its build and the session and config tests run detached on build-2 (`/home/maintainer/session-renewal-run.sh`, claim
+  "macha-19" until 03:43Z): read `/home/maintainer/session-renewal.result` there (build rc, failures only, "finished"), then
+  release the claim. Next: the exact-start timeline shift (below), then the 0.13.0 repin and config.
 - **Exact-start remux, timeline shift (the maintainer, 2026-12-02: "Try a timeline shift first"; raised by Tizen).**
   A remux generation copies from the keyframe at or before the request (`seek_offset_ms` the rest); the Samsung's
   player starts only at a keyframe, so seeks and skips land up to a GOP off (Tizen measured: offset 2.954 s played
