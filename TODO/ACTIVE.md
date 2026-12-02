@@ -41,6 +41,10 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   `media_engine.cpp`), while the playback clock runs from `format->start_time`; a file with a nonzero start time
   gets segments late by it. Tizen told not to offset in the client (sent two test ids on live-a). Awaiting the
   maintainer's word on 0.98.0.
+- **0.98.0 branches (2026-12-02, local, unpushed):** `feature/segment-clock` (`add94cb1`, segments on the playback
+  clock, profile schema 5; release build running on build-1 in `/home/maintainer/macha-repin/build-0.98` against
+  Dannan 0.12.4 and plain Dagda 0.5.0 prefixes copied from build-2) and `feature/remux-unavailable` (`a392fca8`, 422
+  remux_unavailable, fallback removed). Neither tested yet. Next: session renewal, then the 0.13.0 repin and config.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
@@ -97,7 +101,9 @@ Start fresh; before the context passes about 200k tokens, write this section aga
    `secrets.yaml` merged over it as a `YAML::Node`; `Settings::node(key)` returns a block whole; sections declared as
    `Setting::Kind::node` are read as nodes and not warned about; yaml-cpp joins Dannan's interface (on Dannan's
    develop as `ffa2c95` for 0.13.0, with `supervise::add_program_settings`; libdannan-dev depends on
-   libyaml-cpp-dev; Dannan tells us when 0.13.0 is tagged). Operators
+   libyaml-cpp-dev). **Dannan 0.13.0 is tagged (2026-12-02, main `cfb3995`; libdannan0.13; ABI change, pin
+   0.12.x to 0.13.0 in one step; read "Adopting 0.13.0" in its CHANGELOG first: decoding is lenient by default).**
+   0.98.0 is a minor, so it repins there. Operators
    migrate once. Lugh and Manannan (0.12.4) are the reference consumers. Together with 0.12.0's readiness checks,
    RateLimiter, stored password and ProcessCommands.
    Dagda's caught-up signal (its `TODO/2026-12-01-caught-up.md` on `feature/caught-up`, a later minor release) is
