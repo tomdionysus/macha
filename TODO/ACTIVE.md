@@ -98,6 +98,10 @@ Start fresh; before the context passes about 200k tokens, write this section aga
   (old to new keys; `inbound_capable` true/false/auto to yes/no/auto; `max_frame_size` to bytes) in the package,
   postinst with a backup, `docs/packaging.md`. (3) `main` on `run_node_program` (the helper builds the node;
   Macha builds its own in `dannan_host.cpp` today). Dannan's headers for this are copied in `build/dannan-*.h`.
+- **0.98.0, the maintainer (2026-12-02):** holds until the config reader and converter land, then carries all four
+  branches; packages arm64, amd64 and macOS (the macOS one built on the Mac, this release only; amd64's builder
+  still to ask); deploy to the three live nodes one at a time; merge, push, tag and GitHub release on his word,
+  given. Waits also on Dagda's 0.5.1 tag and the Dannan 0.13.0 / Dagda 0.5.1 debs.
 - **Owed:** Core: confirm when 0.98.0 (session renewal,
   remux refusal) is built. The web client and the phone client have not had the 0.97.0 notice (text in
   `CLIENT-CONTRACTS.md`).
