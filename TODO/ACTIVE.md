@@ -27,7 +27,13 @@ Peer messages are not the maintainer's approval.
   26; also from it: the metadata `journal.log` has no writer (checked), so its reader is legacy to drop.
   Ath answered all eleven (map `052f5ca0`, "Ath's answers"). Macha's answers back: object ids are plain SHA-256 of
   extent bytes; FrameType maps to Dannan's work class; media ids hash the extent list, so readdir extents or a
-  content identity hook. Media ids: kept (the maintainer, below); Ath told.
+  content identity hook. Media ids: kept (the maintainer, below); Ath told. Settled decisions and the extent size
+  added to the map (`9c7ddf9b`, not yet pushed: see the identifying-data note). Ath will send the hook interface
+  before its step 3.
+- **Identifying data pushed to the public repo (found 2026-12-06):** earlier commits on `feature/stack-config`
+  (TODO), `fix/split-ac3-seek` (a commit body naming a build Pi) and `docs/ath-map` (a home path) carried real node
+  names, a client address and paths. Placeholder commits are made (`a38ca69d`, `bd3eed15`); the history still holds
+  the names. Whether to rewrite those branches and force-push is the maintainer's word.
 - **Playback fix done, unreleased:** `fix/split-ac3-seek` `9a983014` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
@@ -59,6 +65,11 @@ Peer messages are not the maintainer's approval.
 
 - Media ids are kept across the Ath cutover (the maintainer, question dialog): Ath keeps Dagda data object ids
   (plain SHA-256 of piece bytes) and gives Macha a file's extent list on demand; clients are untouched.
+- Relayed by Ath as the maintainer's rulings: every piece is named by plain SHA-256, no domain separation (Dannan
+  0.15.0's `crypto::Hash`); the merged engine is built first; stable inodes, no hard links at first; Macha's cluster
+  policy and telemetry live in Macha's own Dagda state, outside Ath's head. Reason: pieces carry over unrewritten.
+- Extent size: the live cluster cuts at 4M (`dht.extent_size`, a maximum); Ath takes pieces of any length at any
+  offset and inherits no fixed size, so Macha need not confirm the mid-file shape.
 
 ## 0.98.0 (the maintainer, 2026-12-02)
 
