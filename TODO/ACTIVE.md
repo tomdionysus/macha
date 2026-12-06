@@ -23,7 +23,7 @@ Peer messages are not the maintainer's approval.
   10 s ("no suitable key share"): one of his devices lacks X25519MLKEM768, not yet identified.
 - **Ath map done (2026-12-06 ~21:10Z):** `docs/ath-map.md` on `docs/ath-map` `cd0cf754` (worktree
   `../macha-athmap`, off `main`), pushed to origin; path sent to Ath. Eleven open questions are Ath's; answers come
-  here, decisions go to the maintainer. Merge to `main` is the maintainer's word. Its Macha defects are found-issues
+  here, decisions go to the maintainer. It goes to `main` with 0.97.2 (the maintainer). Its Macha defects are found-issues
   26; also from it: the metadata `journal.log` has no writer (checked), so its reader is legacy to drop.
   Ath answered all eleven (map `80e37ab7`, "Ath's answers"). Macha's answers back: object ids are plain SHA-256 of
   extent bytes; FrameType maps to Dannan's work class; media ids hash the extent list, so readdir extents or a
@@ -34,15 +34,12 @@ Peer messages are not the maintainer's approval.
   `feature/stack-config` (after `develop`), `fix/split-ac3-seek` and `docs/ath-map` carried real node names, a client
   address and home paths. Rewritten with git filter-repo (rules and a bundle of the old tips in
   `build/scrub-2026-12-06/`), trees at the tips unchanged, and force-pushed. GitHub may keep the old commits
-  reachable by hash until it collects them; a purge is the maintainer's call.
-- **Range fix done, unreleased (found-issues 27; the maintainer: "Serve the ranges"):** `fix/http-multirange`
-  `5e493f24` (worktree `../macha-ranges`, off `main`), pushed to origin; forge push waits on the token. RFC 9110
-  ranges: several are `206 multipart/byteranges`, an unreadable header is ignored, 416 only when nothing is
-  satisfiable. Red then green; suite 605/605, runtime 31/31 (built on build-5, which now has Macha's -dev packages
-  and `main`'s Dannan 0.12.4 and Dagda 0.5.0 prefixes). Goes out with the AC-3 fix: the maintainer's word.
-- **Playback fix done, unreleased:** `fix/split-ac3-seek` `04d68853` (worktree `../macha-ac3`, off `main`), pushed
-  to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
-  Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
+  reachable by hash until it collects them; no purge request (the maintainer).
+- **Releasing 0.97.2 (the maintainer, 2026-12-06):** `develop` `16bf365d` squashes `fix/split-ac3-seek`,
+  `fix/http-multirange` and `docs/ath-map` (worktree `../macha-release`; local, not yet pushed). Next: release
+  build and suite on a build Pi (queued), merge `develop` to `main` as "Release 0.97.2", tag `0.97.2`, push
+  `develop`, `main` and the tag, read GitHub CI when it ends; build the deb from the tag on build-2, stage it for
+  the maintainer to sign and publish; then deploy one node at a time; drop the three merged branches and worktrees.
 - **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge` added to macha; every push also goes there
   (memory: feedback_git_tomcully_mirror). Waits on the token file from Ilmarinen.
 - **Waits:** Dannan 0.15.0's tag, adapters and ClusterKey; the coordinator's answers on the v20 draft; live-b is
@@ -75,6 +72,11 @@ Peer messages are not the maintainer's approval.
 - Relayed by Ath as the maintainer's rulings: every piece is named by plain SHA-256, no domain separation (Dannan
   0.15.0's `crypto::Hash`); the merged engine is built first; stable inodes, no hard links at first; Macha's cluster
   policy and telemetry live in Macha's own Dagda state, outside Ath's head. Reason: pieces carry over unrewritten.
+- The AC-3 seek fix and the range fix ship now as patch 0.97.2, with the Ath map (the maintainer, question
+  dialog): merged to `main`, a release build and the suite on the cluster, sanitizers on CI, then deployed.
+  Reason: users get the seek fix without waiting for 0.98.0's config reader.
+- Found-issues 26 is left to Ath's cutover (the maintainer): the code it names goes away there, and P0 comes first.
+- No purge request to GitHub for the commits the rewrite replaced (the maintainer): they go when GitHub collects them.
 - Multi-range requests are served (the maintainer, question dialog: "Serve the ranges"): `206
   multipart/byteranges`, as RFC 9110 has it, rather than only answering 200. Reason: a client asking for several
   ranges gets what it asked for; a deterministic boundary keeps a resumed send byte-identical.
