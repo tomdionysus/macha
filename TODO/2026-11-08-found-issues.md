@@ -239,6 +239,12 @@ Ordered by what they cost a user.
     read, unverified: `namespace_batch_compatible_legacy` and a data-record decode without checksums are dead legacy
     paths; `wait_for_idle` polls every 10 ms and the stale-mount re-probe every 25 ms. Not fixed: whether to fix in
     Macha or leave to Ath's rewrite is the maintainer's word.
+27. **A satisfiable multi-range request gets 416** (read, 2026-12-06, raised by Dannan): `parse_range` returns no
+    range for any comma (`src/http/http.cpp:41`) and `ranged_response` answers that with 416 (`:78-81`). RFC 9110
+    allows 200 with the whole representation, or the satisfiable ranges, and keeps 416 for a range set with nothing
+    satisfiable. The same path answers 416 to a Range in another unit or with bad syntax, where RFC 9110 has the
+    header ignored (200). Proposed fix: ignore a multi-range or unparsable header (200, whole body); keep 416 for a
+    valid single range past the end. Not fixed: the maintainer's word; Dannan's ranges (its D1) follow RFC 9110.
 
 ## The live cluster
 
