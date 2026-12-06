@@ -15,14 +15,16 @@ Peer messages are not the maintainer's approval.
 
 - **Now: P0, post-quantum cryptography.** Plan, decisions and the Dagda v20 draft: `2026-12-06-pqc.md` (step 4's
   "Resume here" a-d is the live list). HAProxy groups are deployed (step 2); live-a runs the hybrid-only trial.
-  Next, in order: (1) dannan-libtorrent: the claimed rebuild passed ctest 106/106 (the earlier failure was load);
-  it then failed at `dh_missing` because `dh_install` took the last path as the destination; fixed with
-  `--autodest`. Done 20:05Z: proven, staged in `tomcully-apt/incoming/dannan-libtorrent/2.0.11-1/`, Lir told,
-  first commit `c716e5b` on `develop`; publishing is the maintainer's word; forge push waits on the token. (2) Repin to Dannan 0.15.0 when tagged.
+  Next, in order: (1) dannan-libtorrent done (its `TODO/COMPLETED.md`): staged in
+  `tomcully-apt/incoming/dannan-libtorrent/2.0.11-1/`, `c716e5b` on `develop`; publishing is the maintainer's word;
+  forge push waits on the token. (2) Repin to Dannan 0.15.0 when tagged.
   (3) Replace `src/crypto.*` on Dannan's adapters and `ClusterKey`.
 - **Told the maintainer, his answer awaited:** the hybrid-only trial on live-a refuses one client address every
   10 s ("no suitable key share"): one of his devices lacks X25519MLKEM768, not yet identified.
-- **Ath map (the maintainer, 2026-12-06: after the P0 steps above):** Ath's FUSE questions are answered. Next, a map
+- **Ath map, in progress (started 2026-12-06 ~20:40Z; the P0 steps left wait on Dannan 0.15.0):** worktree
+  `../macha-athmap`, branch `docs/ath-map` off `main`. Three readers write `build/ath-map-parts/1-fuse.md`,
+  `2-filesystem.md`, `3-namespace.md`; then join them into `docs/ath-map.md`, check, commit, push, send Ath the path.
+  Ath's repo: github.com/tomdionysus/ath `develop`; the migration answer is its decision 11. The brief: a map
   in Macha's docs of every file, behaviour and test of `src/fuse/`, `src/filesystem/` and the namespace commits, and
   what they lean on, each marked (a) Ath's merged engine, (b) Ath's shared layers (data, journal and spool, mount
   lifecycle) or (c) stays in Macha behind a libath hook (hydration hints, catalogue root, playback and viewer
