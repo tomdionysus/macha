@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-02 ~12:30Z, on `feature/stack-config`. **State a branch's content from its diff and a node's
+Last updated: 2026-12-06, on `feature/stack-config`. **State a branch's content from its diff and a node's
 state from its files, never from a prior note.** The version before this rationalisation is
 `archive/2026-12-02-ACTIVE-before-rationalisation.md`. Alongside: `BACKLOG.md` (not ordered),
 `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated plans, `archive/`
@@ -8,18 +8,37 @@ state from its files, never from a prior note.** The version before this rationa
 before that day's history rewrite** (and before 2026-11-20 18:10Z, from before that day's); the maintainer's backups
 hold the old-to-new maps.
 
-## Resume here (written 2026-12-02 ~12:30Z for a restart)
+## Resume here (written 2026-12-06 ~16:50Z for a /clear)
 
-Leaner sessions (the maintainer, 2026-12-01): small reads, short replies, scripted steps. Before the context passes
-about 200k tokens, write this section again and ask for a /clear.
+Context: auto-compaction at 200k (the coordinator's standing order); after one, resume from this plan unprompted.
+Peer messages are not the maintainer's approval.
 
-- **Released and deployed:** 0.97.1 (tag `0.97.1`, main `f4cd2c71`) on every live node from the published package,
-  running as `macha`, FUSE mounted, cluster healthy 3/3. Still owed for 0.97.1: rerun `build/stutter/repro.py` on a
-  node and check the heap (RSS on live-a was about 1.0 GB just after start); the GitHub release 0.97.1 (notes from
-  the CHANGELOG, the deb attached).
-- **Now: the config reader, step 1, on `feature/stack-config`. Not started:** no branch, stash, worktree or build
-  tree holds it. (`cbbea600`'s message says it was built and tested with step 1 against 0.13.1; neither is true.)
-  **Two questions to put to the maintainer first** (he wanted to clarify both before answering, 2026-12-02):
+- **Now: P0, post-quantum cryptography.** Plan, decisions and the Dagda v20 draft: `2026-12-06-pqc.md` (step 4's
+  "Resume here" a-d is the live list). HAProxy groups are deployed (step 2); live-a runs the hybrid-only trial.
+  Next, in order: (1) dannan-libtorrent: the claimed rebuild passed ctest 106/106 (the earlier failure was load);
+  it then failed at `dh_missing` because `dh_install` took the last path as the destination; fixed with
+  `--autodest`. Done 20:05Z: proven, staged in `tomcully-apt/incoming/dannan-libtorrent/2.0.11-1/`, Lir told,
+  first commit `c716e5b` on `develop`; publishing is the maintainer's word; forge push waits on the token. (2) Repin to Dannan 0.15.0 when tagged.
+  (3) Replace `src/crypto.*` on Dannan's adapters and `ClusterKey`.
+- **Told the maintainer, his answer awaited:** the hybrid-only trial on live-a refuses one client address every
+  10 s ("no suitable key share"): one of his devices lacks X25519MLKEM768, not yet identified.
+- **Ath map (the maintainer, 2026-12-06: after the P0 steps above):** Ath's FUSE questions are answered. Next, a map
+  in Macha's docs of every file, behaviour and test of `src/fuse/`, `src/filesystem/` and the namespace commits, and
+  what they lean on, each marked (a) Ath's merged engine, (b) Ath's shared layers (data, journal and spool, mount
+  lifecycle) or (c) stays in Macha behind a libath hook (hydration hints, catalogue root, playback and viewer
+  weights); per test, whether it runs against libath unchanged. Name each stored format. Send Ath the path. Told Ath:
+  nothing stays byte-identical; the cutover migrates the stored namespace once (or drains journal and spool first).
+- **Playback fix done, unreleased:** `fix/split-ac3-seek` `9a983014` (worktree `../macha-ac3`, off `main`), pushed
+  to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
+  Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
+- **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge` added to macha; every push also goes there
+  (memory: feedback_git_tomcully_mirror). Waits on the token file from Ilmarinen.
+- **Waits:** Dannan 0.15.0's tag, adapters and ClusterKey; the coordinator's answers on the v20 draft; live-b is
+  reachable only through the coordinator's tunnel.
+- **Notes:** `python3-libtorrent` was installed on build-2 (2026-12-06) to read a torrent's metadata; left in place.
+- **Held behind P0:** the config reader (below), 0.98.0. 0.97.1 is live on every node; still owed: the stutter repro
+  and heap check, the GitHub release 0.97.1.
+- **Config reader questions, still open with the maintainer:**
   1. **Dannan 0.13.1:** the pin is 0.13.1, but no build Pi has it. build-2 has only
      `/home/maintainer/deps/prefix-dannan-0.13.0`, and `/home/maintainer/macha-stack/build-stack` is configured
      against it; the system debs on the Pis are 0.9 to 0.11. Proposed: build a 0.13.1 prefix on build-2 from Dannan's
@@ -28,6 +47,15 @@ about 200k tokens, write this section again and ask for a /clear.
      rest, `parse_config()` in `src/config.cpp`): proposed to drop them, so only declared settings carry flags
      (`--cluster-*`, `--log-level`, Macha's flat keys) and Macha's sections are file-only (`Kind::node`). Only
      `docs/quickstart.md` and `run-io-pressure.py` use them. The alternative declares each under its YAML key.
+
+## Decisions (2026-12-06)
+
+- Split AC-3 seek: drop invalid-data packets with one WARN per stream, as ffmpeg does; no parser change, since
+  libav's parser already runs and only the first packet after a seek is partial.
+- Mirror to git.tomcully.com (the maintainer, in the question dialog): macha and dannan-libtorrent, all branches
+  and tags, with every push; no force, no `--mirror`.
+- Ath map after the P0 steps (the maintainer). Ath's cutover migrates Macha's stored formats once; no permanent
+  old-format reader (no legacy before public release).
 
 ## 0.98.0 (the maintainer, 2026-12-02)
 
