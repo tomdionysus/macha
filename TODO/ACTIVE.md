@@ -25,6 +25,9 @@ Peer messages are not the maintainer's approval.
   `../macha-athmap`, off `main`), pushed to origin; path sent to Ath. Eleven open questions are Ath's; answers come
   here, decisions go to the maintainer. Merge to `main` is the maintainer's word. Its Macha defects are found-issues
   26; also from it: the metadata `journal.log` has no writer (checked), so its reader is legacy to drop.
+  Ath answered all eleven (map `052f5ca0`, "Ath's answers"). Macha's answers back: object ids are plain SHA-256 of
+  extent bytes; FrameType maps to Dannan's work class; media ids hash the extent list, so readdir extents or a
+  content identity hook. **For the maintainer:** keep media ids across the cutover, or re-derive them once.
 - **Playback fix done, unreleased:** `fix/split-ac3-seek` `9a983014` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
