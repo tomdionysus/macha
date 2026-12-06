@@ -64,8 +64,9 @@ Peer messages are not the maintainer's approval.
 - Ath map after the P0 steps (the maintainer). Ath's cutover migrates Macha's stored formats once; no permanent
   old-format reader (no legacy before public release).
 
-- Media ids are kept across the Ath cutover (the maintainer, question dialog): Ath keeps Dagda data object ids
-  (plain SHA-256 of piece bytes) and gives Macha a file's extent list on demand; clients are untouched.
+- Media ids are kept across the Ath cutover (the maintainer, question dialog): Ath names each piece by the plain
+  SHA-256 of its bytes and gives Macha a file's extent list on demand, with the Dagda object id separate and opaque
+  (SHA-384 from Dagda v20, relayed by Ath); clients are untouched.
 - Relayed by Ath as the maintainer's rulings: every piece is named by plain SHA-256, no domain separation (Dannan
   0.15.0's `crypto::Hash`); the merged engine is built first; stable inodes, no hard links at first; Macha's cluster
   policy and telemetry live in Macha's own Dagda state, outside Ath's head. Reason: pieces carry over unrewritten.
