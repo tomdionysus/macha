@@ -27,7 +27,7 @@ Peer messages are not the maintainer's approval.
   26; also from it: the metadata `journal.log` has no writer (checked), so its reader is legacy to drop.
   Ath answered all eleven (map `052f5ca0`, "Ath's answers"). Macha's answers back: object ids are plain SHA-256 of
   extent bytes; FrameType maps to Dannan's work class; media ids hash the extent list, so readdir extents or a
-  content identity hook. **For the maintainer:** keep media ids across the cutover, or re-derive them once.
+  content identity hook. Media ids: kept (the maintainer, below); Ath told.
 - **Playback fix done, unreleased:** `fix/split-ac3-seek` `9a983014` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
@@ -56,6 +56,9 @@ Peer messages are not the maintainer's approval.
   and tags, with every push; no force, no `--mirror`.
 - Ath map after the P0 steps (the maintainer). Ath's cutover migrates Macha's stored formats once; no permanent
   old-format reader (no legacy before public release).
+
+- Media ids are kept across the Ath cutover (the maintainer, question dialog): Ath keeps Dagda data object ids
+  (plain SHA-256 of piece bytes) and gives Macha a file's extent list on demand; clients are untouched.
 
 ## 0.98.0 (the maintainer, 2026-12-02)
 
