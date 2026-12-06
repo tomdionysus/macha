@@ -36,10 +36,12 @@ Peer messages are not the maintainer's approval.
   `build/scrub-2026-12-06/`), trees at the tips unchanged, and force-pushed. GitHub may keep the old commits
   reachable by hash until it collects them; no purge request (the maintainer).
 - **Releasing 0.97.2 (the maintainer, 2026-12-06):** `develop` `16bf365d` squashes `fix/split-ac3-seek`,
-  `fix/http-multirange` and `docs/ath-map` (worktree `../macha-release`; local, not yet pushed). Next: release
-  build and suite on a build Pi (queued), merge `develop` to `main` as "Release 0.97.2", tag `0.97.2`, push
-  `develop`, `main` and the tag, read GitHub CI when it ends; build the deb from the tag on build-2, stage it for
-  the maintainer to sign and publish; then deploy one node at a time; drop the three merged branches and worktrees.
+  `fix/http-multirange` and `docs/ath-map`. Release build clean (0 warnings), suite 605/605, runtime 32/32 on
+  build-5. Merged to `main` as `30cfa293` "Release 0.97.2", tag `0.97.2`; `develop`, `main` and the tag pushed to
+  origin (the forge waits on the token). Next: read GitHub CI when it ends; build the deb from the tag on build-2
+  and stage it in `tomcully-apt/incoming/macha/0.97.2/` for the maintainer to sign and publish; deploy one node at a
+  time; then COMPLETED.md, found-issues 0 and 27 "released in 0.97.2", merge `develop` into this branch, and drop
+  the three merged branches and worktrees.
 - **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge` added to macha; every push also goes there
   (memory: feedback_git_tomcully_mirror). Waits on the token file from Ilmarinen.
 - **Waits:** Dannan 0.15.0's tag, adapters and ClusterKey; the coordinator's answers on the v20 draft; live-b is
