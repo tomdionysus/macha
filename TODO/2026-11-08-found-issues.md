@@ -244,7 +244,10 @@ Ordered by what they cost a user.
     allows 200 with the whole representation, or the satisfiable ranges, and keeps 416 for a range set with nothing
     satisfiable. The same path answers 416 to a Range in another unit or with bad syntax, where RFC 9110 has the
     header ignored (200). Proposed fix: ignore a multi-range or unparsable header (200, whole body); keep 416 for a
-    valid single range past the end. Not fixed: the maintainer's word; Dannan's ranges (its D1) follow RFC 9110.
+    valid single range past the end. **Fixed on `fix/http-multirange` (`5e493f24`, 2026-12-06, unreleased; the
+    maintainer: "Serve the ranges"):** several ranges are `206 multipart/byteranges` (ascending, merged, at most 64);
+    an unreadable header is ignored (200); 416 only when nothing is satisfiable. `tests/test_http_ranges.cpp`'s
+    response cases failed red on `main` and pass; suite 605/605, runtime 31/31.
 
 ## The live cluster
 

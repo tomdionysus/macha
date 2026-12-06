@@ -35,12 +35,11 @@ Peer messages are not the maintainer's approval.
   address and home paths. Rewritten with git filter-repo (rules and a bundle of the old tips in
   `build/scrub-2026-12-06/`), trees at the tips unchanged, and force-pushed. GitHub may keep the old commits
   reachable by hash until it collects them; a purge is the maintainer's call.
-- **Range fix in progress (found-issues 27; the maintainer: "Serve the ranges"):** `fix/http-multirange` off `main`,
-  worktree `../macha-ranges`, uncommitted. RFC 9110 ranges: several are `206 multipart/byteranges` (merged,
-  ascending, at most 64 specs); a header this server cannot read is ignored (200); 416 only when nothing is
-  satisfiable. Code, fuzz harness, `tests/test_http_ranges.cpp`, docs and CHANGELOG written. Next: prove red on
-  `main`, build and run the suite on a build Pi, commit, push, mark item 27 fixed, tell Dannan. Released with the
-  AC-3 fix: the maintainer's word.
+- **Range fix done, unreleased (found-issues 27; the maintainer: "Serve the ranges"):** `fix/http-multirange`
+  `5e493f24` (worktree `../macha-ranges`, off `main`), pushed to origin; forge push waits on the token. RFC 9110
+  ranges: several are `206 multipart/byteranges`, an unreadable header is ignored, 416 only when nothing is
+  satisfiable. Red then green; suite 605/605, runtime 31/31 (built on build-5, which now has Macha's -dev packages
+  and `main`'s Dannan 0.12.4 and Dagda 0.5.0 prefixes). Goes out with the AC-3 fix: the maintainer's word.
 - **Playback fix done, unreleased:** `fix/split-ac3-seek` `04d68853` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
@@ -215,7 +214,9 @@ there and build, installing any missing -dev package (1 core, nice 19, a board n
 with `claim-board wait --any`.
 
 The shared build Pis are build-1 `root@192.0.2.169`, build-2 `.170`, build-3 `.202` (Pi 5, 16 GB, Debian 13 arm64,
-shared by every session); build-4 left the build cluster and is live-c. No builds on the Mac (but the macOS package
+shared by every session); build-4 left the build cluster and is live-c. build-5 `root@192.0.2.227` (Pi, 8 GB: -j3 for Macha) has Macha's
+-dev packages and `/home/maintainer/deps/prefix-dannan-0.12.4-plain`, `prefix-dagda-0.5.0-plain`; tree
+`/home/maintainer/macha-ranges`. No builds on the Mac (but the macOS package
 for 0.98.0). Claim per step, only the cores the step uses, release when it ends.
 
 build-2 holds the prefixes in `/home/maintainer/deps/` (`prefix-dannan-0.13.0`, `prefix-dagda-0.5.1`, and older) and
