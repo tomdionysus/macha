@@ -40,8 +40,10 @@ Peer messages are not the maintainer's approval.
   build-5. Merged to `main` as `30cfa293` "Release 0.97.2", tag `0.97.2`; `develop`, `main` and the tag pushed to
   origin (the forge waits on the token). The arm64 deb (built from the tag in the container on build-5,
   which now also holds the stack debs and a source copy; lintian clean) is staged in
-  `tomcully-apt/incoming/macha/0.97.2/`. Waits on the maintainer: sign and publish. Next: read GitHub CI when it
-  ends; after publication deploy one node at a time; then COMPLETED.md, found-issues 0 and 27 "released in 0.97.2", merge `develop` into this branch, and drop
+  `tomcully-apt/incoming/macha/0.97.2/`. Waits on the maintainer: sign and publish. CI on `main` failed its clang-format 19 check (one
+  warning call in the AC-3 fix; branch pushes do not run CI), so its sanitizers never ran: the layout fix is
+  `develop` `b2fd870d`, whose CI run is the sanitizer result for 0.97.2's code; `main` stays red until the next
+  release carries it. Next: read that run when it ends; after publication deploy one node at a time; then COMPLETED.md, found-issues 0 and 27 "released in 0.97.2", merge `develop` into this branch, and drop
   the three merged branches and worktrees.
 - **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge` added to macha; every push also goes there
   (memory: feedback_git_tomcully_mirror). Waits on the token file from Ilmarinen.
