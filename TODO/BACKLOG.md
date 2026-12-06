@@ -309,3 +309,8 @@ read, write and viewer phases before and after.
 - **Told to Dagda 2026-11-14 for the port's map:** the read API Macha's file reads use must never write caller
   memory after returning (owned results, or a cancel that waits for the copy), cancel promptly at fetch boundaries
   with the outcome told, offer an async form on a caller's executor, and carry the read class per call.
+- **Aonbharr's move-down requests (2026-12-06, `../aonbharr/TODO/2026-12-06-requests.md`):** Macha's range parser
+  (`src/http/http.*`) onto Dannan D1 (RFC 9110 ranges; also fixes multi-range answered 416 and the missing If-Range);
+  extent cutting (`dht.extent_size`) onto Dagda G1 (large objects) once it lands; capability URLs onto Dannan D7
+  (signed expiring URLs). Taken at the minor release that repins onto each; no objection sent. Extent cutting also
+  sits in the Ath map's scope: its landing there settles which of G1 or Ath owns it.
