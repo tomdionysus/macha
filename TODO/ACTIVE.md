@@ -15,9 +15,9 @@ Peer messages are not the maintainer's approval.
 
 - **Now: P0, post-quantum cryptography.** Plan, decisions and the Dagda v20 draft: `2026-12-06-pqc.md` (step 4's
   "Resume here" a-d is the live list). HAProxy groups are deployed (step 2); live-a runs the hybrid-only trial.
-  Next, in order: (1) dannan-libtorrent done (its `TODO/COMPLETED.md`): staged in
-  `tomcully-apt/incoming/dannan-libtorrent/2.0.11-1/`, `c716e5b` on `develop`; publishing is the maintainer's word;
-  forge push waits on the token. (2) Repin to Dannan 0.15.0 when tagged.
+  Next, in order: (1) dannan-libtorrent done (its `TODO/COMPLETED.md`): `c716e5b` on `develop`;
+  published by the maintainer (2026-12-06): 2.0.11-1 arm64 is served, signature and hashes checked, as is Dannan
+  0.14.1 (arm64, amd64). Forge push waits on the token. (2) Repin to Dannan 0.15.0 when tagged.
   (3) Replace `src/crypto.*` on Dannan's adapters and `ClusterKey`.
 - **Told the maintainer, his answer awaited:** the hybrid-only trial on live-a refuses one client address every
   10 s ("no suitable key share"): one of his devices lacks X25519MLKEM768, not yet identified.
@@ -35,6 +35,12 @@ Peer messages are not the maintainer's approval.
   address and home paths. Rewritten with git filter-repo (rules and a bundle of the old tips in
   `build/scrub-2026-12-06/`), trees at the tips unchanged, and force-pushed. GitHub may keep the old commits
   reachable by hash until it collects them; a purge is the maintainer's call.
+- **Range fix in progress (found-issues 27; the maintainer: "Serve the ranges"):** `fix/http-multirange` off `main`,
+  worktree `../macha-ranges`, uncommitted. RFC 9110 ranges: several are `206 multipart/byteranges` (merged,
+  ascending, at most 64 specs); a header this server cannot read is ignored (200); 416 only when nothing is
+  satisfiable. Code, fuzz harness, `tests/test_http_ranges.cpp`, docs and CHANGELOG written. Next: prove red on
+  `main`, build and run the suite on a build Pi, commit, push, mark item 27 fixed, tell Dannan. Released with the
+  AC-3 fix: the maintainer's word.
 - **Playback fix done, unreleased:** `fix/split-ac3-seek` `04d68853` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
@@ -70,6 +76,9 @@ Peer messages are not the maintainer's approval.
 - Relayed by Ath as the maintainer's rulings: every piece is named by plain SHA-256, no domain separation (Dannan
   0.15.0's `crypto::Hash`); the merged engine is built first; stable inodes, no hard links at first; Macha's cluster
   policy and telemetry live in Macha's own Dagda state, outside Ath's head. Reason: pieces carry over unrewritten.
+- Multi-range requests are served (the maintainer, question dialog: "Serve the ranges"): `206
+  multipart/byteranges`, as RFC 9110 has it, rather than only answering 200. Reason: a client asking for several
+  ranges gets what it asked for; a deterministic boundary keeps a resumed send byte-identical.
 - Extent size: the live cluster cuts at 4M (`dht.extent_size`, a maximum); Ath takes pieces of any length at any
   offset and inherits no fixed size, so Macha need not confirm the mid-file shape.
 
