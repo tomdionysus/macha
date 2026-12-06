@@ -21,15 +21,10 @@ Peer messages are not the maintainer's approval.
   (3) Replace `src/crypto.*` on Dannan's adapters and `ClusterKey`.
 - **Told the maintainer, his answer awaited:** the hybrid-only trial on live-a refuses one client address every
   10 s ("no suitable key share"): one of his devices lacks X25519MLKEM768, not yet identified.
-- **Ath map, in progress (started 2026-12-06 ~20:40Z; the P0 steps left wait on Dannan 0.15.0):** worktree
-  `../macha-athmap`, branch `docs/ath-map` off `main`. Three readers write `build/ath-map-parts/1-fuse.md`,
-  `2-filesystem.md`, `3-namespace.md`; then join them into `docs/ath-map.md`, check, commit, push, send Ath the path.
-  Ath's repo: github.com/tomdionysus/ath `develop`; the migration answer is its decision 11. The brief: a map
-  in Macha's docs of every file, behaviour and test of `src/fuse/`, `src/filesystem/` and the namespace commits, and
-  what they lean on, each marked (a) Ath's merged engine, (b) Ath's shared layers (data, journal and spool, mount
-  lifecycle) or (c) stays in Macha behind a libath hook (hydration hints, catalogue root, playback and viewer
-  weights); per test, whether it runs against libath unchanged. Name each stored format. Send Ath the path. Told Ath:
-  nothing stays byte-identical; the cutover migrates the stored namespace once (or drains journal and spool first).
+- **Ath map done (2026-12-06 ~21:10Z):** `docs/ath-map.md` on `docs/ath-map` `b13a118f` (worktree
+  `../macha-athmap`, off `main`), pushed to origin; path sent to Ath. Eleven open questions are Ath's; answers come
+  here, decisions go to the maintainer. Merge to `main` is the maintainer's word. Its Macha defects are found-issues
+  26; also from it: the metadata `journal.log` has no writer (checked), so its reader is legacy to drop.
 - **Playback fix done, unreleased:** `fix/split-ac3-seek` `9a983014` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
