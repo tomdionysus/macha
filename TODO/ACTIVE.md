@@ -21,20 +21,21 @@ Peer messages are not the maintainer's approval.
   (3) Replace `src/crypto.*` on Dannan's adapters and `ClusterKey`.
 - **Told the maintainer, his answer awaited:** the hybrid-only trial on live-a refuses one client address every
   10 s ("no suitable key share"): one of his devices lacks X25519MLKEM768, not yet identified.
-- **Ath map done (2026-12-06 ~21:10Z):** `docs/ath-map.md` on `docs/ath-map` `b13a118f` (worktree
+- **Ath map done (2026-12-06 ~21:10Z):** `docs/ath-map.md` on `docs/ath-map` `cd0cf754` (worktree
   `../macha-athmap`, off `main`), pushed to origin; path sent to Ath. Eleven open questions are Ath's; answers come
   here, decisions go to the maintainer. Merge to `main` is the maintainer's word. Its Macha defects are found-issues
   26; also from it: the metadata `journal.log` has no writer (checked), so its reader is legacy to drop.
-  Ath answered all eleven (map `052f5ca0`, "Ath's answers"). Macha's answers back: object ids are plain SHA-256 of
+  Ath answered all eleven (map `80e37ab7`, "Ath's answers"). Macha's answers back: object ids are plain SHA-256 of
   extent bytes; FrameType maps to Dannan's work class; media ids hash the extent list, so readdir extents or a
   content identity hook. Media ids: kept (the maintainer, below); Ath told. Settled decisions and the extent size
-  added to the map (`9c7ddf9b`, not yet pushed: see the identifying-data note). Ath will send the hook interface
+  added to the map (`e8a87596`). Ath will send the hook interface
   before its step 3.
-- **Identifying data pushed to the public repo (found 2026-12-06):** earlier commits on `feature/stack-config`
-  (TODO), `fix/split-ac3-seek` (a commit body naming a build Pi) and `docs/ath-map` (a home path) carried real node
-  names, a client address and paths. Placeholder commits are made (`a38ca69d`, `bd3eed15`); the history still holds
-  the names. Whether to rewrite those branches and force-push is the maintainer's word.
-- **Playback fix done, unreleased:** `fix/split-ac3-seek` `9a983014` (worktree `../macha-ac3`, off `main`), pushed
+- **Identifying data scrubbed (2026-12-06, the maintainer: rewrite and force-push):** this session's commits on
+  `feature/stack-config` (after `develop`), `fix/split-ac3-seek` and `docs/ath-map` carried real node names, a client
+  address and home paths. Rewritten with git filter-repo (rules and a bundle of the old tips in
+  `build/scrub-2026-12-06/`), trees at the tips unchanged, and force-pushed. GitHub may keep the old commits
+  reachable by hash until it collects them; a purge is the maintainer's call.
+- **Playback fix done, unreleased:** `fix/split-ac3-seek` `04d68853` (worktree `../macha-ac3`, off `main`), pushed
   to origin; forge push waits on the token. Red then green, suite 598/598, runtime 32/32. Found-issues item 0.
   Goes out with the next release (a patch off `main`, or with 0.98.0): the maintainer's word.
 - **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge` added to macha; every push also goes there

@@ -25,7 +25,7 @@ Ordered by what they cost a user.
    fragment and the old position keeps playing ("async update failed"). ffmpeg drops the one packet and resyncs.
    Not the file: the 339 pieces covering S01E05, read back through the mount, match the torrent's SHA-1s
    (info hash 542d1c22..., VirtualDubMod mux); a whole-file decode has no errors. **Fixed on `fix/split-ac3-seek`
-   (`9a983014`, 2026-12-06, unreleased):** the packet is dropped with one WARN per stream; libav's parser already
+   (`04d68853`, 2026-12-06, unreleased):** the packet is dropped with one WARN per stream; libav's parser already
    runs (nothing disables it), so only the first packet after a seek is refused. The case
    `test_a_seek_into_split_ac3_frames_still_plays` (a byte-timed AVI, 700-byte chunks, seek 60 s) failed red on the
    old engine with the field's error and passes; suite 598/598 and runtime 32/32 on build-3. Confirm on the live
