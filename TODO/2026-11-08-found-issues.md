@@ -232,6 +232,14 @@ Ordered by what they cost a user.
     passed. The test now prints the status and body when it fails; the suspicion is that membership precedes the
     route the forward needs, and the forward's honest `503` is what the test then sees.
 
+26. **Three process globals in the FUSE layer break the IoC rule** (read, 2026-12-06, found mapping for Ath; each
+    line checked): the mount driver factory is a function-static (`fuse_subsystem.cpp:19-39`), set by a static
+    initialiser in the libfuse adapter (`fuse_adapter.cpp:748-753`); the mountpoint preparation is a file global,
+    `g_mountpoint_preparation` (`fuse_mountpoint.cpp:90-185`). The IoC check does not catch them. Also from the same
+    read, unverified: `namespace_batch_compatible_legacy` and a data-record decode without checksums are dead legacy
+    paths; `wait_for_idle` polls every 10 ms and the stale-mount re-probe every 25 ms. Not fixed: whether to fix in
+    Macha or leave to Ath's rewrite is the maintainer's word.
+
 ## The live cluster
 
 - **Replication is slow by policy, not stalled.** Repair's credit is `bandwidth x idle_bandwidth_fraction x
