@@ -53,6 +53,8 @@ Never build on a live node.
   `macha_coverage.sh`. Tests: `build/macha-tests --jobs N` (and `-runtime`, `-torrent`), or `--serial [--verbose]
   --filter NAME`; tee results into a log on the Pi. Format with the Pi's clang-format 19 (CI's); clang-tidy 19 with
   `-p build`.
+- Node 24 (24.23.0, npm 11.21.3) on every build Pi in `/opt/node-24`, linked in `/usr/local/bin` (Debian's node 20
+  stays at `/usr/bin/node`): for the JS/TS clients (macha-ts and the rest), under the usual claims.
 - `python3-libtorrent` is installed on build-2 (2026-12-06) to read a torrent's metadata.
 
 ## Standing rules
