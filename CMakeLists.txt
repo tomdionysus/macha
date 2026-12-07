@@ -8,7 +8,7 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
 
-project(macha VERSION 0.97.2 LANGUAGES CXX)
+project(macha VERSION 0.98.0 LANGUAGES CXX)
 
 # README.md states the version under its header as *vX.Y.Z*. Refuse to
 # configure when it disagrees with the project version, so a release cannot
@@ -168,11 +168,12 @@ find_package(CURL REQUIRED)
 # because src/http/http_compression.cpp calls deflate() itself.
 find_package(ZLIB REQUIRED)
 find_package(yaml-cpp QUIET)
-# The cluster's transport and node: Dannan 0.12.4, or a later patch of the same
-# minor (a patch keeps the minor's ABI; a minor is a new API).
-find_package(dannan 0.12.4 CONFIG REQUIRED)
+# The cluster's transport and node: Dannan 0.14.1, or a later patch of the same
+# minor (a patch keeps the minor's ABI; a minor is a new API). Its package
+# configuration brings the stack's Boost 1.92.0.
+find_package(dannan 0.14.1 CONFIG REQUIRED)
 # The store: Dagda, the exact release, built on the same Dannan.
-find_package(dagda 0.5.0 CONFIG REQUIRED)
+find_package(dagda 0.8.1 CONFIG REQUIRED)
 
 # Some environments expose a static CURL::libcurl without its transitive link
 # dependencies. Prefer pkg-config's complete imported target when available.
@@ -225,13 +226,24 @@ endif()
 pkg_check_modules(LIBAV QUIET IMPORTED_TARGET
     libavformat>=60 libavcodec>=60 libavutil>=58 libswscale>=7 libswresample>=4)
 
-# BitTorrent acquisition is optional at build time. Prefer libtorrent's native
+# BitTorrent acquisition is optional at build time, through libtorrent's native
 # CMake package: it carries the exact compile definitions and transitive Boost,
 # OpenSSL and platform-framework requirements used to build the installed
-# library. pkg-config remains the fallback for distributions that only ship a
-# .pc file.
+# library. libtorrent's API carries Boost.Asio types, so on Linux only the
+# stack's build on Boost 1.92.0 (dannan-libtorrent2.0-boost1.92-dev, under
+# /opt/dannan) links beside Dannan; Debian's package, on Debian's Boost, never.
 set(MACHA_LIBTORRENT_TARGET "")
-find_package(LibtorrentRasterbar CONFIG QUIET)
+set(MACHA_LIBTORRENT_LIBDIR "")
+if(NOT APPLE)
+    set(LibtorrentRasterbar_ROOT "/opt/dannan/libtorrent-2.0.11-boost1.92" CACHE PATH
+        "The stack's libtorrent on Boost 1.92.0")
+    find_package(LibtorrentRasterbar 2.0.11 EXACT CONFIG QUIET NO_CMAKE_SYSTEM_PATH NO_SYSTEM_ENVIRONMENT_PATH)
+    if(TARGET LibtorrentRasterbar::torrent-rasterbar)
+        set(MACHA_LIBTORRENT_LIBDIR "${LibtorrentRasterbar_ROOT}/lib")
+    endif()
+else()
+    find_package(LibtorrentRasterbar CONFIG QUIET)
+endif()
 if(TARGET LibtorrentRasterbar::torrent-rasterbar)
     if(DEFINED LibtorrentRasterbar_VERSION AND LibtorrentRasterbar_VERSION VERSION_LESS "2.0")
         message(STATUS "Ignoring libtorrent-rasterbar ${LibtorrentRasterbar_VERSION}; Macha requires >= 2.0")
@@ -252,7 +264,7 @@ if(TARGET LibtorrentRasterbar::torrent-rasterbar)
         endif()
     endif()
 endif()
-if(NOT MACHA_LIBTORRENT_TARGET)
+if(NOT MACHA_LIBTORRENT_TARGET AND APPLE)
     pkg_check_modules(LIBTORRENT QUIET IMPORTED_TARGET libtorrent-rasterbar>=2.0)
     if(TARGET PkgConfig::LIBTORRENT)
         set(MACHA_LIBTORRENT_TARGET PkgConfig::LIBTORRENT)
@@ -429,7 +441,7 @@ if(MACHA_LIBTORRENT_TARGET)
     target_link_libraries(macha-torrent PRIVATE macha_core ${MACHA_LIBTORRENT_TARGET})
     set_target_properties(macha-torrent PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${MACHA_PLUGIN_BUILD_DIR}"
-        INSTALL_RPATH "${MACHA_RPATH_ORIGIN}/${MACHA_PLUGINDIR_TO_PRIVATE_LIBDIR}"
+        INSTALL_RPATH "${MACHA_RPATH_ORIGIN}/${MACHA_PLUGINDIR_TO_PRIVATE_LIBDIR};${MACHA_LIBTORRENT_LIBDIR}"
         BUILD_WITH_INSTALL_RPATH FALSE)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
         target_compile_options(macha-torrent PRIVATE -Wall -Wextra -Wpedantic)

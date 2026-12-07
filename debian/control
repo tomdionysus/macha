@@ -10,18 +10,17 @@ Build-Depends:
  libcurl4-openssl-dev,
  libyaml-cpp-dev,
  zlib1g-dev,
- libboost-dev,
  libfuse3-dev,
  libavformat-dev,
  libavcodec-dev,
  libavutil-dev,
  libswscale-dev,
  libswresample-dev,
- libtorrent-rasterbar-dev,
- libdannan-dev (>= 0.12.4),
- libdannan-dev (<< 0.13~),
- libdagda-dev (>= 0.5.0),
- libdagda-dev (<< 0.5.1~),
+ dannan-libtorrent2.0-boost1.92-dev (= 2.0.11-1),
+ libdannan-dev (>= 0.14.1),
+ libdannan-dev (<< 0.15~),
+ libdagda-dev (>= 0.8.1),
+ libdagda-dev (<< 0.8.2~),
  fuse3 <!nocheck>,
 Standards-Version: 4.7.0
 Homepage: https://github.com/tomdionysus/macha
@@ -34,6 +33,7 @@ Architecture: any
 Depends:
  ${shlibs:Depends},
  ${misc:Depends},
+ dannan-libtorrent2.0-boost1.92 (= 2.0.11-1),
  fuse3,
  systemd | systemd-standalone-sysusers | systemd-sysusers,
 Recommends:

@@ -4,7 +4,7 @@ This creates a disposable two-node cluster on one machine. It is intended to dem
 
 ## Build
 
-Install CMake, a C++20 compiler, OpenSSL, curl, zlib, yaml-cpp, Boost 1.83+, FUSE/macFUSE and the FFmpeg 6+ development libraries. Pick the line for your system:
+Install CMake, a C++20 compiler, OpenSSL, curl, zlib, yaml-cpp, FUSE/macFUSE and the FFmpeg 6+ development libraries. Pick the line for your system:
 
 ```bash
 # Debian 13+ / Ubuntu 24.04+ (on Ubuntu, enable universe first)
@@ -12,14 +12,12 @@ sudo apt update && sudo apt install build-essential cmake pkg-config \
   libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
-  libswscale-dev libswresample-dev \
-  libboost-dev libtorrent-rasterbar-dev
+  libswscale-dev libswresample-dev
 
 # Fedora
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config \
   openssl-devel libcurl-devel yaml-cpp-devel zlib-devel \
-  fuse3 fuse3-devel ffmpeg-free-devel \
-  boost-devel rb_libtorrent-devel
+  fuse3 fuse3-devel ffmpeg-free-devel
 
 # macOS (Homebrew)
 xcode-select --install
@@ -28,17 +26,25 @@ brew update && brew install cmake pkgconf openssl@3 curl yaml-cpp \
 brew install --cask macfuse
 ```
 
-libtorrent-rasterbar (2.0 or later) is optional: without it the BitTorrent acquisition plugin is simply not built. FUSE 3 or macFUSE builds the mount plugin; without it the node runs with no mount. Everything else is required. Do not install a second Boost alongside the one your libtorrent-rasterbar was built with: the torrent plugin compiled against mismatched Boost headers can crash at runtime. Debian 12 and Ubuntu 22.04 ship FFmpeg versions that are too old. For Arch, MacPorts, the FFmpeg version check and the full installation procedure, see [install-linux.md](install-linux.md) and [install-macos.md](install-macos.md).
+libtorrent-rasterbar is optional: without it the BitTorrent acquisition plugin is simply not built. On Linux the plugin links only the stack's libtorrent on Dannan's Boost 1.92.0 (`dannan-libtorrent2.0-boost1.92-dev`, below), never a distribution's. FUSE 3 or macFUSE builds the mount plugin; without it the node runs with no mount. Everything else is required. Debian 12 and Ubuntu 22.04 ship FFmpeg versions that are too old. For Arch, MacPorts, the FFmpeg version check and the full installation procedure, see [install-linux.md](install-linux.md) and [install-macos.md](install-macos.md).
 
-Then build and install [Dannan](https://github.com/tomdionysus/dannan) 0.12.4, the cluster transport (UPnP port mapping and `dannan-custody` come with it), then [Dagda](https://github.com/tomdionysus/dagda) 0.5.0, the store, and Macha against them. Both are shared libraries, installed under `/usr/local` (on Linux, run `sudo ldconfig` after each):
+Then install [Dannan](https://github.com/tomdionysus/dannan) 0.14.1, the cluster transport (UPnP port mapping and `dannan-custody` come with it), and [Dagda](https://github.com/tomdionysus/dagda) 0.8.1, the store, and build Macha against them. On Debian 13 they come from the tomcully.com apt repository:
 
 ```bash
-git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
+sudo curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+sudo apt update && sudo apt install libdannan-dev libdagda-dev dannan-tools dagda-tools \
+  dannan-libtorrent2.0-boost1.92-dev
+```
+
+On macOS build both from their tags, installed under `/usr/local`:
+
+```bash
+git clone --branch 0.14.1 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /usr/local
 
-git clone --branch 0.5.0 https://github.com/tomdionysus/dagda.git
+git clone --branch 0.8.1 https://github.com/tomdionysus/dagda.git
 cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dagda/build --parallel
 sudo cmake --install dagda/build --prefix /usr/local

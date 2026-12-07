@@ -19,13 +19,12 @@ Macha requires:
 - FFmpeg 6 or later development libraries (`libavformat` and `libavcodec`
   60, `libavutil` 58, `libswscale` 7 and `libswresample` 4, or later)
 - pkg-config and POSIX threads
-- Boost 1.83 or later (Asio) development headers
-- [Dannan](https://github.com/tomdionysus/dannan) 0.12.4, the cluster transport,
-  and [Dagda](https://github.com/tomdionysus/dagda) 0.5.0, the store, built and
-  installed first (below)
+- [Dannan](https://github.com/tomdionysus/dannan) 0.14.1, the cluster transport,
+  with the stack's Boost 1.92.0, and [Dagda](https://github.com/tomdionysus/dagda)
+  0.8.1, the store, installed first (below)
 
-FUSE 3 is required for the mounted filesystem. libtorrent-rasterbar 2.0 or
-later is optional at build time, but is needed for BitTorrent acquisition.
+FUSE 3 is required for the mounted filesystem. libtorrent-rasterbar is
+optional at build time, but is needed for BitTorrent acquisition.
 UPnP port mapping is Dannan's and needs nothing extra. CMake reports clearly
 when any optional feature is unavailable.
 
@@ -35,11 +34,12 @@ to build. Converting MOBI and AZW3 books to EPUB needs libmobi's `mobitool`
 on the node at run time (Debian: `apt install libmobi-tools`), and nothing
 at build time.
 
-libtorrent is compiled against a particular Boost, and the BitTorrent plugin
-must be built against the same Boost headers. Use the Boost development
-package your distribution's libtorrent-rasterbar package depends on, and do
-not install a different Boost version alongside it: a plugin built against
-mismatched Boost headers can crash at runtime.
+libtorrent's API carries Boost.Asio types, so the BitTorrent plugin links
+only a libtorrent built on Dannan's Boost 1.92.0: the stack's
+`dannan-libtorrent2.0-boost1.92-dev` (libtorrent 2.0.11, under
+`/opt/dannan/libtorrent-2.0.11-boost1.92`). A distribution's libtorrent, built
+on its own Boost, is never used; without the stack's package the plugin is not
+built. Its prefix can be moved with `-DLibtorrentRasterbar_ROOT=<prefix>`.
 
 ### Debian 13 (Trixie) and later
 
@@ -49,8 +49,7 @@ sudo apt install build-essential cmake pkg-config \
   libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
-  libswscale-dev libswresample-dev \
-  libboost-dev libtorrent-rasterbar-dev
+  libswscale-dev libswresample-dev
 ```
 
 Debian 12's standard repository contains FFmpeg 5, which is too old for
@@ -68,8 +67,7 @@ sudo apt install build-essential cmake pkg-config \
   libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
-  libswscale-dev libswresample-dev \
-  libboost-dev libtorrent-rasterbar-dev
+  libswscale-dev libswresample-dev
 ```
 
 Ubuntu 22.04's standard FFmpeg 4.4 packages do not meet Macha's requirement.
@@ -79,12 +77,8 @@ Ubuntu 22.04's standard FFmpeg 4.4 packages do not meet Macha's requirement.
 ```bash
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config \
   openssl-devel libcurl-devel yaml-cpp-devel zlib-devel \
-  fuse3 fuse3-devel ffmpeg-free-devel \
-  boost-devel rb_libtorrent-devel
+  fuse3 fuse3-devel ffmpeg-free-devel
 ```
-
-The similarly named `libtorrent` package is not libtorrent-rasterbar. Macha
-needs Fedora's `rb_libtorrent-devel` package.
 
 ### Arch Linux and Manjaro
 
@@ -92,8 +86,7 @@ Arch packages include their development files:
 
 ```bash
 sudo pacman -Syu --needed base-devel cmake pkgconf \
-  openssl curl zlib yaml-cpp fuse3 ffmpeg \
-  boost libtorrent-rasterbar
+  openssl curl zlib yaml-cpp fuse3 ffmpeg
 ```
 
 Package names and available versions can change between distribution
@@ -105,31 +98,21 @@ pkg-config --exists 'libavformat >= 60' 'libavcodec >= 60' 'libavutil >= 58' \
   'libswscale >= 7' 'libswresample >= 4' && echo "FFmpeg API is suitable"
 ```
 
-## Build Dannan and Dagda
+## Install Dannan, Dagda and the stack's libtorrent
 
-Macha builds against Dannan 0.12.4 and Dagda 0.5.0, each from its tag, Dannan
-first:
+Macha links Dannan 0.14.1 and Dagda 0.8.1 as installed packages. On Debian 13
+they are in the tomcully.com apt repository, with Boost 1.92.0 and libtorrent:
 
 ```bash
-git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
-cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
-cmake --build dannan/build --parallel
-sudo cmake --install dannan/build --prefix /usr/local
-sudo ldconfig
-
-git clone --branch 0.5.0 https://github.com/tomdionysus/dagda.git
-cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release
-cmake --build dagda/build --parallel
-sudo cmake --install dagda/build --prefix /usr/local
-sudo ldconfig
+sudo curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+sudo apt update
+sudo apt install libdannan-dev libdagda-dev dannan-tools dagda-tools \
+  dannan-libtorrent2.0-boost1.92-dev
 ```
 
-Both are shared libraries, so the installed Macha needs them under
-`/usr/local` at run time as well as at build time. Dannan's install includes
-`dannan-custody`, which makes every node's key custody (below); Dagda's
-includes `dagda-migrate`, which converts a store in an earlier layout. On
-Debian 13 both are packaged in the tomcully.com apt repository (`libdannan-dev`,
-`libdagda-dev`, `dannan-tools`); see
+`dannan-tools` brings `dannan-custody`, which makes every node's key custody
+(below); `dagda-tools` brings `dagda-migrate`, which converts a store in an
+earlier layout. See
 [Dannan's README](https://github.com/tomdionysus/dannan#install-and-link).
 
 ## Build and test
