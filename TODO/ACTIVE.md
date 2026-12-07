@@ -22,8 +22,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    read-only handles, and no `fsyncdir`. Issue 28's merge test is on `test/crossed-moves` (`cad87b7f`, worktree
    `../macha-crossed`): `metadata_merge` 22/22 on venus, format and tidy clean; ships in 0.98.0.
 3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
-   (`f2e80813`), not yet built. Next: repin it to Dagda 0.6.1 (read its 0.6 CHANGELOG first) on Dannan 0.13.1,
-   both on the tomcully apt repository, then build and start step 1.
+   (`f2e80813`). The repin to Dagda 0.6.1 on Dannan 0.13.1 (CHANGELOG read: nothing breaking) is uncommitted, its
+   release build and suite running on venus against the debs; commit when green, then start step 1.
 4. **`ci/stack-packages`** (worktree `../macha-ci`, from `develop`, pushed, no PR): CI and CodeQL install
    `libdannan-dev` and `libdagda-dev` from the apt repository (`687873e5`, `8f8de29e`); only the sanitizer step
    still clones and builds both, instrumented, until sanitizer packages exist. Reaches `main` with the next release.
