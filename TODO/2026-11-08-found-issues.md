@@ -254,13 +254,15 @@ Ordered by what they cost a user.
     both moved subtrees and `ensure_directory` restores the parents: `/x/y/...` and `/y/x/...`, each directory
     twice with one file id, no conflict recorded. No cycle check, no test. Proposed: a merge case first; then one
     move wins by M.7's order and the other is a conflict. Left to Ath (the maintainer, 2026-12-07); Macha adds
-    only a merge test of today's result.
+    only a merge test of today's result: `test_crossed_directory_moves_keep_both_subtrees`, run 2026-12-07,
+    confirms it (`test/crossed-moves`).
 29. **`fsync` does not wait for a create or rename to publish** (corrected 2026-12-07: they are journalled durably before they return) (read, 2026-12-07, not run): with no data writes on the
     handle the publication target is 0 and `fsync` returns at once (`wait_for_inode_publication`,
     `src/fuse/fuse_frontend.cpp`); datasync is ignored. A write is acknowledged from the spool's page cache, before
     its fsync and journal record (the durability worker batches about 25 ms), so a crash in that window loses an
     acknowledged write; The maintainer (2026-12-07): fix `fsync` for
-    creates and renames on `fix/fsync-metadata`; the acknowledgement batching stays.
+    creates and renames on `fix/fsync-metadata`; the acknowledgement batching stays. Fixed there (`775cf661`):
+    `fsync` on any handle and `fsyncdir` wait for namespace publication and fail with a terminal block's error.
 
 ## The live cluster
 

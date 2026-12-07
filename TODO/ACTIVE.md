@@ -18,7 +18,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    `775cf661`, green on venus (2026-12-07): the new test, `filesystem_fuse` 29/29, clang-format clean, no clang-tidy
    finding on changed lines; ships in 0.98.0. Correction to issue 29: creates and renames are already
    journalled with fsync before they return; the gap was fsync not waiting for them to publish, a no-op on
-   read-only handles, and no `fsyncdir`. Then the crossed-moves merge test (28).
+   read-only handles, and no `fsyncdir`. Issue 28's merge test is on `test/crossed-moves` (`cad87b7f`, worktree
+   `../macha-crossed`): `metadata_merge` 22/22 on venus, format and tidy clean; ships in 0.98.0.
 3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
    (`f2e80813`), not yet built: waits on the maintainer's Dannan 0.13.1 debs.
 
