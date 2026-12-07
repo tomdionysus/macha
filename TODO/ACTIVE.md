@@ -10,6 +10,11 @@ commits; the maintainer's backups hold the maps.
 
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
+**Paused (the maintainer, through the coordinator, 2026-12-07 ~03:00Z).** Resume only on his word, here or through
+the coordinator. Stopped between steps with nothing in flight: 0.97.2 deployed on all three nodes, the hybrid-only
+trial ended and live-a relaxed, every change committed and pushed; no claims, waits or background jobs. On resume,
+item 1 below (it waits on Dannan's 0.15.0 tag in any case).
+
 1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
