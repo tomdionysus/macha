@@ -8,7 +8,8 @@ commits; the maintainer's backups hold the maps.
 
 ## Resume here
 
-Build cluster (the maintainer, 2026-12-07): Tir ML keeps 2 cores on every Pi; everyone else sizes -j to 2 or queues.
+Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; Tir ML keeps 1 core per Pi;
+yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
@@ -30,13 +31,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 **Who waits on what:**
 - The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
   trial is over, all three nodes accept X25519 with a WARN).
-- Dannan and Dagda (asked 2026-12-07): ASan and UBSan -dev packages beside the plain ones, for 0.12.4 / 0.5.0
-  and 0.13.1 / 0.6.1; on arrival `tools/ci.sh` and `ci.yml` drop their source builds.
+- Dannan and Dagda: sanitized -dev packages (arm64), `libdannan-asan-dev` under `/opt/dannan/asan` after the
+  0.15.0 mission and `libdagda-asan-dev` / `-tsan-dev` under `/opt/dagda/` from Dagda 0.9.0; no backports. The
+  source-built sanitizer step stays until Dannan says they have landed.
 - Dagda: the shape of moving Macha's owner collector pass into Dagda's own maintenance (the rule below); nothing
   changes in Macha until it comes.
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
-- The coordinator: answers on the Dagda v20 draft.
 - Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
   minor release on the maintainer's choice (0.98.0 pins 0.6.1); read its CHANGELOG at that repin.
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
@@ -47,9 +48,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - **0.98.0 (the maintainer, 2026-12-02):** waits on the config reader and converter (steps 1-3 below), on Dannan 0.13.1 and
   Dagda 0.6.1 from the apt repository. Carries `feature/segment-clock` (`add94cb1`, profile schema
   5), `feature/remux-unavailable` (`a392fca8`, `422 remux_unavailable`), `feature/session-renewal` (`3c94d564`,
-  `PATCH /api/v1/session`) and `feature/stack-config`; each green alone, local only. Packages: arm64, amd64 (builder
-  to ask), macOS (on the Mac, this release only). A minor: the full matrix once. His word covers merge, push, tag
-  and the GitHub release. Owed then: tell Core 0.98.0 is built; the 0.98.0 client notice.
+  `PATCH /api/v1/session`) and `feature/stack-config`; each green alone, local only. Packages: arm64 only (the
+  maintainer, 2026-12-07), and macOS (on the Mac, this release only). A minor: the full matrix once; tagged when
+  that gate passes, reported to the coordinator, debs staged to `tomcully-apt/incoming`. Owed then: tell Core 0.98.0 is built; the 0.98.0 client notice.
   - `feature/stack-config` done so far: pins Dannan 0.13.1 and Dagda 0.5.1 (to become 0.6.1), `refuse_unreachable_cluster = true`,
     `forget_after` at least twice `dead_after`; suite 598/598.
   - **Step 1, the reader:** `dannan::config::Reader` with `supervise::add_program_settings(reader, "MACHA")`;
@@ -92,6 +93,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
   The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
   sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
+- Releases (the maintainer, 2026-12-07, relayed): a minor or patch is tagged as soon as its full gate passes,
+  without his word; a major is his. Report the tag to the coordinator and stage the debs to `tomcully-apt/incoming`.
+  arm64 only until he says otherwise; no hosted CI for amd64.
 - Dagda runs the collector, always; no client runs its own (the maintainer, relayed by Dagda 2026-12-07). Macha's
   owner pass through `Node::collector()` moves into Dagda's maintenance, its `ReachabilityProvider` kept, when
   Dagda sends the shape.
