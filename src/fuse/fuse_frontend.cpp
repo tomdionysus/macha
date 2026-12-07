@@ -2324,8 +2324,7 @@ struct FuseFrontend::State {
                 namespace_blocked_error_code != EAGAIN)
                 throw FsError(namespace_blocked_error_code, "FUSE namespace publication blocked");
             const bool inflight = namespace_inflight && namespace_inflight_sequence <= target;
-            if (!inflight &&
-                (namespace_queue.empty() || namespace_queue.front().sequence > target))
+            if (!inflight && (namespace_queue.empty() || namespace_queue.front().sequence > target))
                 return;
             check_deadline(deadline, cancelled);
             if (deadline == Clock::time_point::max()) {

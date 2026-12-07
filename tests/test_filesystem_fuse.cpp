@@ -2945,6 +2945,7 @@ MACHA_TEST("filesystem_fuse", test_fsync_waits_for_the_namespace_change) {
     auto recovered = node.frontend(fuse);
     REQUIRE(wait_until([&] { return recovered->blocked_namespace_operation().has_value(); }, 10s));
     const auto blocked = recovered->blocked_namespace_operation();
+    REQUIRE(blocked.has_value());
     const auto inode = recovered->inode_for_path("/synced/wedge");
     REQUIRE(inode.has_value());
     const auto fails_with = [&](const std::function<void()>& sync) {
