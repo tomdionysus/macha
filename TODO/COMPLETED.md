@@ -1,6 +1,24 @@
 # Completed and tested
 
-Last updated: 2026-11-29. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-07. Documents named below without a path are in `archive/`.
+
+## 2026-12-06 -- the AC-3 and range fixes, the Ath map, the scrub, dannan-libtorrent, the forge mirror
+
+- Split AC-3 seek (found-issues 0): invalid-data packets after a seek are dropped with one WARN per stream, as ffmpeg
+  does (`fix/split-ac3-seek`); the runtime case was red on `main`, green on the branch.
+- Byte ranges follow RFC 9110 (found-issues 27, the maintainer: "Serve the ranges"): several ranges served as `206
+  multipart/byteranges`, unusable headers ignored (200), 416 only for a valid set with nothing satisfiable, 64 specs
+  at most, merged and sorted, a deterministic boundary (`fix/http-multirange`); 7 new tests, red 3 on `main`;
+  suite 605/605, runtime 31/31 on build-5.
+- The Ath map (`docs/ath-map.md`): Macha's storage, metadata and media-id model for Ath's cutover; Ath answered its
+  eleven questions; the settled decisions are in ACTIVE.md.
+- Identifying data scrubbed (the maintainer: rewrite and force-push): the session's commits on
+  `feature/stack-config`, `fix/split-ac3-seek` and `docs/ath-map` rewritten with filter-repo, tip trees unchanged;
+  rules and old tips in `build/scrub-2026-12-06/`.
+- dannan-libtorrent 2.0.11-1 (its own `TODO/COMPLETED.md`): published by the maintainer; signature and all 13
+  debs' hashes checked, with Dannan 0.14.1 (arm64, amd64).
+- The git.tomcully.com mirror (2026-12-07): macha (every branch and tag) and dannan-libtorrent (created private)
+  pushed, no refusals.
 
 ## 2026-11-24 to 11-29 -- 0.96.2, the heap profile, the history purge, a playback diagnosis (`port/dannan-dagda`)
 
