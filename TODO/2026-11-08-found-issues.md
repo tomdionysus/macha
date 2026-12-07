@@ -255,7 +255,7 @@ Ordered by what they cost a user.
     twice with one file id, no conflict recorded. No cycle check, no test. Proposed: a merge case first; then one
     move wins by M.7's order and the other is a conflict. Left to Ath (the maintainer, 2026-12-07); Macha adds
     only a merge test of today's result.
-29. **`fsync` does not make a create or rename durable** (read, 2026-12-07, not run): with no data writes on the
+29. **`fsync` does not wait for a create or rename to publish** (corrected 2026-12-07: they are journalled durably before they return) (read, 2026-12-07, not run): with no data writes on the
     handle the publication target is 0 and `fsync` returns at once (`wait_for_inode_publication`,
     `src/fuse/fuse_frontend.cpp`); datasync is ignored. A write is acknowledged from the spool's page cache, before
     its fsync and journal record (the durability worker batches about 25 ms), so a crash in that window loses an
