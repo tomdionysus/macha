@@ -40,6 +40,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   whose media are immutable).
 - Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
   minor release on the maintainer's choice (0.98.0 pins 0.6.1); read its CHANGELOG at that repin.
+- Dagda: the v20 consumer registration API and Macha on its consumer list (asked 2026-12-07); `migrated_id`,
+  `migration_done` and v20-ready in 0.9.0. Dannan: the 0.15.0 deploy steps for ML-DSA-65 certificates and the
+  cluster id (asked 2026-12-07). Ath: the hooks in its step 3c. Lugh: P13, SSO for Macha, not started (no Macha work
+  until Lugh plans it).
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
   found-issue 0; the GitHub release pages for 0.97.1 and 0.97.2. `main`'s CI stays red until the next release.
 
@@ -90,6 +94,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - Dannan 0.13.1 comes as a deb (2026-12-07), not a prefix built on a Pi: the branch builds against what nodes will
   install. 0.98.0 pins Dagda 0.6.1 (the maintainer, 2026-12-07): there is no Dagda 0.5.1, and 0.6.1 is the Dagda
   built on Dannan 0.13.
+- 0.98.0 stays on Dannan 0.13.1 / Dagda 0.6.1, not 0.14.1 / 0.8.0 (audit, 2026-12-07): 0.8.0 lacks v20's prepare
+  (Dagda 0.9.0), and Dannan 0.14's Boost 1.92 forces the dannan-libtorrent swap, done once at the 0.15.0 repin.
 - Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
   The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
   sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
