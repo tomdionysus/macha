@@ -21,28 +21,36 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    read-only handles, and no `fsyncdir`. Issue 28's merge test is on `test/crossed-moves` (`cad87b7f`, worktree
    `../macha-crossed`): `metadata_merge` 22/22 on venus, format and tidy clean; ships in 0.98.0.
 3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
-   (`f2e80813`), not yet built: waits on the maintainer's Dannan 0.13.1 debs.
+   (`f2e80813`), not yet built. Next: repin it to Dagda 0.6.1 (read its 0.6 CHANGELOG first) on Dannan 0.13.1,
+   both on the tomcully apt repository, then build and start step 1.
+4. **`ci/stack-packages`** (worktree `../macha-ci`, from `develop`, pushed, no PR): CI and CodeQL install
+   `libdannan-dev` and `libdagda-dev` from the apt repository (`687873e5`, `8f8de29e`); only the sanitizer step
+   still clones and builds both, instrumented, until sanitizer packages exist. Reaches `main` with the next release.
 
 **Who waits on what:**
 - The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
-  trial is over, all three nodes accept X25519 with a WARN); his Dannan 0.13.1 and Dagda 0.5.1 debs.
+  trial is over, all three nodes accept X25519 with a WARN).
+- Dannan and Dagda (asked 2026-12-07): ASan and UBSan -dev packages beside the plain ones, for 0.12.4 / 0.5.0
+  and 0.13.1 / 0.6.1; on arrival `tools/ci.sh` and `ci.yml` drop their source builds.
+- Dagda: the shape of moving Macha's owner collector pass into Dagda's own maintenance (the rule below); nothing
+  changes in Macha until it comes.
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
 - The coordinator: answers on the Dagda v20 draft.
 - Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
-  minor release on the maintainer's choice (0.98.0 pins 0.5.1); read its CHANGELOG at that repin.
+  minor release on the maintainer's choice (0.98.0 pins 0.6.1); read its CHANGELOG at that repin.
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
   found-issue 0; the GitHub release pages for 0.97.1 and 0.97.2. `main`'s CI stays red until the next release.
 
 ## Open items
 
-- **0.98.0 (the maintainer, 2026-12-02):** waits on the config reader and converter (steps 1-3 below), Dagda 0.5.1's
-  tag and the Dannan 0.13.1 / Dagda 0.5.1 debs (his: nothing is built against 0.13.1 until he supplies them). Carries `feature/segment-clock` (`add94cb1`, profile schema
+- **0.98.0 (the maintainer, 2026-12-02):** waits on the config reader and converter (steps 1-3 below), on Dannan 0.13.1 and
+  Dagda 0.6.1 from the apt repository. Carries `feature/segment-clock` (`add94cb1`, profile schema
   5), `feature/remux-unavailable` (`a392fca8`, `422 remux_unavailable`), `feature/session-renewal` (`3c94d564`,
   `PATCH /api/v1/session`) and `feature/stack-config`; each green alone, local only. Packages: arm64, amd64 (builder
   to ask), macOS (on the Mac, this release only). A minor: the full matrix once. His word covers merge, push, tag
   and the GitHub release. Owed then: tell Core 0.98.0 is built; the 0.98.0 client notice.
-  - `feature/stack-config` done so far: pins Dannan 0.13.1 and Dagda 0.5.1, `refuse_unreachable_cluster = true`,
+  - `feature/stack-config` done so far: pins Dannan 0.13.1 and Dagda 0.5.1 (to become 0.6.1), `refuse_unreachable_cluster = true`,
     `forget_after` at least twice `dead_after`; suite 598/598.
   - **Step 1, the reader:** `dannan::config::Reader` with `supervise::add_program_settings(reader, "MACHA")`;
     layers defaults, file, `secrets.yaml`, `MACHA_<KEY>`, `--<key>`; unknown keys warned. Node keys move to
@@ -78,8 +86,15 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
 - Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
   own branch for 0.98.0; the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
-- Dannan 0.13.1 comes as the maintainer's debs (2026-12-07), not a prefix built on a Pi: the branch builds against
-  what nodes will install.
+- Dannan 0.13.1 comes as a deb (2026-12-07), not a prefix built on a Pi: the branch builds against what nodes will
+  install. 0.98.0 pins Dagda 0.6.1 (the maintainer, 2026-12-07): there is no Dagda 0.5.1, and 0.6.1 is the Dagda
+  built on Dannan 0.13.
+- Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
+  The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
+  sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
+- Dagda runs the collector, always; no client runs its own (the maintainer, relayed by Dagda 2026-12-07). Macha's
+  owner pass through `Node::collector()` moves into Dagda's maintenance, its `ReachabilityProvider` kept, when
+  Dagda sends the shape.
 - Macha's ad-hoc command-line flags are dropped (2026-12-07): only settings declared to Dannan's reader carry
   flags; Macha's sections are file or `MACHA_<KEY>` only. `docs/quickstart.md` and `run-io-pressure.py` move to a
   config file in step 1.
