@@ -14,11 +14,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
 2. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
-   (`f2e80813`), not yet built: it needs a Dannan 0.13.1 prefix (question 1 below).
+   (`f2e80813`), not yet built: waits on the maintainer's Dannan 0.13.1 debs.
 
 **Who waits on what:**
 - The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
-  trial is over, all three nodes accept X25519 with a WARN); the config reader questions below.
+  trial is over, all three nodes accept X25519 with a WARN); his Dannan 0.13.1 and Dagda 0.5.1 debs.
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
 - The coordinator: answers on the Dagda v20 draft.
@@ -28,14 +28,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 ## Open items
 
-- **Config reader questions (the maintainer):**
-  1. Dannan 0.13.1 is the pin but no build Pi has it (build-2 has a 0.13.0 prefix; the Pis' system debs are 0.9
-     to 0.11). Proposed: build a 0.13.1 prefix on a Pi from Dannan's tag, or he supplies one.
-  2. Macha's ad-hoc flags (`--replicas`, `--extent-size`, `--mount`, `--cache-blocks`, `--write-stall` and the rest,
-     `parse_config()` in `src/config.cpp`): proposed to drop them, so only declared settings carry flags and Macha's
-     sections are file-only. Only `docs/quickstart.md` and `run-io-pressure.py` use them.
 - **0.98.0 (the maintainer, 2026-12-02):** waits on the config reader and converter (steps 1-3 below), Dagda 0.5.1's
-  tag and the Dannan 0.13.x / Dagda 0.5.1 debs (his). Carries `feature/segment-clock` (`add94cb1`, profile schema
+  tag and the Dannan 0.13.1 / Dagda 0.5.1 debs (his: nothing is built against 0.13.1 until he supplies them). Carries `feature/segment-clock` (`add94cb1`, profile schema
   5), `feature/remux-unavailable` (`a392fca8`, `422 remux_unavailable`), `feature/session-renewal` (`3c94d564`,
   `PATCH /api/v1/session`) and `feature/stack-config`; each green alone, local only. Packages: arm64, amd64 (builder
   to ask), macOS (on the Mac, this release only). A minor: the full matrix once. His word covers merge, push, tag
@@ -72,6 +66,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 ## Decisions that govern work
 
+- Dannan 0.13.1 comes as the maintainer's debs (2026-12-07), not a prefix built on a Pi: the branch builds against
+  what nodes will install.
+- Macha's ad-hoc command-line flags are dropped (2026-12-07): only settings declared to Dannan's reader carry
+  flags; Macha's sections are file or `MACHA_<KEY>` only. `docs/quickstart.md` and `run-io-pressure.py` move to a
+  config file in step 1.
 - Multi-range requests are served as `206 multipart/byteranges` per RFC 9110 (the maintainer): a client gets what
   it asked for; a deterministic boundary keeps a resumed send byte-identical.
 - Mirror macha and dannan-libtorrent to git.tomcully.com with every push, all branches and tags, no force, no
