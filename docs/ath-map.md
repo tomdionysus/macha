@@ -175,7 +175,7 @@ fuse_frontend.cpp by behaviour group:
 - Extent list held only while the inode is open or written, reloaded on demand (fuse_frontend.cpp:2462-2920): (b).
 - Write: per-256 KiB SHA-256 of the payload, spool append, durability ticket, overlay applied at once, size and mtime visible at once, publication clamped to the durable prefix (fuse_frontend.cpp:6458-6601): (b).
 - Truncate: journaled data op, durable immediately (fuse_frontend.cpp:6604-6649): (b).
-- flush requests publication and returns; fsync waits for local durability then for publication of that prefix; release of a writable handle waits for local durability (fuse_frontend.cpp:6658-6713): (b) frontend, (a) for "published" meaning committed in the namespace.
+- flush requests publication and returns; fsync (any handle) waits for local durability, then for the file's namespace change and that data prefix to be published, and fsyncdir for every namespace change so far; release of a writable handle waits for local durability (fuse_frontend.cpp:6658-6713): (b) frontend, (a) for "published" meaning committed in the namespace.
 - Group commit of spool and journal, poisoning on a failed sync (fuse_frontend.cpp:2242-2460): (b).
 - Journal framing with torn-tail tolerance and corrupt-frame quarantine (fuse_journal.cpp:33): (b).
 - Journal ENOSPC admission against max_operation_journal_bytes, ftruncate rollback or poison on failed append (fuse_frontend.cpp:1652): (b).

@@ -390,8 +390,19 @@ int op_fsync(const char* path, int, fuse_file_info* fi) {
     trace_request("fsync", path, fi);
     FuseLatency latency{"fsync", path};
     return guarded("fsync", [&] {
-        if (auto* h = handle(fi); h && h->file.writable)
+        // Any handle: fsync is about the file, not how it was opened. A datasync
+        // gets the full sync.
+        if (auto* h = handle(fi))
             frontend().fsync(h->file.inode);
+        return 0;
+    });
+}
+
+int op_fsyncdir(const char* path, int, fuse_file_info* fi) {
+    trace_request("fsyncdir", path, fi);
+    FuseLatency latency{"fsyncdir", path};
+    return guarded("fsyncdir", [&] {
+        frontend().fsyncdir();
         return 0;
     });
 }
@@ -469,6 +480,7 @@ fuse_operations operations() {
     o.truncate = op_truncate;
     o.flush = op_flush;
     o.fsync = op_fsync;
+    o.fsyncdir = op_fsyncdir;
     o.release = op_release;
     o.statfs = op_statfs;
     return o;

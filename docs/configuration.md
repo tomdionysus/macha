@@ -544,7 +544,7 @@ namespace queue, which is ordered and therefore cannot skip an entry: on
 budget exhaustion it reports the blocking operation as `EAGAIN` in
 `namespace_blocked_op` and keeps retrying at the ceiling backoff.
 
-The remaining FUSE worker/timeout fields bound local kernel-facing work. They do not turn `fsync()` into a promise of cluster-wide convergence; accepted local state is made crash-recoverable first and distributed publication continues asynchronously.
+The remaining FUSE worker/timeout fields bound local kernel-facing work. A write is acknowledged once it is in the spool, and group commit makes it durable shortly after; a namespace change is journalled durably before it is acknowledged. `fsync()`, on any handle and for a datasync too, waits for the file's create or rename to be committed in the namespace and for its durable data to be stored at the write quorum and committed; `fsyncdir()` waits for every namespace change acknowledged so far. Neither waits for other nodes to adopt the change. A namespace change that cannot publish fails them with its error.
 
 ## Streaming
 

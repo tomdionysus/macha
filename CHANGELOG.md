@@ -1,5 +1,14 @@
 # Current release
 
+## Unreleased
+
+- FUSE: `fsync` makes a file's create and rename durable in the namespace. It waited only for the file's data, so
+  on a file with no writes it returned at once, before the create or rename was committed; it now waits for the
+  file's namespace change too, on any handle (it did nothing on a read-only one), and a datasync gets the full
+  sync. `fsyncdir` is implemented: it waits for every namespace change acknowledged so far. A namespace change that
+  cannot publish fails both with its error. The case `test_fsync_waits_for_the_namespace_change` holds
+  publication to show both wait, and blocks a mkdir to show both fail.
+
 ## 0.97.2: seeks across split AC-3 frames play; byte ranges follow RFC 9110
 
 - Playback: a seek in a file whose audio is cut across frames (an AVI muxed with AC-3 split between chunks) plays.

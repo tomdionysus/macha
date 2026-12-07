@@ -2299,6 +2299,44 @@ struct FuseFrontend::State {
         }
     }
 
+    uint64_t inode_namespace_sequence(const std::shared_ptr<Inode>& inode) const {
+        Lock lock(inode->mutex);
+        return inode->namespace_sequence;
+    }
+
+    uint64_t latest_namespace_sequence() {
+        Lock lock(namespace_mutex);
+        return next_namespace_sequence - 1;
+    }
+
+    // Namespace ops are journalled durably before they are acknowledged; this
+    // waits for every op through target to be committed in the namespace.
+    void wait_for_namespace_publication(uint64_t target, Clock::time_point deadline,
+                                        std::atomic_bool& cancelled) {
+        if (!target)
+            return;
+        Lock lock(namespace_queue_mutex);
+        while (true) {
+            if (stopping.load())
+                throw FsError(EIO, "FUSE frontend stopping; the namespace change is journalled "
+                                   "and publishes after the restart");
+            if (namespace_blocked_op && namespace_blocked_op->sequence <= target &&
+                namespace_blocked_error_code != EAGAIN)
+                throw FsError(namespace_blocked_error_code, "FUSE namespace publication blocked");
+            const bool inflight = namespace_inflight && namespace_inflight_sequence <= target;
+            if (!inflight &&
+                (namespace_queue.empty() || namespace_queue.front().sequence > target))
+                return;
+            check_deadline(deadline, cancelled);
+            if (deadline == Clock::time_point::max()) {
+                namespace_cv.wait(lock.native());
+            } else if (namespace_cv.wait_until(lock.native(), deadline) ==
+                       std::cv_status::timeout) {
+                check_deadline(deadline, cancelled);
+            }
+        }
+    }
+
     void enqueue_durability(const std::shared_ptr<DurabilityTicket>& ticket) {
         {
             Lock lock(durability_mutex);
@@ -3448,6 +3486,8 @@ struct FuseFrontend::State {
                             namespace_blocked_error_code = error;
                             namespace_blocked_error_message = e.what();
                         }
+                        // An fsync waiting on this op fails now, not at the skip.
+                        namespace_cv.notify_all();
                         Log::error("FUSE async namespace publication blocked seq=" +
                                    std::to_string(blocked.sequence) + " error=" + e.what());
                     } else {
@@ -6674,12 +6714,24 @@ void FuseFrontend::fsync(uint64_t inode_id) {
 
                  state_->wait_for_inode_durability(inode, deadline, cancelled);
                  const auto target = state_->durable_sequence(inode);
+                 const auto namespace_target = state_->inode_namespace_sequence(inode);
                  check_deadline(deadline, cancelled);
 
-                 // Stronger than a local sync: waits for the durable prefix to be
-                 // published (data and metadata committed).
+                 // Stronger than a local sync: waits for the file's create or
+                 // rename and its durable data prefix to be published.
                  state_->request_data_publication(inode);
+                 state_->wait_for_namespace_publication(namespace_target, deadline, cancelled);
                  state_->wait_for_inode_publication(inode, target, deadline, cancelled);
+             });
+}
+
+void FuseFrontend::fsyncdir() {
+    dispatch(FuseOperationClass::sync,
+             [this](Clock::time_point deadline, std::atomic_bool& cancelled) {
+                 // Entries are not tracked per directory: wait for every namespace
+                 // change acknowledged so far.
+                 state_->wait_for_namespace_publication(state_->latest_namespace_sequence(),
+                                                        deadline, cancelled);
              });
 }
 

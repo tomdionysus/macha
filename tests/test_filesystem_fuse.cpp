@@ -2885,6 +2885,82 @@ void admit_unpublished(FilesystemNode& node, const FuseConfig& fuse,
     frontend->stop();
 }
 
+// fsync and fsyncdir return only once a file's create and rename are committed in
+// the namespace; a namespace change that can never publish fails them with its
+// error.
+MACHA_TEST("filesystem_fuse", test_fsync_waits_for_the_namespace_change) {
+    FilesystemNode node("fsync-namespace");
+    auto& fs = node.fs();
+    fs.mkdir("/synced", 0755, getuid(), getgid());
+
+    {
+        auto held = held_frontend(node, node.fuse("fsync-held"));
+        auto handle =
+            held->create("/synced/.clip.tmp", 0600, getuid(), getgid(), false, true, false);
+        held->release(handle.inode, true);
+        held->rename("/synced/.clip.tmp", "/synced/clip.mkv", false);
+        const auto inode = held->inode_for_path("/synced/clip.mkv");
+        REQUIRE(inode.has_value());
+
+        std::atomic_bool file_done{false};
+        std::atomic_bool directory_done{false};
+        std::atomic_int failures{0};
+        std::thread file([&] {
+            try {
+                held->fsync(*inode);
+                file_done = true;
+            } catch (const std::exception&) {
+                ++failures;
+            }
+        });
+        std::thread directory([&] {
+            try {
+                held->fsyncdir();
+                directory_done = true;
+            } catch (const std::exception&) {
+                ++failures;
+            }
+        });
+        std::this_thread::sleep_for(200ms);
+        CHECK(!file_done);
+        CHECK(!directory_done);
+        CHECK(absent(fs, "/synced/clip.mkv"));
+        held.loader->release();
+        file.join();
+        directory.join();
+        CHECK(failures == 0);
+        CHECK(file_done);
+        CHECK(directory_done);
+        CHECK(fs.getattr("/synced/clip.mkv").type == EntryType::file);
+        CHECK(absent(fs, "/synced/.clip.tmp"));
+        held->stop();
+    }
+
+    // A queued mkdir whose path is a file in the namespace never publishes.
+    auto fuse = node.fuse("fsync-blocked");
+    admit_unpublished(node, fuse, [&](FuseFrontend& frontend) {
+        frontend.mkdir("/synced/wedge", 0755, getuid(), getgid());
+    });
+    fs.create_file("/synced/wedge", 0644, getuid(), getgid());
+    auto recovered = node.frontend(fuse);
+    REQUIRE(wait_until([&] { return recovered->blocked_namespace_operation().has_value(); }, 10s));
+    const auto blocked = recovered->blocked_namespace_operation();
+    const auto inode = recovered->inode_for_path("/synced/wedge");
+    REQUIRE(inode.has_value());
+    const auto fails_with = [&](const std::function<void()>& sync) {
+        try {
+            sync();
+        } catch (const FsError& e) {
+            return e.code() == blocked->error_code;
+        }
+        return false;
+    };
+    CHECK(fails_with([&] { recovered->fsync(*inode); }));
+    CHECK(fails_with([&] { recovered->fsyncdir(); }));
+    REQUIRE(recovered->skip_blocked_namespace_operation(blocked->sequence));
+    recovered->stop();
+}
+
 // A file written and renamed before a crash that published nothing reads at
 // its written size from recovery alone, before its recovered publication runs,
 // then publishes whole.

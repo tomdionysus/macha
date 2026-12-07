@@ -719,7 +719,10 @@ class FuseFrontend final : public HydrationHintProvider {
     void truncate(uint64_t inode, uint64_t size);
     void truncate(std::string_view path, uint64_t size);
     void flush(uint64_t inode);
+    // Waits for the file's namespace change and durable data to be published.
     void fsync(uint64_t inode);
+    // Waits for every namespace change acknowledged so far to be published.
+    void fsyncdir();
     void release(uint64_t inode, bool writable);
 
     std::pair<uint64_t, uint64_t> logical_capacity() const;
