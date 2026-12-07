@@ -14,8 +14,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    and the forge. Gate: release build clean, suite 605/605, runtime 32/32 on build-5. The arm64 deb (lintian clean)
    is staged in `tomcully-apt/incoming/macha/0.97.2/`.
    - CI on `main` failed clang-format 19, then on `develop` clang-tidy; both layout-only, fixed on `develop`
-     (`b2fd870d`, `1edc4fd7`). Run 47725516141 on `develop` `1edc4fd7` is 0.97.2's sanitizer result: read it when
-     it ends. `main` stays red until the next release.
+     (`b2fd870d`, `1edc4fd7`). 0.97.2's sanitizer result: run 47725516141 on `develop` `1edc4fd7` green
+     (format, tidy, release tests, ASan, UBSan; 2026-12-07). `main` stays red until the next release.
    - **Waits on the maintainer:** sign and publish the deb. Then `apt install macha` one live node at a time, health
      between; then COMPLETED.md, found-issues 0 and 27 "released in 0.97.2", merge `develop` into this branch, and
      delete `fix/split-ac3-seek`, `fix/http-multirange`, `docs/ath-map` and their worktrees.
