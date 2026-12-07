@@ -8,7 +8,7 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
 
-project(macha VERSION 0.97.1 LANGUAGES CXX)
+project(macha VERSION 0.97.2 LANGUAGES CXX)
 
 # README.md states the version under its header as *vX.Y.Z*. Refuse to
 # configure when it disagrees with the project version, so a release cannot
@@ -614,6 +614,7 @@ if(MACHA_BUILD_TESTS)
         tests/test_web_api.cpp
         tests/test_http_server.cpp
         tests/test_http_compression.cpp
+        tests/test_http_ranges.cpp
         tests/test_invariants.cpp
         tests/test_models.cpp
         tests/test_observation.cpp

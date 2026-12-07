@@ -1040,6 +1040,9 @@ struct StreamPipeline {
     // timebase, since rescaling can collapse two source DTS values into one tick.
     MediaTimestampRepairState copy_timestamps;
     bool copy_repair_reported{};
+    // A packet the decoder refuses as invalid data (a partial AC-3 frame after a container
+    // seek, say) is dropped, as ffmpeg does, and reported once.
+    bool invalid_packet_reported{};
     // Encoded streams need the same repair: rescaling can collapse adjacent DTS.
     MediaTimestampRepairState encoded_timestamps;
     bool encoded_repair_reported{};
@@ -1865,8 +1868,18 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                         packet->pts -= origin;
                     if (packet->dts != AV_NOPTS_VALUE)
                         packet->dts -= origin;
-                    av_require(avcodec_send_packet(pipe.decoder, packet.get()),
-                               "send packet to decoder");
+                    rc = avcodec_send_packet(pipe.decoder, packet.get());
+                    if (rc == AVERROR_INVALIDDATA) {
+                        if (!pipe.invalid_packet_reported) {
+                            pipe.invalid_packet_reported = true;
+                            Log::warn(
+                                "libav decoder dropping invalid packets media=" + source.media_id +
+                                " stream=" + std::to_string(pipe.input_index));
+                        }
+                        av_packet_unref(packet.get());
+                        continue;
+                    }
+                    av_require(rc, "send packet to decoder");
                     while (true) {
                         rc = avcodec_receive_frame(pipe.decoder, decoded.get());
                         if (rc == AVERROR(EAGAIN) || rc == AVERROR_EOF)

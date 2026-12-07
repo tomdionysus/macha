@@ -17,6 +17,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -33,63 +34,241 @@
 
 namespace macha {
 
-std::optional<ByteRange> parse_range(const HttpRequest& request, uint64_t size) {
-    auto it = request.headers.find("range");
-    if (it == request.headers.end())
-        return ByteRange{0, size, false};
-    auto value = it->second;
-    if (!value.starts_with("bytes=") || value.find(',') != std::string::npos || !size)
+namespace {
+
+std::string_view trim_ows(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t'))
+        text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t'))
+        text.remove_suffix(1);
+    return text;
+}
+
+// 1*DIGIT, saturating: a position past any body is as unsatisfiable as the
+// largest one.
+std::optional<uint64_t> parse_position(std::string_view text) {
+    if (text.empty())
         return {};
-    value.erase(0, 6);
-    auto dash = value.find('-');
-    if (dash == std::string::npos)
-        return {};
-    auto left = value.substr(0, dash);
-    auto right = value.substr(dash + 1);
-    uint64_t start = 0, end = size - 1;
-    auto parse = [](const std::string& text, uint64_t& out) {
-        if (text.empty())
-            return false;
-        auto [finish, ec] = std::from_chars(text.data(), text.data() + text.size(), out);
-        return ec == std::errc{} && finish == text.data() + text.size();
-    };
-    if (left.empty()) {
-        uint64_t suffix = 0;
-        if (!parse(right, suffix) || !suffix)
+    uint64_t value = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9')
             return {};
-        if (suffix >= size)
-            start = 0;
-        else
-            start = size - suffix;
-    } else {
-        if (!parse(left, start) || start >= size)
-            return {};
-        if (!right.empty() && (!parse(right, end) || end < start))
-            return {};
-        end = std::min(end, size - 1);
+        const auto digit = static_cast<uint64_t>(c - '0');
+        value = value > (UINT64_MAX - digit) / 10 ? UINT64_MAX : value * 10 + digit;
     }
-    return ByteRange{start, end - start + 1, true};
+    return value;
+}
+
+std::string content_range(const ByteRange& range, uint64_t size) {
+    return "bytes " + std::to_string(range.offset) + "-" +
+           std::to_string(range.offset + range.length - 1) + "/" + std::to_string(size);
+}
+
+// Not in the parts' bytes in practice: a FNV-1a digest of what the response
+// covers, behind a fixed prefix. Deterministic, so no randomness is needed.
+std::string byteranges_boundary(const std::vector<ByteRange>& ranges, uint64_t size,
+                                std::string_view mime) {
+    uint64_t hash = 0xcbf29ce484222325ULL;
+    const auto mix = [&hash](uint64_t value) {
+        for (int i = 0; i < 8; ++i) {
+            hash ^= (value >> (i * 8)) & 0xff;
+            hash *= 0x100000001b3ULL;
+        }
+    };
+    mix(size);
+    for (const auto& range : ranges) {
+        mix(range.offset);
+        mix(range.length);
+    }
+    for (const char c : mime)
+        mix(static_cast<unsigned char>(c));
+    std::array<char, 17> hex{};
+    std::snprintf(hex.data(), hex.size(), "%016llx", static_cast<unsigned long long>(hash));
+    return std::string("macha-byteranges-") + hex.data();
+}
+
+// A multipart/byteranges body: each part's header text, then its bytes from the
+// part's own source, then the closing delimiter.
+class ByteRangesBody final : public HttpBodySource {
+    struct Segment {
+        uint64_t start{};
+        uint64_t length{};
+        std::string text;
+        std::shared_ptr<HttpBodySource> body;
+    };
+    std::vector<Segment> segments_;
+    uint64_t size_{};
+
+    void add_text(std::string text) {
+        const auto length = static_cast<uint64_t>(text.size());
+        segments_.push_back(Segment{size_, length, std::move(text), {}});
+        size_ += length;
+    }
+
+  public:
+    ByteRangesBody(
+        const std::vector<ByteRange>& ranges, uint64_t size, const std::string& mime,
+        const std::string& boundary,
+        const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body) {
+        bool first = true;
+        for (const auto& range : ranges) {
+            std::string head = first ? "--" : "\r\n--";
+            head += boundary;
+            head += "\r\nContent-Type: ";
+            head += mime;
+            head += "\r\nContent-Range: ";
+            head += content_range(range, size);
+            head += "\r\n\r\n";
+            add_text(head);
+            first = false;
+            segments_.push_back(
+                Segment{size_, range.length, {}, make_body(range.offset, range.length)});
+            size_ += range.length;
+        }
+        add_text("\r\n--" + boundary + "--\r\n");
+    }
+
+    uint64_t size() const override {
+        return size_;
+    }
+
+    // A part's short read ends this one: the bytes after it would land at the
+    // wrong offsets.
+    size_t read(uint64_t offset, std::span<uint8_t> destination) override {
+        size_t done = 0;
+        for (const auto& segment : segments_) {
+            if (done == destination.size())
+                break;
+            const auto end = segment.start + segment.length;
+            if (offset + done >= end)
+                continue;
+            const auto at = offset + done - segment.start;
+            const auto want = static_cast<size_t>(
+                std::min<uint64_t>(destination.size() - done, segment.length - at));
+            auto into = destination.subspan(done, want);
+            if (segment.body) {
+                const auto n = segment.body->read(at, into);
+                done += n;
+                if (n < want)
+                    break;
+            } else {
+                std::copy_n(segment.text.data() + at, want, into.data());
+                done += want;
+            }
+        }
+        return done;
+    }
+};
+
+} // namespace
+
+RangeRequest parse_range(const HttpRequest& request, uint64_t size) {
+    const auto it = request.headers.find("range");
+    if (it == request.headers.end() || !size)
+        return {};
+    const std::string_view value = it->second;
+    const auto equals = value.find('=');
+    if (equals == std::string_view::npos)
+        return {};
+    const auto unit = trim_ows(value.substr(0, equals));
+    if (unit.size() != 5 || !std::equal(unit.begin(), unit.end(), "bytes", [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == b;
+        }))
+        return {};
+
+    RangeRequest result;
+    size_t specs = 0;
+    auto rest = value.substr(equals + 1);
+    while (true) {
+        const auto comma = rest.find(',');
+        const auto spec = trim_ows(rest.substr(0, comma));
+        if (!spec.empty()) {
+            if (++specs > kMaxRangeSpecs)
+                return {};
+            const auto dash = spec.find('-');
+            if (dash == std::string_view::npos)
+                return {};
+            const auto left = spec.substr(0, dash);
+            const auto right = spec.substr(dash + 1);
+            if (left.empty()) {
+                const auto suffix = parse_position(right);
+                if (!suffix)
+                    return {};
+                if (*suffix) {
+                    const auto length = std::min(*suffix, size);
+                    result.ranges.push_back(ByteRange{size - length, length});
+                }
+            } else {
+                const auto first = parse_position(left);
+                if (!first)
+                    return {};
+                uint64_t last = UINT64_MAX;
+                if (!right.empty()) {
+                    const auto parsed = parse_position(right);
+                    if (!parsed || *parsed < *first)
+                        return {};
+                    last = *parsed;
+                }
+                if (*first < size)
+                    result.ranges.push_back(
+                        ByteRange{*first, std::min(last, size - 1) - *first + 1});
+            }
+        }
+        if (comma == std::string_view::npos)
+            break;
+        rest.remove_prefix(comma + 1);
+    }
+    if (!specs)
+        return {};
+    if (result.ranges.empty()) {
+        result.unsatisfiable = true;
+        return result;
+    }
+
+    std::sort(result.ranges.begin(), result.ranges.end(),
+              [](const ByteRange& a, const ByteRange& b) { return a.offset < b.offset; });
+    std::vector<ByteRange> merged;
+    for (const auto& range : result.ranges) {
+        if (!merged.empty() && range.offset <= merged.back().offset + merged.back().length) {
+            auto& last = merged.back();
+            last.length =
+                std::max(last.offset + last.length, range.offset + range.length) - last.offset;
+        } else {
+            merged.push_back(range);
+        }
+    }
+    result.ranges = std::move(merged);
+    return result;
 }
 
 HttpResponse ranged_response(
     const HttpRequest& request, uint64_t size, std::string mime,
     const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body) {
-    auto range = parse_range(request, size);
-    if (!range) {
+    const auto range = parse_range(request, size);
+    if (range.unsatisfiable) {
         auto response = http_error(416, "bad_range", "requested byte range is not satisfiable");
         response.headers["Content-Range"] = "bytes */" + std::to_string(size);
         return response;
     }
     HttpResponse response;
-    response.status = range->partial ? 206 : 200;
-    response.content_type = std::move(mime);
-    response.stream = make_body(range->offset, range->length);
     response.headers["Accept-Ranges"] = "bytes";
-    if (range->partial) {
-        response.headers["Content-Range"] = "bytes " + std::to_string(range->offset) + "-" +
-                                            std::to_string(range->offset + range->length - 1) +
-                                            "/" + std::to_string(size);
+    if (range.ranges.empty()) {
+        response.content_type = std::move(mime);
+        response.stream = make_body(0, size);
+        return response;
     }
+    response.status = 206;
+    if (range.ranges.size() == 1) {
+        const auto& only = range.ranges.front();
+        response.content_type = std::move(mime);
+        response.stream = make_body(only.offset, only.length);
+        response.headers["Content-Range"] = content_range(only, size);
+        return response;
+    }
+    const auto boundary = byteranges_boundary(range.ranges, size, mime);
+    response.stream =
+        std::make_shared<ByteRangesBody>(range.ranges, size, mime, boundary, make_body);
+    response.content_type = "multipart/byteranges; boundary=" + boundary;
     return response;
 }
 

@@ -482,7 +482,9 @@ status.
 Other refusals on the playback routes: `503 streaming_disabled`; `400
 bad_request` for a body that is not an object or names no media; `400 bad_seek`
 for a negative `seek_ms`; `400 bad_start` when `start` is not `async`; `416
-bad_range` for an unsatisfiable byte range; `503 subtitle_unavailable` when a
+bad_range` when no range of a valid `Range` header lies in the body (byte
+ranges follow RFC 9110: several are served as `multipart/byteranges`, and a
+header this server cannot read is ignored); `503 subtitle_unavailable` when a
 subtitle cannot be extracted.
 
 Keeping `410` apart from `404` is what lets a client tell a routine

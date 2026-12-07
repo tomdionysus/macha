@@ -28,6 +28,7 @@ extern "C" {
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace macha;
@@ -115,7 +116,70 @@ struct SourceShape {
     // Audio stored this far behind the video it accompanies, as many real files
     // do; written without interleaving so the file keeps that order.
     double audio_lag_seconds{};
+    // AC-3 rather than AAC.
+    bool ac3{};
+    // Audio written as fixed-size chunks that ignore frame boundaries, timed by byte
+    // as a CBR AVI is, so a seek lands mid-frame. For the avi muxer only.
+    int audio_chunk_bytes{};
 };
+
+// Re-cuts encoded audio into fixed-size packets, timed by byte position.
+struct AudioRechunker {
+    int chunk_bytes{};
+    int64_t bytes_per_second{};
+    Bytes pending;
+    int64_t written{};
+};
+
+void write_audio_chunk(AVFormatContext* out, AVStream* stream, AudioRechunker& rechunk,
+                       size_t size) {
+    AVPacket* packet = av_packet_alloc();
+    if (!packet)
+        throw std::runtime_error("allocate audio chunk");
+    const std::unique_ptr<AVPacket, void (*)(AVPacket*)> guard(
+        packet, [](AVPacket* p) { av_packet_free(&p); });
+    require_av(av_new_packet(packet, static_cast<int>(size)), "allocate audio chunk payload");
+    std::memcpy(packet->data, rechunk.pending.data(), size);
+    rechunk.pending.erase(rechunk.pending.begin(),
+                          rechunk.pending.begin() + static_cast<std::ptrdiff_t>(size));
+    packet->stream_index = stream->index;
+    const AVRational byte_time{1, static_cast<int>(rechunk.bytes_per_second)};
+    packet->pts = av_rescale_q(rechunk.written, byte_time, stream->time_base);
+    packet->dts = packet->pts;
+    packet->flags |= AV_PKT_FLAG_KEY;
+    rechunk.written += static_cast<int64_t>(size);
+    require_av(av_interleaved_write_frame(out, packet), "write audio chunk");
+}
+
+void put_le(Bytes& bytes, size_t at, uint32_t value, int width) {
+    if (at + static_cast<size_t>(width) > bytes.size())
+        throw std::runtime_error("AVI header field past the end");
+    for (int i = 0; i < width; ++i)
+        bytes[at + static_cast<size_t>(i)] = static_cast<uint8_t>(value >> (8 * i));
+}
+
+// The avi muxer times AC-3 by frame and writes nBlockAlign 3840; a byte-timed
+// CBR AVI (as VirtualDub writes one) has scale 1, rate = bytes per second and
+// nBlockAlign 1, so each chunk's time is its byte offset.
+void make_audio_byte_timed(Bytes& avi, int64_t bytes_per_second) {
+    // The audio stream header's body starts with its fccType, "auds".
+    static constexpr std::string_view kAudioType{"auds"};
+    const auto strh = std::search(avi.begin(), avi.end(), kAudioType.begin(), kAudioType.end(),
+                                  [](uint8_t b, char c) { return b == static_cast<uint8_t>(c); });
+    if (strh == avi.end())
+        throw std::runtime_error("no audio stream header in the AVI");
+    // dwScale at +20 of the body, dwRate at +24.
+    const auto body = static_cast<size_t>(strh - avi.begin());
+    put_le(avi, body + 20, 1, 4);
+    put_le(avi, body + 24, static_cast<uint32_t>(bytes_per_second), 4);
+    static constexpr std::string_view kFormat{"strf"};
+    const auto strf = std::search(strh, avi.end(), kFormat.begin(), kFormat.end(),
+                                  [](uint8_t b, char c) { return b == static_cast<uint8_t>(c); });
+    if (strf == avi.end())
+        throw std::runtime_error("no audio stream format in the AVI");
+    // WAVEFORMATEX: nBlockAlign at +12 of the chunk body.
+    put_le(avi, static_cast<size_t>(strf - avi.begin()) + 8 + 12, 1, 2);
+}
 
 void write_cue(AVFormatContext* out, AVStream* stream, const SubtitleCue& cue) {
     AVPacket* packet = av_packet_alloc();
@@ -144,7 +208,7 @@ struct EncoderContext {
 // Drains one encoder into the muxer; a null frame flushes what it still holds
 // (for AAC, the priming tail).
 void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, AVFrame* frame,
-                   bool interleave = true) {
+                   bool interleave = true, AudioRechunker* rechunk = nullptr) {
     require_av(avcodec_send_frame(enc, frame), "send frame to source encoder");
     AVPacket* packet = av_packet_alloc();
     if (!packet)
@@ -156,6 +220,14 @@ void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, 
         if (rc < 0) {
             av_packet_free(&packet);
             require_av(rc, "receive source packet");
+        }
+        if (rechunk) {
+            rechunk->pending.insert(rechunk->pending.end(), packet->data,
+                                    packet->data + packet->size);
+            av_packet_unref(packet);
+            while (rechunk->pending.size() >= static_cast<size_t>(rechunk->chunk_bytes))
+                write_audio_chunk(out, stream, *rechunk, static_cast<size_t>(rechunk->chunk_bytes));
+            continue;
         }
         packet->stream_index = stream->index;
         av_packet_rescale_ts(packet, enc->time_base, stream->time_base);
@@ -170,13 +242,15 @@ void drain_encoder(AVFormatContext* out, AVCodecContext* enc, AVStream* stream, 
         }
     }
     av_packet_free(&packet);
+    if (rechunk && !frame && !rechunk->pending.empty())
+        write_audio_chunk(out, stream, *rechunk, rechunk->pending.size());
 }
 
 Synthesized synthesize_source(const std::filesystem::path& path, const char* muxer = "matroska",
                               const SourceShape& shape = {}) {
     // mpeg4: in every ordinary build, and fast; the source codec is not under test.
     const auto* video_codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
-    const auto* audio_codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
+    const auto* audio_codec = avcodec_find_encoder(shape.ac3 ? AV_CODEC_ID_AC3 : AV_CODEC_ID_AAC);
     if (!video_codec || !audio_codec)
         throw std::runtime_error("source encoders unavailable");
 
@@ -232,6 +306,13 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
                "copy source audio parameters");
     video_stream->time_base = video.ctx->time_base;
     audio_stream->time_base = audio.ctx->time_base;
+    // Byte-timed CBR audio: one-byte samples; the stream header is patched after muxing.
+    std::optional<AudioRechunker> rechunk;
+    if (shape.audio_chunk_bytes > 0) {
+        audio_stream->codecpar->block_align = 1;
+        rechunk = AudioRechunker{shape.audio_chunk_bytes, audio.ctx->bit_rate / 8, {}, 0};
+    }
+    AudioRechunker* rechunk_audio = rechunk ? &*rechunk : nullptr;
 
     // SubRip needs no encoder: a packet's payload is the cue's text.
     AVStream* subtitle_stream = nullptr;
@@ -323,7 +404,7 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
                 }
             }
             audio_frame->pts = audio_start_sample + audio_sample;
-            drain_encoder(out, audio.ctx, audio_stream, audio_frame, interleave);
+            drain_encoder(out, audio.ctx, audio_stream, audio_frame, interleave, rechunk_audio);
             audio_sample += audio_frame_size;
         }
     }
@@ -338,13 +419,13 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
             }
         }
         audio_frame->pts = audio_start_sample + audio_sample;
-        drain_encoder(out, audio.ctx, audio_stream, audio_frame, interleave);
+        drain_encoder(out, audio.ctx, audio_stream, audio_frame, interleave, rechunk_audio);
         audio_sample += audio_frame_size;
     }
 
     // Flush both encoders; AAC still holds priming samples.
     drain_encoder(out, video.ctx, video_stream, nullptr, interleave);
-    drain_encoder(out, audio.ctx, audio_stream, nullptr, interleave);
+    drain_encoder(out, audio.ctx, audio_stream, nullptr, interleave, rechunk_audio);
     // Cues past the end of the A/V media.
     while (subtitle_stream && next_cue < shape.cues.size())
         write_cue(out, subtitle_stream, shape.cues[next_cue++]);
@@ -369,6 +450,8 @@ Synthesized synthesize_source(const std::filesystem::path& path, const char* mux
     in.read(reinterpret_cast<char*>(result.bytes.data()), size);
     if (!in)
         throw std::runtime_error("read synthesized source");
+    if (rechunk)
+        make_audio_byte_timed(result.bytes, rechunk->bytes_per_second);
     return result;
 }
 
@@ -864,6 +947,36 @@ MACHA_HEAVY_TEST("transcode_timeline", test_transcoded_seek_starts_both_streams_
     // The generation covers only what remains after the seek.
     const double remaining = kSourceSeconds - static_cast<double>(kSeek.count()) / 1000.0;
     CHECK(run.timeline.video.span_seconds() < remaining + 5.0);
+}
+
+MACHA_HEAVY_TEST("transcode_timeline", test_a_seek_into_split_ac3_frames_still_plays) {
+    // An AVI whose audio chunks cut across AC-3 frames: after a seek the decoder's
+    // first packet is a partial frame. It is dropped, and the generation plays.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    if (!transcode_available(*engine) || !avcodec_find_encoder(AV_CODEC_ID_AC3)) {
+        std::cout << "skipped: this build has no H.264/AAC or AC-3 encoder\n";
+        return;
+    }
+
+    TempDir temp;
+    SourceShape shape;
+    shape.audio_start_seconds = 0.0;
+    shape.ac3 = true;
+    shape.audio_chunk_bytes = 700;
+    const auto synthesized = synthesize_source(temp.path() / "source.avi", "avi", shape);
+
+    constexpr auto kSeek = std::chrono::milliseconds{60000};
+    const auto run = transcode(*engine, synthesized, temp.path() / "spill", kSeek);
+    report("split AC-3 seek", run);
+    CHECK(run.production_error.empty());
+    REQUIRE(run.segments > 0);
+    REQUIRE(run.timeline.video.present);
+    REQUIRE(run.timeline.audio.present);
+    const double span_gap =
+        std::fabs(run.timeline.audio.span_seconds() - run.timeline.video.span_seconds());
+    CHECK(span_gap <= kDurationGapToleranceSeconds);
 }
 
 MACHA_HEAVY_TEST("transcode_timeline", test_a_transcode_start_reports_its_preroll) {

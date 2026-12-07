@@ -139,18 +139,25 @@ HttpResponse http_error(int status, std::string_view code, std::string_view mess
                         std::string_view reason, const FailureAxes& axes);
 std::string http_url_decode(std::string_view value);
 
-// One satisfiable byte range of a body of `size` bytes: the whole body when
-// the request names none.
 struct ByteRange {
     uint64_t offset{};
     uint64_t length{};
-    bool partial{};
 };
-// None when the Range header names something this server does not serve: a
-// multi-range, a unit other than bytes, or bytes past the end.
-std::optional<ByteRange> parse_range(const HttpRequest&, uint64_t size);
-// A 200 or 206 whose body `make_body(offset, length)` produces, with the range
-// headers; 416 for an unsatisfiable range.
+// What a Range header asks of a body of `size` bytes (RFC 9110 section 14).
+// `ranges` empty and `unsatisfiable` false: serve the whole body, since there is
+// no Range, or one this server ignores (another unit, bad syntax, more than
+// kMaxRangeSpecs specs, an empty body). Otherwise the satisfiable ranges,
+// ascending, with overlapping and adjacent ones merged; `unsatisfiable` when the
+// header is valid and none of its ranges is.
+struct RangeRequest {
+    std::vector<ByteRange> ranges;
+    bool unsatisfiable{};
+};
+inline constexpr size_t kMaxRangeSpecs = 64;
+RangeRequest parse_range(const HttpRequest&, uint64_t size);
+// The response to a ranged GET: 200 with the whole body, 206 with one range and
+// Content-Range, 206 multipart/byteranges for several, or 416 bad_range. Each
+// body part comes from `make_body(offset, length)`.
 HttpResponse ranged_response(
     const HttpRequest&, uint64_t size, std::string mime,
     const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body);

@@ -283,8 +283,11 @@ GET /api/v1/catalogue/media/{url-encoded-macha-media-id}/content?download=1
 ```
 
 The file as it is stored, for any media id, not only a book's. `Range` is
-honoured (one range: `206` with `Content-Range`, else `200`;
-`Accept-Ranges: bytes`), the type comes from the file's name
+honoured as RFC 9110 has it (`Accept-Ranges: bytes`; one range is `206`
+with `Content-Range`; several are `206 multipart/byteranges`, in ascending
+order with overlapping and adjacent ranges merged; a header in another unit,
+malformed, or naming more than 64 ranges is ignored and the whole file is
+`200`), the type comes from the file's name
 (`application/epub+zip`, `application/pdf`, `application/x-mobipocket-ebook`,
 `application/vnd.amazon.ebook`, `application/x-fictionbook+xml`,
 `application/vnd.comicbook+zip`; a video or audio file its container's
@@ -293,7 +296,8 @@ type; otherwise `application/octet-stream`), and the response is
 its bytes. `download=1` adds `Content-Disposition: attachment` with the
 file's name. The read is viewer work and streams; nothing is staged.
 Codes: `400 bad_media_id`, `404 not_found` (this node cannot read the file;
-the item's availability says where else), `416 bad_range`.
+the item's availability says where else), `416 bad_range` (a valid range set
+none of whose ranges lies in the file).
 
 ### Conversion
 
