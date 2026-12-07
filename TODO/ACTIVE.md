@@ -15,7 +15,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 0. **Now, alone: 0.98.0 on Dannan 0.14.1 / Dagda 0.8.1** (the maintainer via the coordinator, 2026-12-07: every
    project gets up to date on Dannan and Dagda; other new development paused). Branch `feature/stack-0.14` from
    `develop` (worktree `../macha-stack`): pins, the dannan-libtorrent swap (Boost 1.92), packaging, docs. Building
-   on venus against Dagda 0.8.0's debs unpacked until 0.8.1 is staged (Dagda builds it now). Then the full gate,
+   on venus against Dagda 0.8.0's debs unpacked until 0.8.1 is staged (Dagda builds it now). Commits `9d734eab`
+   (repin, release build green unchanged) and `984da965` (hosted workflows removed). Suite: 2 cluster-formation
+   cases failed (`hydration_catalogue/test_catalogue_sync_search_and_artwork_gc`, `rpc_cluster/test_inbound_auto_*`)
+   under a full venus; being diagnosed (repin or load). Then the full gate,
    tag 0.98.0, stage the arm64 debs to tomcully-apt/incoming, tell the coordinator. Everything below is paused;
    `feature/stack-config` (0.6.1 repin uncommitted, config reader) is held and not extended.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
@@ -102,6 +105,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   built on Dannan 0.13.
 - 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.1 with the dannan-libtorrent swap (the maintainer, 2026-12-07, overriding
   the audit's case for 0.13.1 / 0.6.1): every project up to date on the stack first.
+- No hosted CI: `.github/workflows` removed on `feature/stack-0.14` (the coordinator, 2026-12-07, under the arm64-only
+  ruling; the repin broke the amd64 build). The Pi gate with `tools/ci.sh` is the gate.
 - Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
   The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
   sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
