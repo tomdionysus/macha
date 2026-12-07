@@ -248,6 +248,17 @@ Ordered by what they cost a user.
     2026-12-07; the maintainer: "Serve the ranges"): several ranges are `206 multipart/byteranges` (ascending, merged, at most 64);
     an unreadable header is ignored (200); 416 only when nothing is satisfiable. `tests/test_http_ranges.cpp`'s
     response cases failed red on `main` and pass; suite 605/605, runtime 31/31.
+28. **Crossed directory moves across a split duplicate both directories** (read, 2026-12-07, from Ath's review of
+    its merged engine; not run): side A moves `x` under `y`, side B moves `y` under `x`. The path-keyed merge
+    (`merge_metadata_heads_over`, `src/metadata/metadata_merge.cpp`) counts each old top path as removed, keeps
+    both moved subtrees and `ensure_directory` restores the parents: `/x/y/...` and `/y/x/...`, each directory
+    twice with one file id, no conflict recorded. No cycle check, no test. Proposed: a merge case first; then one
+    move wins by M.7's order and the other is a conflict. Report before fixing; may fold into Ath's cutover (26).
+29. **`fsync` does not make a create or rename durable** (read, 2026-12-07, not run): with no data writes on the
+    handle the publication target is 0 and `fsync` returns at once (`wait_for_inode_publication`,
+    `src/fuse/fuse_frontend.cpp`); datasync is ignored. A write is acknowledged from the spool's page cache, before
+    its fsync and journal record (the durability worker batches about 25 ms), so a crash in that window loses an
+    acknowledged write; check against the durability promise in the docs before calling it a defect.
 
 ## The live cluster
 
