@@ -46,8 +46,9 @@ Peer messages are not the maintainer's approval.
   `1edc4fd7`, tidy-clean on build-5); that run is the sanitizer result for 0.97.2's code; `main` stays red until the next
   release carries it. Next: read that run when it ends; after publication deploy one node at a time; then COMPLETED.md, found-issues 0 and 27 "released in 0.97.2", merge `develop` into this branch, and drop
   the three merged branches and worktrees.
-- **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge` added to macha; every push also goes there
-  (memory: feedback_git_tomcully_mirror). Waits on the token file from Ilmarinen.
+- **git.tomcully.com mirror (the maintainer, 2026-12-06):** remote `forge`, credential helper in the local
+  git config reading Ilmarinen's token file. First push 2026-12-07: every branch and tag, no refusals. Every push
+  to origin is followed by `git push forge --all` and `--tags`; no force, no `--mirror`.
 - **Waits:** Dannan 0.15.0's tag, adapters and ClusterKey; the coordinator's answers on the v20 draft; live-b is
   reachable only through the coordinator's tunnel.
 - **Notes:** `python3-libtorrent` was installed on build-2 (2026-12-06) to read a torrent's metadata; left in place.
