@@ -16,9 +16,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    project gets up to date on Dannan and Dagda; other new development paused). Branch `feature/stack-0.14` from
    `develop` (worktree `../macha-stack`): pins, the dannan-libtorrent swap (Boost 1.92), packaging, docs. Building
    on venus against Dagda 0.8.0's debs unpacked until 0.8.1 is staged (Dagda builds it now). Commits `9d734eab`
-   (repin, release build green unchanged) and `984da965` (hosted workflows removed). Suite: 2 cluster-formation
-   cases failed (`hydration_catalogue/test_catalogue_sync_search_and_artwork_gc`, `rpc_cluster/test_inbound_auto_*`)
-   under a full venus; being diagnosed (repin or load). Then the full gate,
+   (repin, release build green unchanged) and `984da965` (hosted workflows removed). `bf01185d` keeps two node
+   behaviours Dannan 0.13.0 stopped supplying (founding-node refusal; forget_after floor). Release suite green on
+   saturn: 605 + 32 + 21. Next: Dagda 0.8.1 staged, then rebuild, full gate, tag, stage, tell the coordinator. Then the full gate,
    tag 0.98.0, stage the arm64 debs to tomcully-apt/incoming, tell the coordinator. Everything below is paused;
    `feature/stack-config` (0.6.1 repin uncommitted, config reader) is held and not extended.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
