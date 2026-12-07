@@ -13,8 +13,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
-2. **Meanwhile, `fix/fsync-metadata`** (found-issue 29, the maintainer's word) and the crossed-moves merge test
-   (28), from `develop`.
+2. **Meanwhile, `fix/fsync-metadata`** (found-issue 29, the maintainer's word; worktree `../macha-fsync`, from
+   `develop` 1edc4fd7) and the crossed-moves merge test (28). The Ath Part 3 review was sent to Ath on 2026-12-07.
 3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
    (`f2e80813`), not yet built: waits on the maintainer's Dannan 0.13.1 debs.
 
