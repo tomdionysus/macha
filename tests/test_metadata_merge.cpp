@@ -314,6 +314,37 @@ MACHA_FAST_TEST("metadata_merge", test_a_removed_directory_returns_for_a_file_ad
     CHECK(!has(merged, "/d/shared"));
 }
 
+// Crossed directory moves, x under y on one head and y under x on the other:
+// the merge keeps both moved subtrees and restores both parents, so each
+// directory stands twice, and records no conflict (found-issue 28, left to Ath).
+MACHA_FAST_TEST("metadata_merge", test_crossed_directory_moves_keep_both_subtrees) {
+    Author a{1};
+    a.directory("/x");
+    a.file("/x/f", 1);
+    a.directory("/y");
+    a.file("/y/g", 2);
+    Author b{2};
+    b.adopt(a.head);
+    const auto move = [](Author& author, const std::string& from, const std::string& to) {
+        std::vector<std::string> paths;
+        for (const auto& [path, entry] : author.head.entries)
+            if (path == from || path.starts_with(from + "/"))
+                paths.push_back(path);
+        for (const auto& path : paths)
+            author.rename(path, to + path.substr(from.size()));
+    };
+    move(a, "/x", "/y/x");
+    move(b, "/y", "/x/y");
+
+    const auto result = merge(a.head, b.head);
+    const auto& merged = result.snapshot;
+    for (const auto* path : {"/x", "/y", "/x/y", "/y/x", "/x/y/g", "/y/x/f"})
+        CHECK(has(merged, path));
+    CHECK(!has(merged, "/x/f"));
+    CHECK(!has(merged, "/y/g"));
+    CHECK(result.conflicts_created == 0);
+}
+
 // A path made a file on one side and a directory with a file in it on the
 // other: the directory stands and the file is the conflict's alternative.
 MACHA_FAST_TEST("metadata_merge", test_a_directory_with_entries_wins_a_clash_with_a_file) {
