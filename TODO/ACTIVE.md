@@ -11,15 +11,14 @@ commits; the maintainer's backups hold the maps.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
-   groups are deployed; live-a runs the hybrid-only trial. Next: repin to Dannan 0.15.0 when tagged, then replace
+   groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
 2. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
    (`f2e80813`), not yet built: it needs a Dannan 0.13.1 prefix (question 1 below).
 
 **Who waits on what:**
-- The maintainer: the hybrid-only trial on live-a refuses one client address every 10 s
-  ("no suitable key share"), one of his devices lacks X25519MLKEM768 (told, answer awaited); the config reader
-  questions below.
+- The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
+  trial is over, all three nodes accept X25519 with a WARN); the config reader questions below.
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
 - The coordinator: answers on the Dagda v20 draft.
