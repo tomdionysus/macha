@@ -13,7 +13,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
-2. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
+2. **Meanwhile, `fix/fsync-metadata`** (found-issue 29, the maintainer's word) and the crossed-moves merge test
+   (28), from `develop`.
+3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
    (`f2e80813`), not yet built: waits on the maintainer's Dannan 0.13.1 debs.
 
 **Who waits on what:**
@@ -66,6 +68,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 ## Decisions that govern work
 
+- Found-issue 28 (crossed directory moves) is left to Ath (the maintainer, 2026-12-07), as 26 is: Ath's merged
+  engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
+- Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
+  own branch for 0.98.0; the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
 - Dannan 0.13.1 comes as the maintainer's debs (2026-12-07), not a prefix built on a Pi: the branch builds against
   what nodes will install.
 - Macha's ad-hoc command-line flags are dropped (2026-12-07): only settings declared to Dannan's reader carry
