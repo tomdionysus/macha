@@ -49,9 +49,12 @@ dannan::NodeConfig dannan_node_config(const Config& config, dannan::identity::Cl
         out.inbound = dannan::reach::Inbound::automatic;
         break;
     }
+    // A founding node nobody can dial is refused at start-up (configuration.md), not warned of.
+    out.refuse_unreachable_cluster = true;
     out.heartbeat = config.heartbeat;
     out.dead_after = config.dead_after;
-    out.forget_after = config.maintenance.garbage_grace;
+    // Dannan takes forget_after as given: a node is never forgotten before it could be declared dead twice.
+    out.forget_after = std::max(config.maintenance.garbage_grace, 2 * config.dead_after);
     out.telemetry_interval = config.telemetry_interval;
     out.connect_timeout = config.connect_timeout;
     out.max_frame = config.max_frame_size;

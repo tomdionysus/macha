@@ -12,6 +12,9 @@
   longer drops a node's control session. Small kept read buffers hold their size, not a 16 MiB extent.
 - Downgrade: Dagda 0.8 writes CONTROL debts that an older store refuses. Before going back to 0.97, let a node's
   debts be paid (Dagda's `control_owed_count` reaches 0).
+- Dannan 0.13.0 stopped adjusting two node settings, so Macha now does it: a founding node nobody can dial is still
+  refused at start-up, and a peer is still forgotten no sooner than twice `dead_after`, whatever
+  `maintenance.garbage_grace` says.
 - The hosted GitHub workflows (CI and CodeQL, on amd64) are gone: Macha is built and gated on arm64 only, on the
   build machines, with `tools/ci.sh`.
 
