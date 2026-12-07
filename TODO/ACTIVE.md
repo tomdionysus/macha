@@ -12,7 +12,13 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
+0. **Now, alone: 0.98.0 on Dannan 0.14.1 / Dagda 0.8.1** (the maintainer via the coordinator, 2026-12-07: every
+   project gets up to date on Dannan and Dagda; other new development paused). Branch `feature/stack-0.14` from
+   `develop` (worktree `../macha-stack`): pins, the dannan-libtorrent swap (Boost 1.92), packaging, docs. Building
+   on venus against Dagda 0.8.0's debs unpacked until 0.8.1 is staged (Dagda builds it now). Then the full gate,
+   tag 0.98.0, stage the arm64 debs to tomcully-apt/incoming, tell the coordinator. Everything below is paused;
+   `feature/stack-config` (0.6.1 repin uncommitted, config reader) is held and not extended.
+1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
 2. **Meanwhile, `fix/fsync-metadata`** (found-issue 29, the maintainer's word; worktree `../macha-fsync`):
@@ -94,8 +100,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - Dannan 0.13.1 comes as a deb (2026-12-07), not a prefix built on a Pi: the branch builds against what nodes will
   install. 0.98.0 pins Dagda 0.6.1 (the maintainer, 2026-12-07): there is no Dagda 0.5.1, and 0.6.1 is the Dagda
   built on Dannan 0.13.
-- 0.98.0 stays on Dannan 0.13.1 / Dagda 0.6.1, not 0.14.1 / 0.8.0 (audit, 2026-12-07): 0.8.0 lacks v20's prepare
-  (Dagda 0.9.0), and Dannan 0.14's Boost 1.92 forces the dannan-libtorrent swap, done once at the 0.15.0 repin.
+- 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.1 with the dannan-libtorrent swap (the maintainer, 2026-12-07, overriding
+  the audit's case for 0.13.1 / 0.6.1): every project up to date on the stack first.
 - Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
   The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
   sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
