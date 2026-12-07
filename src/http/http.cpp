@@ -112,8 +112,14 @@ class ByteRangesBody final : public HttpBodySource {
         const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body) {
         bool first = true;
         for (const auto& range : ranges) {
-            add_text(std::string(first ? "" : "\r\n") + "--" + boundary + "\r\nContent-Type: " +
-                     mime + "\r\nContent-Range: " + content_range(range, size) + "\r\n\r\n");
+            std::string head = first ? "--" : "\r\n--";
+            head += boundary;
+            head += "\r\nContent-Type: ";
+            head += mime;
+            head += "\r\nContent-Range: ";
+            head += content_range(range, size);
+            head += "\r\n\r\n";
+            add_text(head);
             first = false;
             segments_.push_back(
                 Segment{size_, range.length, {}, make_body(range.offset, range.length)});
