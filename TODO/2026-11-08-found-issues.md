@@ -24,12 +24,12 @@ Ordered by what they cost a user.
    AVERROR_INVALIDDATA and `media_engine.cpp:1868` makes that fatal, so the seek's pipeline fails before its first
    fragment and the old position keeps playing ("async update failed"). ffmpeg drops the one packet and resyncs.
    Not the file: the 339 pieces covering S01E05, read back through the mount, match the torrent's SHA-1s
-   (info hash 542d1c22..., VirtualDubMod mux); a whole-file decode has no errors. **Fixed on `fix/split-ac3-seek`
-   (`04d68853`, 2026-12-06, unreleased):** the packet is dropped with one WARN per stream; libav's parser already
+   (info hash 542d1c22..., VirtualDubMod mux); a whole-file decode has no errors. **Released in 0.97.2** (`fix/split-ac3-seek`
+   `04d68853`, on the live nodes 2026-12-07): the packet is dropped with one WARN per stream; libav's parser already
    runs (nothing disables it), so only the first packet after a seek is refused. The case
    `test_a_seek_into_split_ac3_frames_still_plays` (a byte-timed AVI, 700-byte chunks, seek 60 s) failed red on the
-   old engine with the field's error and passes; suite 598/598 and runtime 32/32 on build-3. Confirm on the live
-   node by seeking in V S01E05 once a release carries it.
+   old engine with the field's error and passes; suite 598/598 and runtime 32/32 on build-3. Confirm on a live
+   node by seeking in V S01E05.
 1. **Heap corruption on live-a** (run). **Likely explained, 2026-11-23, fixed in 0.95.5:** reclaiming a FUSE inode
    after a removal unlocked the inode's mutex after erasing its last owner (a write to freed memory), found by TSan
    and reproduced as the burst-rmdir crash under load; three of the four crashes below came seconds after a
@@ -244,8 +244,8 @@ Ordered by what they cost a user.
     allows 200 with the whole representation, or the satisfiable ranges, and keeps 416 for a range set with nothing
     satisfiable. The same path answers 416 to a Range in another unit or with bad syntax, where RFC 9110 has the
     header ignored (200). Proposed fix: ignore a multi-range or unparsable header (200, whole body); keep 416 for a
-    valid single range past the end. **Fixed on `fix/http-multirange` (`5e493f24`, 2026-12-06, unreleased; the
-    maintainer: "Serve the ranges"):** several ranges are `206 multipart/byteranges` (ascending, merged, at most 64);
+    valid single range past the end. **Released in 0.97.2** (`fix/http-multirange` `5e493f24`, on the live nodes
+    2026-12-07; the maintainer: "Serve the ranges"): several ranges are `206 multipart/byteranges` (ascending, merged, at most 64);
     an unreadable header is ignored (200); 416 only when nothing is satisfiable. `tests/test_http_ranges.cpp`'s
     response cases failed red on `main` and pass; suite 605/605, runtime 31/31.
 

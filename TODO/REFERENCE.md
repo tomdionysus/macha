@@ -12,14 +12,14 @@ Never build on a live node.
   supply). Its import sources and hand-run scripts are in `/root/diska-import/`.
 - **live-b** (Pi 5, 16 GB, site-b, API on its LAN address, inbound at :7437, bootstrap live-a, haproxy for https,
   its journal logging every request with timings). Undervoltage since 2026-11-27; it did not cause the 2026-11-28
-  stutters. Reachable only through the coordinator's tunnel.
+  stutters. Reachable directly as `root@` its public name (2026-12-07).
 - **live-c** (Pi 5, 4 GB, site-c): bootstrap live-a and live-b; memory sized for 4 GB (retained 512M, reserves 128M
   viewer, 48M loader, 48M control); `hosts_extents: true` (by hand, found-issue 22). State on the NVMe; DATA on a
   10 TB USB disk (JMicron 152d:0580 under UAS; on a repeat drop the remedy is `usb-storage.quirks=152d:0580:u`), ext4
   `diskB` at `/mnt/diskB`, `nofail`, the unit requiring the mount. Its own DNS updater (Manannan 0.4.0, one record)
   and haproxy with a Let's Encrypt certificate (certbot http-01 on 127.0.0.1:8888). Install kit in the untracked
   `build/cutover/`.
-- **All three:** Macha 0.97.1 from the maintainer's apt repository, with Dannan 0.12.4 and Dagda 0.5.0, running as
+- **All three:** Macha 0.97.2 (2026-12-07) from the maintainer's apt repository, with Dannan 0.12.4 and Dagda 0.5.0, running as
   `macha`, FUSE mounted (`allow_other` off); tarball-install backups in `/root/pre-0.97.x/`; live-b keeps its
   `dannan-root` custody drop-in; custody sealed by systemd-creds; DATA `/mnt/diskB/data`, cores to
   `/mnt/diskB/crash`. dht replicas 2, write_copies 1, metadata_write_copies 1, extent 4M; control store 8G;

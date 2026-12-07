@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-07. Documents named below without a path are in `archive/`.
 
+## 2026-12-06 to 12-07 -- Release 0.97.2 (`main` `30cfa293`, tag `0.97.2`)
+
+- Carries the split AC-3 seek fix (found-issues 0), the RFC 9110 range fix (27) and the Ath map; a patch on the
+  maintainer's word. Gate: release build clean, suite 605/605, runtime 32/32 on build-5; sanitizers on CI, run
+  47725516141 on `develop` `1edc4fd7` green (format, tidy, release tests, ASan, UBSan). Two layout-only CI fixes
+  after the tag (clang-format 19 `b2fd870d`, clang-tidy `1edc4fd7`) are on `develop` for the next release.
+- arm64 deb built in a trixie container on build-5, lintian clean; signed and published by the maintainer.
+- Deployed 2026-12-07 with `apt install macha`, one node at a time: live-a (health ok in ~65 s), live-c (~20 s),
+  live-b (~30 s); FUSE mounted, no warnings. `develop` merged into `feature/stack-config` (`f2e80813`).
+
 ## 2026-12-06 -- the AC-3 and range fixes, the Ath map, the scrub, dannan-libtorrent, the forge mirror
 
 - Split AC-3 seek (found-issues 0): invalid-data packets after a seek are dropped with one WARN per stream, as ffmpeg

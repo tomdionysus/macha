@@ -10,29 +10,22 @@ commits; the maintainer's backups hold the maps.
 
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-1. **Now: finish 0.97.2.** Released on GitHub: `main` `30cfa293` "Release 0.97.2", tag `0.97.2`, pushed to origin
-   and the forge. Gate: release build clean, suite 605/605, runtime 32/32 on build-5. The arm64 deb (lintian clean)
-   is staged in `tomcully-apt/incoming/macha/0.97.2/`.
-   - CI on `main` failed clang-format 19, then on `develop` clang-tidy; both layout-only, fixed on `develop`
-     (`b2fd870d`, `1edc4fd7`). 0.97.2's sanitizer result: run 47725516141 on `develop` `1edc4fd7` green
-     (format, tidy, release tests, ASan, UBSan; 2026-12-07). `main` stays red until the next release.
-   - **Waits on the maintainer:** sign and publish the deb. Then `apt install macha` one live node at a time, health
-     between; then COMPLETED.md, found-issues 0 and 27 "released in 0.97.2", merge `develop` into this branch, and
-     delete `fix/split-ac3-seek`, `fix/http-multirange`, `docs/ath-map` and their worktrees.
-2. **Then P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
+1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; live-a runs the hybrid-only trial. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
-3. **Then the config reader and 0.98.0** (below).
+2. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
+   (`f2e80813`), not yet built: it needs a Dannan 0.13.1 prefix (question 1 below).
 
 **Who waits on what:**
-- The maintainer: sign and publish 0.97.2; the hybrid-only trial on live-a refuses one client address every 10 s
+- The maintainer: the hybrid-only trial on live-a refuses one client address every 10 s
   ("no suitable key share"), one of his devices lacks X25519MLKEM768 (told, answer awaited); the config reader
   questions below.
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
-- The coordinator: answers on the Dagda v20 draft. live-b is reachable only through its tunnel.
+- The coordinator: answers on the Dagda v20 draft.
 - Ath: the content identity hook interface, before Ath's step 3.
-- Owed by Macha: the stutter repro and heap check on 0.97.1; the GitHub release pages for 0.97.1 and 0.97.2.
+- Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
+  found-issue 0; the GitHub release pages for 0.97.1 and 0.97.2. `main`'s CI stays red until the next release.
 
 ## Open items
 
@@ -80,8 +73,6 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 ## Decisions that govern work
 
-- 0.97.2 is a patch now, with the AC-3 seek fix, the range fix and the Ath map (the maintainer): users get the seek
-  fix without waiting for 0.98.0. A patch gets a build and the suite on the cluster; sanitizers on CI.
 - Multi-range requests are served as `206 multipart/byteranges` per RFC 9110 (the maintainer): a client gets what
   it asked for; a deterministic boundary keeps a resumed send byte-identical.
 - Mirror macha and dannan-libtorrent to git.tomcully.com with every push, all branches and tags, no force, no
