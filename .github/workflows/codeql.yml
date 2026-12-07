@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # CodeQL security analysis of Macha's C++, built as in CI with Dannan and Dagda
-# from their tags; the tests are not built here.
+# from their -dev packages in the tomcully.com apt repository; the tests are not built here.
 name: CodeQL
 
 on:
@@ -35,23 +35,15 @@ jobs:
             libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev libboost-dev \
             fuse3 libfuse3-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
-            libtorrent-rasterbar-dev
+            libtorrent-rasterbar-dev \
+            curl
 
-      - name: Build and install Dannan
+      - name: Install Dannan and Dagda
         run: |
-          git clone --depth 1 --branch "$DANNAN_VERSION" https://github.com/tomdionysus/dannan.git /opt/dannan-src
-          cmake -S /opt/dannan-src -B /opt/dannan-build -DCMAKE_BUILD_TYPE=Release
-          cmake --build /opt/dannan-build -j "$(nproc)"
-          cmake --install /opt/dannan-build --prefix /usr/local
-          ldconfig
-
-      - name: Build and install Dagda
-        run: |
-          git clone --depth 1 --branch "$DAGDA_VERSION" https://github.com/tomdionysus/dagda.git /opt/dagda-src
-          cmake -S /opt/dagda-src -B /opt/dagda-build -DCMAKE_BUILD_TYPE=Release
-          cmake --build /opt/dagda-build -j "$(nproc)"
-          cmake --install /opt/dagda-build --prefix /usr/local
-          ldconfig
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            "libdannan-dev=$DANNAN_VERSION" "libdagda-dev=$DAGDA_VERSION"
 
       - uses: actions/checkout@v4
 
