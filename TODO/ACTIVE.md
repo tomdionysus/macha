@@ -30,6 +30,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
 - The coordinator: answers on the Dagda v20 draft.
+- Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
+  minor release on the maintainer's choice (0.98.0 pins 0.5.1); read its CHANGELOG at that repin.
 - Ath: the content identity hook interface, before Ath's step 3.
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
   found-issue 0; the GitHub release pages for 0.97.1 and 0.97.2. `main`'s CI stays red until the next release.
