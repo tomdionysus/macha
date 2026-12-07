@@ -73,11 +73,11 @@ session and user records, catalogue snapshots, EPUB and MOBI. Run each with
 `build/fuzz_<name> -max_total_time=600 corpus/<name>`; a change to one of those
 parsers should run its target before submitting.
 
-`tools/ci.sh` is the merge gate GitHub Actions runs: the format and SPDX
-checks, the default build with every test binary, clang-tidy 19 over `src` and
-`tools` with every warning an error, the ASan and UBSan suites, and coverage.
-Run it before pushing; `--remote HOST` runs it on a Linux host over SSH. The
-CI image is Debian trixie with Dannan built from its release tag.
+`tools/ci.sh` is the merge gate, run on the arm64 build machines: the format
+and SPDX checks, the default build with every test binary, clang-tidy 19 over
+`src` and `tools` with every warning an error, the ASan and UBSan suites, and
+coverage. Run it before pushing; `--remote HOST` runs it on a Linux host over
+SSH. There is no hosted CI.
 
 Changes to cluster, metadata, storage, crypto, transport or MachaDFS semantics need a regression or fault-injection test. Do not weaken the metadata write floor, object integrity, crash durability or foreground I/O behaviour to simplify an error path.
 
