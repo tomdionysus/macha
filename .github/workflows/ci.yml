@@ -3,7 +3,8 @@
 # tools/ci.sh on GitHub's runners: format and SPDX checks, the release build
 # with every test binary, clang-tidy, the ASan and UBSan build with the same
 # tests, and the coverage build, its report sent to Codecov. Dannan and Dagda
-# are built from their tags first. The run on a cluster node stays the gate for what needs
+# are installed from their -dev packages; the sanitizer build alone compiles them
+# from their tags, as no sanitizer-built package exists yet (a recorded exception). The run on a cluster node stays the gate for what needs
 # real disks and peers.
 name: CI
 
@@ -39,21 +40,20 @@ jobs:
             clang-format-19 clang-tidy-19 lcov python3 \
             curl gnupg  # Codecov's uploader verifies its own signature
 
-      - name: Build and install Dannan
+      - name: Install Dannan and Dagda
+        run: |
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            "libdannan-dev=$DANNAN_VERSION" "libdagda-dev=$DAGDA_VERSION"
+
+      # The sanitizer build's own Dannan and Dagda, instrumented as it is: no
+      # sanitizer-built package exists yet. tools/ci.sh builds these into
+      # prefixes of their own; nothing else links them.
+      - name: Fetch Dannan and Dagda sources for the sanitizer build
         run: |
           git clone --depth 1 --branch "$DANNAN_VERSION" https://github.com/tomdionysus/dannan.git /opt/dannan-src
-          cmake -S /opt/dannan-src -B /opt/dannan-build -DCMAKE_BUILD_TYPE=Release
-          cmake --build /opt/dannan-build -j "$(nproc)"
-          cmake --install /opt/dannan-build --prefix /usr/local
-          ldconfig
-
-      - name: Build and install Dagda
-        run: |
           git clone --depth 1 --branch "$DAGDA_VERSION" https://github.com/tomdionysus/dagda.git /opt/dagda-src
-          cmake -S /opt/dagda-src -B /opt/dagda-build -DCMAKE_BUILD_TYPE=Release
-          cmake --build /opt/dagda-build -j "$(nproc)"
-          cmake --install /opt/dagda-build --prefix /usr/local
-          ldconfig
 
       - uses: actions/checkout@v4
         with:
