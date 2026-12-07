@@ -31,8 +31,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 **Who waits on what:**
 - The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
   trial is over, all three nodes accept X25519 with a WARN).
-- Dannan and Dagda: sanitized -dev packages (arm64), `libdannan-asan-dev` under `/opt/dannan/asan` after the
-  0.15.0 mission and `libdagda-asan-dev` / `-tsan-dev` under `/opt/dagda/` from Dagda 0.9.0; no backports. The
+- Dannan and Dagda: sanitized -dev packages (arm64), `libdannan-{asan,tsan}-dev` and `libsha1dc-dev` in Dannan 0.16.0
+  (not 0.15.x), and `libdagda-{asan,tsan}-dev` under `/opt/dagda/` with Dagda's first release on Dannan 0.16.0
+  (Dagda, 2026-12-07); no backports. The
   source-built sanitizer step stays until Dannan says they have landed.
 - Dagda: the shape of moving Macha's owner collector pass into Dagda's own maintenance (the rule below); nothing
   changes in Macha until it comes.
