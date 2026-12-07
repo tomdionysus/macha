@@ -40,8 +40,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   whose media are immutable).
 - Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
   minor release on the maintainer's choice (0.98.0 pins 0.6.1); read its CHANGELOG at that repin.
-- Dagda: the v20 consumer registration API and Macha on its consumer list (asked 2026-12-07); `migrated_id`,
-  `migration_done` and v20-ready in 0.9.0. Dannan: the 0.15.0 deploy steps for ML-DSA-65 certificates and the
+- Dagda 0.9.0 (after Dannan 0.15.0's tag): `migrated_id`, `register_migration_consumer` and
+  `migration_done(name)`, Macha on the consumer list (confirmed 2026-12-07); the v20 cut is Dagda 0.10.0. Dannan: the 0.15.0 deploy steps for ML-DSA-65 certificates and the
   cluster id (asked 2026-12-07). Ath: the hooks in its step 3c. Lugh: P13, SSO for Macha, not started (no Macha work
   until Lugh plans it).
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
