@@ -8,7 +8,7 @@ commits; the maintainer's backups hold the maps.
 
 ## Resume here
 
-**Paused 2026-12-07 on the maintainer's word (via the coordinator); start nothing until he says resume.**
+Build cluster (the maintainer, 2026-12-07): Tir ML keeps 2 cores on every Pi; everyone else sizes -j to 2 or queues.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 1. **Now: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
