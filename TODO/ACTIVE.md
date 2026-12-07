@@ -15,12 +15,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
 2. **Meanwhile, `fix/fsync-metadata`** (found-issue 29, the maintainer's word; worktree `../macha-fsync`):
-   `260ec497`, written, **not yet built** (paused 2026-12-07 before the first build). Next: sync to a Pi's
+   `260ec497`, written, **not yet built**; queued for 2 cores on venus (`/home/tom/macha-ranges`). Next: sync to that
    develop-based tree, build `macha-tests`, run `--filter test_fsync_waits_for_the_namespace_change`, then the
    `filesystem_fuse` group; clang-format and clang-tidy. Correction to issue 29: creates and renames are already
    journalled with fsync before they return; the gap was fsync not waiting for them to publish, a no-op on
-   read-only handles, and no `fsyncdir`. Then the crossed-moves merge test (28). Ath took the Part 3 review
-   (Ath `e0c122f`); it sends the hook interfaces next.
+   read-only handles, and no `fsyncdir`. Then the crossed-moves merge test (28).
 3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
    (`f2e80813`), not yet built: waits on the maintainer's Dannan 0.13.1 debs.
 
@@ -32,7 +31,6 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - The coordinator: answers on the Dagda v20 draft.
 - Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
   minor release on the maintainer's choice (0.98.0 pins 0.5.1); read its CHANGELOG at that repin.
-- Ath: the content identity hook interface, before Ath's step 3.
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
   found-issue 0; the GitHub release pages for 0.97.1 and 0.97.2. `main`'s CI stays red until the next release.
 
@@ -98,4 +96,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   first; stable inodes, no hard links at first; Macha's policy and telemetry in its own Dagda state. Reason: pieces
   carry over unrewritten.
 - Extent size: the cluster cuts at 4M as a maximum; Ath takes pieces of any length, so nothing to confirm.
+- Ath's hooks are settled (Ath `d8d60e7`, `TODO/2026-12-07-hooks.md`, from Macha's review 2026-12-07): read observer
+  (coalesced per handle, order kept, no purpose field; Macha keeps its playback tag); tree-diff feed by
+  acknowledgement with a stored resume token; one idle clock, libath's, Macha notes HTTP playback reads via
+  `note_activity`; liveness from the application root, with `stage(ObjectId)` pins replacing Macha's staging and GC
+  root epoch for uncommitted artwork; the root is Macha's catalogue pointer and dot plus conflict alternatives
+  (64 KiB ample), committable alone; Macha's pure merge takes the changed side, else a deterministic pick with
+  alternatives, refusing only an unknown version; its reconciler resolves them by an ordinary commit.
 - `hosts_extents: auto` behaviour (found-issue 22) waits (the maintainer, 2026-11-24: "revisit later").
