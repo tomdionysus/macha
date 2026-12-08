@@ -28,7 +28,7 @@ brew install --cask macfuse
 
 libtorrent-rasterbar is optional: without it the BitTorrent acquisition plugin is simply not built. On Linux the plugin links only the stack's libtorrent on Dannan's Boost 1.92.0 (`dannan-libtorrent2.0-boost1.92-dev`, below), never a distribution's. FUSE 3 or macFUSE builds the mount plugin; without it the node runs with no mount. Everything else is required. Debian 12 and Ubuntu 22.04 ship FFmpeg versions that are too old. For Arch, MacPorts, the FFmpeg version check and the full installation procedure, see [install-linux.md](install-linux.md) and [install-macos.md](install-macos.md).
 
-Then install [Dannan](https://github.com/tomdionysus/dannan) 0.14.1, the cluster transport (UPnP port mapping and `dannan-custody` come with it), and [Dagda](https://github.com/tomdionysus/dagda) 0.8.1, the store, and build Macha against them. On Debian 13 they come from the tomcully.com apt repository:
+Then install [Dannan](https://github.com/tomdionysus/dannan) 0.14.1, the cluster transport (UPnP port mapping and `dannan-custody` come with it), and [Dagda](https://github.com/tomdionysus/dagda) 0.8.2, the store, and build Macha against them. On Debian 13 they come from the tomcully.com apt repository:
 
 ```bash
 sudo curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
@@ -44,7 +44,7 @@ cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /usr/local
 
-git clone --branch 0.8.1 https://github.com/tomdionysus/dagda.git
+git clone --branch 0.8.2 https://github.com/tomdionysus/dagda.git
 cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dagda/build --parallel
 sudo cmake --install dagda/build --prefix /usr/local

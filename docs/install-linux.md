@@ -21,7 +21,7 @@ Macha requires:
 - pkg-config and POSIX threads
 - [Dannan](https://github.com/tomdionysus/dannan) 0.14.1, the cluster transport,
   with the stack's Boost 1.92.0, and [Dagda](https://github.com/tomdionysus/dagda)
-  0.8.1, the store, installed first (below)
+  0.8.2, the store, installed first (below)
 
 FUSE 3 is required for the mounted filesystem. libtorrent-rasterbar is
 optional at build time, but is needed for BitTorrent acquisition.
@@ -100,7 +100,7 @@ pkg-config --exists 'libavformat >= 60' 'libavcodec >= 60' 'libavutil >= 58' \
 
 ## Install Dannan, Dagda and the stack's libtorrent
 
-Macha links Dannan 0.14.1 and Dagda 0.8.1 as installed packages. On Debian 13
+Macha links Dannan 0.14.1 and Dagda 0.8.2 as installed packages. On Debian 13
 they are in the tomcully.com apt repository, with Boost 1.92.0 and libtorrent:
 
 ```bash

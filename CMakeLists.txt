@@ -173,7 +173,7 @@ find_package(yaml-cpp QUIET)
 # configuration brings the stack's Boost 1.92.0.
 find_package(dannan 0.14.1 CONFIG REQUIRED)
 # The store: Dagda, the exact release, built on the same Dannan.
-find_package(dagda 0.8.1 CONFIG REQUIRED)
+find_package(dagda 0.8.2 CONFIG REQUIRED)
 
 # Some environments expose a static CURL::libcurl without its transitive link
 # dependencies. Prefer pkg-config's complete imported target when available.

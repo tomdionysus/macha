@@ -19,8 +19,8 @@ Build-Depends:
  dannan-libtorrent2.0-boost1.92-dev (= 2.0.11-1),
  libdannan-dev (>= 0.14.1),
  libdannan-dev (<< 0.15~),
- libdagda-dev (>= 0.8.1),
- libdagda-dev (<< 0.8.2~),
+ libdagda-dev (>= 0.8.2),
+ libdagda-dev (<< 0.8.3~),
  fuse3 <!nocheck>,
 Standards-Version: 4.7.0
 Homepage: https://github.com/tomdionysus/macha

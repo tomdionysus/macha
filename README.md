@@ -143,7 +143,7 @@ and enable it as [Packaging](docs/packaging.md) says.
 
 Elsewhere, from source. Macha runs on two shared libraries,
 [Dannan](https://github.com/tomdionysus/dannan) 0.14.1 (the cluster transport)
-and [Dagda](https://github.com/tomdionysus/dagda) 0.8.1 (the object store).
+and [Dagda](https://github.com/tomdionysus/dagda) 0.8.2 (the object store).
 Build and install them first, under `/usr/local`, then Macha:
 
 ```bash

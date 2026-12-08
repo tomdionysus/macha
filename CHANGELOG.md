@@ -1,15 +1,17 @@
 # Current release
 
-## 0.98.0: on Dannan 0.14.1, Dagda 0.8.1 and the stack's Boost 1.92.0
+## 0.98.0: on Dannan 0.14.1, Dagda 0.8.2 and the stack's Boost 1.92.0
 
-- Built on Dannan 0.14.1 (from 0.12.4) and Dagda 0.8.1 (from 0.5.0), with the stack's Boost 1.92.0. Install them
-  first: `libdannan0.14` (0.14.1 or later) and `libdagda0.8.1`, from the tomcully.com apt repository.
+- Built on Dannan 0.14.1 (from 0.12.4) and Dagda 0.8.2 (from 0.5.0), with the stack's Boost 1.92.0. Install them
+  first: `libdannan0.14` (0.14.1 or later) and `libdagda0.8.2`, from the tomcully.com apt repository.
 - The BitTorrent plugin links the stack's libtorrent 2.0.11 on Boost 1.92.0, `dannan-libtorrent2.0-boost1.92`,
   under `/opt/dannan/libtorrent-2.0.11-boost1.92`, in place of Debian's `libtorrent-rasterbar2.0t64`: libtorrent's
   API carries Boost.Asio types, so it must share Dannan's Boost. Debian's package may stay installed beside it.
 - From the store: a write that leaves a replica without its copy, DATA or CONTROL, is owed and paid when that node
   returns. A split no longer holds a commit, a survey or a stop on a peer that never answers. A bulk transfer no
   longer drops a node's control session. Small kept read buffers hold their size, not a 16 MiB extent.
+  The store's collector always runs, over its own register spaces as well as Macha's provider; Macha's owner pass
+  is unchanged. Status gains `dagda.gc.register_spaces`.
 - Downgrade: Dagda 0.8 writes CONTROL debts that an older store refuses. Before going back to 0.97, let a node's
   debts be paid (Dagda's `control_owed_count` reaches 0).
 - Dannan 0.13.0 stopped adjusting two node settings, so Macha now does it: a founding node nobody can dial is still
