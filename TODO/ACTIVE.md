@@ -48,36 +48,18 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   changes in Macha until it comes.
 - Dannan: the 0.15.0 tag, adapters and `ClusterKey`; the D1 range design note (If-Range does not matter to Macha,
   whose media are immutable).
-- Dagda 0.8.0 is on apt (2026-12-07, built on Dannan 0.14.x, `libdagda0.8.0`): noted only; Macha's Dagda moves at a
-  minor release on the maintainer's choice (0.98.0 pins 0.6.1); read its CHANGELOG at that repin.
 - Dagda 0.9.0 (after Dannan 0.15.0's tag): `migrated_id`, `register_migration_consumer` and
   `migration_done(name)`, Macha on the consumer list (confirmed 2026-12-07); the v20 cut is Dagda 0.10.0. Ath: the hooks in its step 3c. Lugh: P13, SSO for Macha, not started (no Macha work
   until Lugh plans it).
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
-  found-issue 0; the GitHub release pages for 0.97.1 and 0.97.2. `main`'s CI stays red until the next release.
+  found-issue 0; the GitHub release pages (below). `main`'s CI stays red until the next release.
 
 ## Open items
 
-- **0.98.0 (the maintainer, 2026-12-02):** waits on the config reader and converter (steps 1-3 below), on Dannan 0.13.1 and
-  Dagda 0.6.1 from the apt repository. Carries `feature/segment-clock` (`add94cb1`, profile schema
-  5), `feature/remux-unavailable` (`a392fca8`, `422 remux_unavailable`), `feature/session-renewal` (`3c94d564`,
-  `PATCH /api/v1/session`) and `feature/stack-config`; each green alone, local only. Packages: arm64 only (the
-  maintainer, 2026-12-07), and macOS (on the Mac, this release only). A minor: the full matrix once; tagged when
-  that gate passes, reported to the coordinator, debs staged to `tomcully-apt/incoming`. Owed then: tell Core 0.98.0 is built; the 0.98.0 client notice.
-  - `feature/stack-config` done so far: pins Dannan 0.13.1 and Dagda 0.5.1 (to become 0.6.1), `refuse_unreachable_cluster = true`,
-    `forget_after` at least twice `dead_after`; suite 598/598.
-  - **Step 1, the reader:** `dannan::config::Reader` with `supervise::add_program_settings(reader, "MACHA")`;
-    layers defaults, file, `secrets.yaml`, `MACHA_<KEY>`, `--<key>`; unknown keys warned. Node keys move to
-    `cluster.*` (`state_path` to `cluster.state`, `key_file` to `cluster.key`, `node_name` to `cluster.name`,
-    `bootstrap`, `custody.*`, `network.{listen,port,advertise}` to `cluster.listen.*`, `inbound_capable` to
-    `cluster.listen.inbound` yes/no/auto, `failure_domain` to `cluster.domain`, `heartbeat_ms`, `upnp.*`,
-    `connectivity_check.*`, `external_ip.timeout_ms`; `log_level` to `log.level`), taken only where given. Macha's
-    flat keys: `plugin_path`, `ffmpeg_log_level`, `service_startup_*`, `rpc.*` timings, `rpc.connect_timeout_ms`,
-    `rpc.max_frame_size`, `membership.dead_after_ms`, `membership.telemetry_interval_ms`; the `network` section
-    goes. Macha's sections stay `Kind::node`, parsed by the existing `parse_*`. Dannan's headers for this are
-    copied in `build/dannan-*.h`.
-  - **Step 2, the converter:** old keys to new, shipped in the package, run from postinst with a backup.
-  - **Step 3:** `main` on `run_node_program`; SIGHUP reloads, a second SIGTERM stops at once.
+- **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
+  the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
+  `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
+  notice.
 - **Exact-start remux, timeline shift** (the maintainer: "Try a timeline shift first"): an `elst` in the init with
   `media_time` = `seek_offset_ms`, behind a per-session switch. The probe (`build/exact-start/elst_probe.py`) showed
   ffmpeg starting at the request. Waits on Tizen playing the probe on the Samsung; the probe server has stopped, so
@@ -105,6 +87,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   built on Dannan 0.13.
 - 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.1 with the dannan-libtorrent swap (the maintainer, 2026-12-07, overriding
   the audit's case for 0.13.1 / 0.6.1): every project up to date on the stack first.
+- Dagda 0.8.2, not 0.8.1 (the maintainer, 2026-12-08): 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
+- GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
 - No hosted CI: `.github/workflows` removed on `feature/stack-0.14` (the coordinator, 2026-12-07, under the arm64-only
   ruling; the repin broke the amd64 build). The Pi gate with `tools/ci.sh` is the gate.
 - Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
