@@ -20,9 +20,17 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    `build/gate-098/gate.sh` (copied to jupiter, saturn and venus under `/home/tom/gate-098`, with Dannan 0.14.1 and
    Dagda 0.8.2 tag sources for the sanitized builds; logs in `/home/tom/gate-098/logs`). **Paused by the
    maintainer's order (2026-12-08, via the coordinator): finish the running job, start nothing, wait for his
-   resume.** The TSan step ran to its end on jupiter (result in `logs/tsan.log` there and `build/gate-tsan.txt`;
-   read it on resume). Next on resume, one claim each: ASan+UBSan (`gate.sh asan`), lint, tidy, fuzz, coverage,
-   package with lintian. Not on neptune (Dagda 0.7.1 until Ilmarinen
+   resume.** TSan on jupiter did not complete: jupiter rebooted at about 02:33Z (not Macha's doing) after 520 cases
+   passed, so the run must be repeated. One TSan report before the reboot, in
+   `media_playback/test_playback_probes_once_and_replays_idempotent_creates` (exit 66): thread A frees a string
+   at `playback.cpp:4563` (`PlaybackManager::handle`), and thread B reads it, holding the create mutex, copying a
+   coalesced probe failure in `PlaybackStageError` (`playback.cpp:213`) via `rethrow_copy` (`:259`) from
+   `Impl::create` (`:3360`). It looks like the shared exception_ptr's refcount, which TSan cannot see in
+   uninstrumented libstdc++, but neither `tests/tsan.supp` line matched (no `_M_release` frame on the free side).
+   Unproven: on resume, prove whether this is the libstdc++ refcount or a real Macha race (B copying while A
+   destroys), and fix it at its cause if it is Macha's; then rerun TSan (`gate.sh tsan`; the sanitized Dannan and
+   Dagda are built in `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian, each
+   under its own claim. Not on neptune (Dagda 0.7.1 until Ilmarinen
    0.1.0 is staged). Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64
    debs to tomcully-apt/incoming, tell the coordinator. `feature/stack-config` is held and not extended.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
