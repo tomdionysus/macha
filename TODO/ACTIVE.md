@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-07, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-08, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -12,30 +12,23 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-0. **Now, alone: 0.98.0 on Dannan 0.14.1 / Dagda 0.8.1** (the maintainer via the coordinator, 2026-12-07: every
-   project gets up to date on Dannan and Dagda; other new development paused). Branch `feature/stack-0.14` from
-   `develop` (worktree `../macha-stack`): pins, the dannan-libtorrent swap (Boost 1.92), packaging, docs. Building
-   on venus against Dagda 0.8.0's debs unpacked until 0.8.1 is staged (Dagda builds it now). Commits `9d734eab`
-   (repin, release build green unchanged) and `984da965` (hosted workflows removed). `bf01185d` keeps two node
-   behaviours Dannan 0.13.0 stopped supplying (founding-node refusal; forget_after floor). Release suite green on
-   saturn: 605 + 32 + 21. Next: Dagda 0.8.1 staged, then rebuild, full gate, tag, stage, tell the coordinator. Then the full gate,
-   tag 0.98.0, stage the arm64 debs to tomcully-apt/incoming, tell the coordinator. Everything below is paused;
-   `feature/stack-config` (0.6.1 repin uncommitted, config reader) is held and not extended.
+0. **Now, alone: 0.98.0 on Dannan 0.14.1 / Dagda 0.8.2** (the maintainer via the coordinator, 2026-12-07; other
+   new development paused). Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed:
+   `9d734eab` repin and dannan-libtorrent swap, `984da965` hosted workflows removed, `bf01185d` two node behaviours
+   Dannan 0.13.0 stopped supplying, `a2a2932c` Dagda 0.8.2 pin. Release build and suite green on venus against the
+   installed debs: 605 + 32 + 21. **The full gate is running**, one claimed step at a time with
+   `build/gate-098/gate.sh` (copied to jupiter, saturn and venus under `/home/tom/gate-098`, with Dannan 0.14.1 and
+   Dagda 0.8.2 tag sources for the sanitized builds; logs in `/home/tom/gate-098/logs`): TSan running on jupiter;
+   then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian. Not on neptune (Dagda 0.7.1 until Ilmarinen
+   0.1.0 is staged). Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64
+   debs to tomcully-apt/incoming, tell the coordinator. `feature/stack-config` is held and not extended.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
-2. **Meanwhile, `fix/fsync-metadata`** (found-issue 29, the maintainer's word; worktree `../macha-fsync`):
-   `775cf661`, green on venus (2026-12-07): the new test, `filesystem_fuse` 29/29, clang-format clean, no clang-tidy
-   finding on changed lines; ships in 0.98.0. Correction to issue 29: creates and renames are already
-   journalled with fsync before they return; the gap was fsync not waiting for them to publish, a no-op on
-   read-only handles, and no `fsyncdir`. Issue 28's merge test is on `test/crossed-moves` (`cad87b7f`, worktree
-   `../macha-crossed`): `metadata_merge` 22/22 on venus, format and tidy clean; ships in 0.98.0.
-3. **Then the config reader and 0.98.0** (below). `feature/stack-config` has `develop` (0.97.2) merged
-   (`f2e80813`). The repin to Dagda 0.6.1 on Dannan 0.13.1 (CHANGELOG read: nothing breaking) is uncommitted, its
-   release build and suite running on venus against the debs; commit when green, then start step 1.
-4. **`ci/stack-packages`** (worktree `../macha-ci`, from `develop`, pushed, no PR): CI and CodeQL install
-   `libdannan-dev` and `libdagda-dev` from the apt repository (`687873e5`, `8f8de29e`); only the sanitizer step
-   still clones and builds both, instrumented, until sanitizer packages exist. Reaches `main` with the next release.
+2. **Paused, for the minor after 0.98.0:** `fix/fsync-metadata` (found-issue 29, `775cf661`, worktree
+   `../macha-fsync`, green on venus); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
+   the config reader on `feature/stack-config` (its uncommitted 0.6.1 repin edits are superseded by 0.98.0's and
+   are held untouched); `ci/stack-packages` (moot: hosted CI removed).
 
 **Who waits on what:**
 - The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
@@ -52,7 +45,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   `migration_done(name)`, Macha on the consumer list (confirmed 2026-12-07); the v20 cut is Dagda 0.10.0. Ath: the hooks in its step 3c. Lugh: P13, SSO for Macha, not started (no Macha work
   until Lugh plans it).
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
-  found-issue 0; the 0.98.0 GitHub release page at its tag (0.97.1 and 0.97.2's made 2026-12-08). `main`'s CI stays red until the next release.
+  found-issue 0; the 0.98.0 GitHub release page at its tag (0.97.1 and 0.97.2's made 2026-12-08).
 
 ## Open items
 
