@@ -52,7 +52,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   `migration_done(name)`, Macha on the consumer list (confirmed 2026-12-07); the v20 cut is Dagda 0.10.0. Ath: the hooks in its step 3c. Lugh: P13, SSO for Macha, not started (no Macha work
   until Lugh plans it).
 - Owed by Macha: the stutter repro and heap check (now on 0.97.2); a seek in V S01E05 on a live node to confirm
-  found-issue 0; the GitHub release pages (below). `main`'s CI stays red until the next release.
+  found-issue 0; the 0.98.0 GitHub release page at its tag (0.97.1 and 0.97.2's made 2026-12-08). `main`'s CI stays red until the next release.
 
 ## Open items
 
