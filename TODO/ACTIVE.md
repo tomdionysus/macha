@@ -18,8 +18,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    Dannan 0.13.0 stopped supplying, `a2a2932c` Dagda 0.8.2 pin. Release build and suite green on venus against the
    installed debs: 605 + 32 + 21. **The full gate is running**, one claimed step at a time with
    `build/gate-098/gate.sh` (copied to jupiter, saturn and venus under `/home/tom/gate-098`, with Dannan 0.14.1 and
-   Dagda 0.8.2 tag sources for the sanitized builds; logs in `/home/tom/gate-098/logs`): TSan running on jupiter;
-   then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian. Not on neptune (Dagda 0.7.1 until Ilmarinen
+   Dagda 0.8.2 tag sources for the sanitized builds; logs in `/home/tom/gate-098/logs`). **Paused by the
+   maintainer's order (2026-12-08, via the coordinator): finish the running job, start nothing, wait for his
+   resume.** The TSan step ran to its end on jupiter (result in `logs/tsan.log` there and `build/gate-tsan.txt`;
+   read it on resume). Next on resume, one claim each: ASan+UBSan (`gate.sh asan`), lint, tidy, fuzz, coverage,
+   package with lintian. Not on neptune (Dagda 0.7.1 until Ilmarinen
    0.1.0 is staged). Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64
    debs to tomcully-apt/incoming, tell the coordinator. `feature/stack-config` is held and not extended.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
