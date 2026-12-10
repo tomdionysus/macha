@@ -35,12 +35,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
       files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
-      (local): `clone` (mirror clone; refresh it from the final tips first), `key.tsv` (the rules),
-      `rewrite.py <copy>`, `verify.py <clone> <copy>`. Trial: 1286 commits, 1140 changed, 0 failures: trees equal
+      (local): `clone-2` (bare, branches and tags only; made again from the final tips first), `key.tsv` (the rules),
+      `rewrite.py <copy>`, `verify.py <clone> <copy>`. Trial repeated 2026-12-10 with
+      the final rules, after the branch clean-up: 1289 commits, 1143 changed, 0 failures: trees equal
       outside `TODO/`, identities, dates, parents and `TODO/` file lists equal, every ref on its matching commit, no
       rule's text left. 125 tags move, 0.24.0 to 0.97.2; with the host and address rules alone it was 60, from
       0.47.0 (the private project names and the laptop's host name entered earlier). Release pages on moved tags:
-      0.71.0, 0.97.0, 0.97.1, 0.97.2. Origin: 9 branches, 183 tags, no pull request refs. Left as they are, to be told
+      0.71.0, 0.97.0, 0.97.1, 0.97.2. All 13 branches on the forge move, 7 of
+      them on origin; 183 tags on each, no pull request refs. Left as they are, to be told
       to the maintainer: author e-mail addresses; six old README versions linking a repository that is not public;
       an old id in past versions of `docs/ath-map.md`. The forge's host name and the private project names are on the
       list by the coordinator's decision; say so in the question. In new plan text use `key.tsv`'s neutral names.
