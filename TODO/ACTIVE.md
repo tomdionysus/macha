@@ -37,12 +37,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
       debian:trixie container on a claimed Pi before develop is pushed; then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
-   4. **`LLMS.yaml` being written** in the root of `feature/stack-0.14`, by
-      `lir-develop-cluster/build/llms-yaml-order.md` (model: `lir/LLMS.yaml`; check with check-jsonschema in a venv
-      under `build/`, link from README, do not install). Facts checked for it: the HTTP API is plain HTTP on
-      loopback by default and Macha serves no TLS (a proxy does); the node protocol is X25519, classical; the
-      package is arm64 only; providers are TMDB, MusicBrainz, Cover Art Archive, Discogs and Open Library. Its
-      path to the coordinator before the tag, and the three answers to the LLMS.yaml session.
+   4. `LLMS.yaml` is done: `cc9131ad` on `feature/stack-0.14`, validated, linked from the README, its path sent to
+      the coordinator and the three answers to the LLMS.yaml session. Keep it in step with what it describes.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names and private addresses out of history. The coordinator measured 8 commits in `TODO/` files, oldest
       `22ed1fab`, and 60 tags, 0.47.0 to 0.97.2. Search too for other public and private addresses, build node
