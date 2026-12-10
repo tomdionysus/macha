@@ -70,6 +70,16 @@ deadline rather than polling the settled object store.
 
 DATA and CONTROL live sets are separate. Packed dead records become reclaimable bytes and are removed by pack compaction.
 
+### Clocks
+
+Keep every node's clock right, with NTP for example. Macha refuses no write over a clock that is wrong, and changes to files are ordered by mutation clocks, which count changes and do not read the time (see [Metadata](metadata.md)). These do read it:
+
+- a session expires by the clock of the node it is presented to;
+- of two changes to one torrent request made on separated nodes, the one with the later time is kept, except that a cancel always stands;
+- a retired object's tombstone carries the time of the node that retired it, so a clock ahead of the others makes the rest wait longer before they prune it, and one behind makes them prune it sooner.
+
+The wait before an object's bytes are removed uses only the removing node's own clock.
+
 ## Pack recovery
 
 Packs are the store's, and so is their recovery: pack indexes are not authoritative, startup rebuilds them from the pack records, and a torn final record is truncated. `diagnostics.data_store` counts what recovery truncated and skipped (`pack_recovery_truncated_tails`, `pack_recovery_skipped_regions`, `pack_recovery_skipped_bytes`).

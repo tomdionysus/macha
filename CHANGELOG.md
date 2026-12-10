@@ -23,6 +23,10 @@
   `maintenance.garbage_grace` says.
 - The hosted GitHub workflows (CI and CodeQL) run on GitHub's arm64 runner, for `develop` and `main` only, and link
   Dannan, Dagda and libtorrent from their published packages. Releases are gated on the arm64 build machines.
+- Sanitizer builds with GCC leave the plugins' own globals out of the address checks: GCC 14's `libasan` can crash
+  when a thread starts while a plugin is loaded. Every other check stays, and a release build is unchanged.
+- The operations guide says what depends on the nodes' clocks, and the configuration guide that
+  `maintenance.garbage_grace_ms` must not be shorter than the longest absence expected of a node.
 - The `deb` workflow builds a release's amd64 packages from its tag on GitHub's x86-64 runner, started by hand.
 
 ## 0.97.2: seeks across split AC-3 frames play; byte ranges follow RFC 9110

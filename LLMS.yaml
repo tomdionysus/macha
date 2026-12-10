@@ -56,12 +56,23 @@ project:
     assumptions:
       - The nodes trust one another and hold the same cluster key and the same cluster policy.
       - Every node runs the same release. A node with another protocol version is refused.
+      - >-
+        Each node's clock is kept right, by NTP for example. Macha refuses
+        nothing over a clock that is wrong, but a session expires by the clock
+        of the node asked, and of two changes to one torrent request the later
+        by its time wins. Changes to files are ordered without clocks.
+        docs/operations.md says what else depends on them.
     constraints:
       - >-
         A write returns once the node that received it holds it durably. The
         other copies follow, so a node lost straight after a write can take
         that write with it. docs/durability.md says exactly what holds.
       - Changes made on two separated nodes are merged later, so a reader on another node may see them late.
+      - >-
+        With maintenance.collect_garbage on, a node away for longer than
+        maintenance.garbage_grace_ms, 30 days by default, can return still
+        using an object whose last copy the others have removed. Collection is
+        off by default. docs/operations.md explains it.
       - The cluster key cannot be rotated, and a single node cannot be revoked. Losing the key loses the data.
       - Two nodes that both accept no inbound connections cannot reach each other.
       - The HTTP API is served without TLS and binds to loopback by default. A proxy in front of it adds TLS.
@@ -200,12 +211,17 @@ interfaces:
   - name: Dannan node API
     kind: api
     direction: consumes
+    provided_by:
+      project: Dannan
     role: peer
     description: How a node joins the cluster, learns its members and exchanges messages with them.
     specification: https://github.com/tomdionysus/dannan
   - name: Dagda store API
     kind: api
     direction: consumes
+    provided_by:
+      project: Dagda
+      interface: Store contract
     description: How a node stores, places, repairs and collects the objects files and metadata are made of.
     specification: https://github.com/tomdionysus/dagda
   - name: Metadata providers
@@ -301,12 +317,14 @@ dependencies:
     kind: project
     relationship: requires
     needed_for: [build, runtime]
+    version: ">=0.14.1 <0.15.0"
     url: https://github.com/tomdionysus/dannan
     description: Membership, the transport between nodes, telemetry and key custody.
   - name: Dagda
     kind: project
     relationship: requires
     needed_for: [build, runtime]
+    version: "0.8.2"
     url: https://github.com/tomdionysus/dagda
     description: Storage, placement, replication and repair of objects.
   - name: FFmpeg libraries
