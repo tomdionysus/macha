@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
 
+## 2026-12-10 -- GitHub and the forge compared; squash-merged branches removed
+
+- Every branch (9) and tag (183) on GitHub was on the forge at the same commit. No branch was an ancestor of develop.
+- Deleted from both servers and locally on the maintainer's word, all squash-merged by `f4aaa422` (0.97.0):
+  `feature/integration` `d3b7e57c` (the squash's tree is this tip plus three files already on main); its ancestors
+  `port/dannan-dagda` `64980b54`, `feature/copied-video-plan` `f5b34011`, `feature/fuse-extents-on-open` `c1a8a832`,
+  `feature/match-fixes` `9b2a0a8f`, `feature/skip-segments` `683118b8`; and, every changed line traced into develop,
+  `feature/allocator-gauges` `2b4a6530` and `feature/classifier` `0bb8b208`. The tips are in
+  `build/squash-merged-branches-2026-12-10.bundle`, never to be pushed after the history rewrite.
+
 ## 2026-12-10 -- 0.98.0 gate: TSan
 
 - The full TSan suite is green at `e1790057`: 605 + 32 + 21 cases, no report, on build-1, with Dannan 0.14.1 and Dagda
