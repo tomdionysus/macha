@@ -17,7 +17,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/tom/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. **The TSan report, to prove.** `media_playback/test_playback_probes_once_and_replays_idempotent_creates`: the
+   1. **The TSan report, to prove** (queued, `build/wait-probe.txt`; 1 core, any machine; then queue build-1
+      alone, 2 cores, for item 2). `media_playback/test_playback_probes_once_and_replays_idempotent_creates`: the
       owner frees a failed creation's exception at the end of its handler (`playback.cpp:4563`); the joiner read it
       in `rethrow_copy` (`:259`). By reading it is false: the joiner reads only while holding a reference, and the
       count that orders the free is inside uninstrumented libstdc++, whose frames TSan does not show, so
@@ -36,8 +37,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
       debian:trixie container on a claimed Pi before develop is pushed; then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
-   4. `LLMS.yaml` in the root, by `lir-develop-cluster/build/llms-yaml-order.md`; its path to the coordinator
-      before the tag.
+   4. **`LLMS.yaml` being written** in the root of `feature/stack-0.14`, by
+      `lir-develop-cluster/build/llms-yaml-order.md` (model: `lir/LLMS.yaml`; check with check-jsonschema in a venv
+      under `build/`, link from README, do not install). Facts checked for it: the HTTP API is plain HTTP on
+      loopback by default and Macha serves no TLS (a proxy does); the node protocol is X25519, classical; the
+      package is arm64 only; providers are TMDB, MusicBrainz, Cover Art Archive, Discogs and Open Library. Its
+      path to the coordinator before the tag, and the three answers to the LLMS.yaml session.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names and private addresses out of history. The coordinator measured 8 commits in `TODO/` files, oldest
       `22ed1fab`, and 60 tags, 0.47.0 to 0.97.2. Search too for other public and private addresses, build node
@@ -112,6 +117,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
 - Hosted CI exists, on `develop` and `main` only, and passes (the maintainer, 2026-12-10: "There absolutely should be
   Github CI. But it should work properly."), replacing its removal. It is never the gate: the gate is on the Pis.
+- Standing: LLMS.yaml in every release, changed with what it describes; it points, it does not contain (the
+  maintainer, relayed 2026-12-10). Useful schema gaps go to the LLMS.yaml session by message.
 - The stack on Dannan and Dagda is named the Tir stack (the maintainer, relayed by Dannan, 2026-12-10).
 - No restart of Mimir, no node reboot and no package work that could restart it on a live node until its fix (the
   coordinator, 2026-12-10). Macha's own restarts are allowed.
