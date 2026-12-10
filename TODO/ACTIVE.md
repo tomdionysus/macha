@@ -17,16 +17,15 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/tom/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. **The TSan report, to prove** (queued, `build/wait-probe.txt`; 1 core, any machine; then queue build-1
-      alone, 2 cores, for item 2). `media_playback/test_playback_probes_once_and_replays_idempotent_creates`: the
-      owner frees a failed creation's exception at the end of its handler (`playback.cpp:4563`); the joiner read it
-      in `rethrow_copy` (`:259`). By reading it is false: the joiner reads only while holding a reference, and the
-      count that orders the free is inside uninstrumented libstdc++, whose frames TSan does not show, so
-      `tests/tsan.supp` cannot match. Probe written, not run: `build/gate-098/eptr_probe.cpp` (`shared`,
-      `annotated`, `separate`; build with `g++ -std=c++20 -O1 -g -fsanitize=thread`, run each mode, then again
-      without TSan under ASan). Expected if false: `shared` reports, the other two do not, no violations in any. Candidate
-      fix at the cause, no suppression: store a distinct copy in `IdempotentCreation::error` (`Impl::create`,
-      `:3466`), so its last release is through the `shared_ptr`, which TSan sees.
+   1. **The TSan report is false; the fix is written, to verify.** The probe without Macha code (build-1,
+      2026-12-10, 400 rounds a mode) reports the same race when the owner's own exception is stored, nothing when
+      the count's ordering is declared to TSan or a separate copy is stored; ASan is clean and no object was freed
+      while read, in any mode. Fix `32a7f582` on `feature/stack-0.14`, committed locally, NOT pushed: the creation
+      keeps its own failure, rebuilt from its values (a copied `std::runtime_error` shares a counted message TSan
+      cannot see either). A second probe is queued for that message (`build/wait-probe.txt`, any machine, 1 core;
+      run `build/gate-098/probe2.sh` there with `eptr_probe.cpp` and `tsan_stub.cpp`): expected, `SHARED_TEXT
+      separate` may report, `OWN_TEXT separate` must not. Then queue build-1 alone, 2 cores, for item 2; push the
+      fix once its case passes. `macha.bundle` here is at `32a7f582`, to recopy.
    2. TSan again in full (520 cases passed before build-1 went down; its sanitized Dannan and Dagda are in
       `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
@@ -113,6 +112,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
 - Hosted CI exists, on `develop` and `main` only, and passes (the maintainer, 2026-12-10: "There absolutely should be
   Github CI. But it should work properly."), replacing its removal. It is never the gate: the gate is on the Pis.
+  Its ASan step stays and builds Dannan and Dagda from source (CLAUDE.md; the coordinator agreed, 2026-12-10);
+  the other jobs link the published packages. An x86-64 job follows once the amd64 -dev packages are on apt: the
+  maintainer asked for Intel packages of everything, built on GitHub runners; the order comes separately.
 - Standing: LLMS.yaml in every release, changed with what it describes; it points, it does not contain (the
   maintainer, relayed 2026-12-10). Useful schema gaps go to the LLMS.yaml session by message.
 - The stack on Dannan and Dagda is named the Tir stack (the maintainer, relayed by Dannan, 2026-12-10).
