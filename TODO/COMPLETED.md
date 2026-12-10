@@ -1,6 +1,15 @@
 # Completed and tested
 
-Last updated: 2026-12-07. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
+
+## 2026-12-10 -- 0.98.0 gate: TSan
+
+- The full TSan suite is green at `e1790057`: 605 + 32 + 21 cases, no report, on build-1, with Dannan 0.14.1 and Dagda
+  0.8.2 built under TSan too.
+- The one report of the first run, in `media_playback/test_playback_probes_once_and_replays_idempotent_creates`, was
+  false: libstdc++'s reference counts are invisible to TSan. Probes without Macha code (`build/gate-098/eptr_probe.cpp`,
+  `probe2.sh`, 400 rounds a mode) show a copied exception still reports on its shared message and one rebuilt from its
+  values does not; ASan is clean in every mode. `32a7f582` rebuilds each request's failure from its values.
 
 ## 2026-12-06 to 12-07 -- Release 0.97.2 (`main` `30cfa293`, tag `0.97.2`)
 

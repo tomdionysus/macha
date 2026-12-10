@@ -17,18 +17,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. **The TSan report is proved false; its fix is in its first build.** Probes without Macha code (build-1, 2026-12-10,
-      400 rounds a mode; `build/gate-098/eptr_probe.cpp`, `probe2.sh`): storing the owner's own exception reports,
-      a plain copy still reports on the shared `std::runtime_error` message, a copy rebuilt from its values does
-      not; ASan clean and no object freed while read, in any mode. Fix `32a7f582` on `feature/stack-0.14` rebuilds
-      it; committed locally with `e1790057` (the `deb` workflow), NOT pushed until
-      `media_playback/test_playback_probes_once_and_replays_idempotent_creates` passes on the TSan build. **Running:**
-      `gate.sh tsan` on build-1 since 2026-12-10 19:52Z, pid 237211 there, under claim `tsan` (2 cores, until 22:22Z),
-      at `e1790057`; result in `logs/tsan.log`, whose last line is `== tsan exit=N` (the earlier run's is
-      `tsan-1.log`). When it ends: read the log, release the claim, and push `feature/stack-0.14` to origin and the
-      forge if that case passed. A failure is diagnosed before any change.
-   2. After that run covers the whole suite: ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian, one claim
-      each, recopying the bundle and `gate.sh`. Coverage was 82.8% at 0.95.5.
+   1. TSan: done, green at `e1790057` (COMPLETED.md). The branch is pushed to both remotes at that commit.
+   2. **Next: ASan+UBSan** (`gate.sh asan`, 2 cores on build-1, build-2 or build-5; queued on the claim board), then
+      lint, tidy, fuzz, coverage, package with lintian, one claim each. The bundle on all three is at `e1790057`.
+      Coverage was 82.8% at 0.95.5.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
