@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
 
+## 2026-12-10 -- dannan-libtorrent on GitHub; 2.0.11-1 for amd64
+
+- Public on the maintainer's word, after its files and history were checked; CI on develop and main only.
+- Run 48636942787 at `328f91d`, green on amd64 and arm64: libtorrent's tests 106 of 106, lintian clean, the installed
+  packages used by the consumer. The run before it failed 16 tests for want of Python in the container, now a build
+  dependency. The three amd64 debs match the build's `.changes` and are staged for apt.
+
 ## 2026-12-10 -- GitHub and the forge compared; squash-merged branches removed
 
 - Every branch (9) and tag (183) on GitHub was on the forge at the same commit. No branch was an ancestor of develop.

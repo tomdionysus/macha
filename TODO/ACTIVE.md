@@ -64,10 +64,8 @@ on `main`. After the rewrite and the tag: one version at a time, the artifact by
 to the apt repository's incoming directory, sha256s to the coordinator. dannan-libtorrent's amd64 build is Macha's too,
 and its repository is public on GitHub since 2026-12-10 (the maintainer's answer here: clean commit, then publish).
 Its files and history were checked first and four private names folded out; the old commit is in
-`build/dannan-libtorrent-before-publish.bundle`, never to be pushed. Its CI builds both architectures' packages on
-develop and main. Its first run failed both packages: 16 of 106 tests start Python servers and the container had no
-Python; declared as a build dependency in `328f91d`, run 48636942787 under way. **Next:** when it passes, take the `deb-x86-64` artifact's `*_amd64.deb`,
-stage them for apt and report the run and the sha256s to the coordinator.
+`build/dannan-libtorrent-before-publish.bundle`, never to be pushed. Its CI builds both architectures' packages on develop and main. 2.0.11-1 amd64 is built and staged for apt
+(COMPLETED.md); publishing it is the maintainer's. A tag there needs an `LLMS.yaml` first, and the maintainer's word.
 
 **Who waits on what:**
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
