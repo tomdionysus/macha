@@ -27,6 +27,7 @@ project:
   status: beta
   license: GPL-3.0-or-later
   repository: https://github.com/tomdionysus/macha
+  manifest: https://raw.githubusercontent.com/tomdionysus/macha/HEAD/LLMS.yaml
   intent:
     goals:
       - Every node is an equal peer that accepts writes and serves the whole library on its own.
@@ -336,7 +337,9 @@ dependencies:
     relationship: optional
     needed_for: [build, runtime]
     url: https://www.libtorrent.org/
-    description: The torrent plugin. A node without it downloads no torrents.
+    description: >-
+      The torrent plugin. A node without it downloads no torrents. The package
+      uses the build at https://github.com/tomdionysus/dannan-libtorrent.
 
 components:
   - name: Filesystem and metadata
