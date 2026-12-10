@@ -17,9 +17,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. TSan: done, green at `e1790057` (COMPLETED.md). The branch is pushed to both remotes at that commit.
-   2. **Next: ASan+UBSan** (`gate.sh asan`, 2 cores on build-1, build-2 or build-5; queued on the claim board), then
-      lint, tidy, fuzz, coverage, package with lintian, one claim each. The bundle on all three is at `e1790057`.
+   1. TSan: done, green at `e1790057` (COMPLETED.md). Lint: green at `6c29da6c`, which
+      only wraps a comment lint had found too long. The branch is pushed to both remotes there.
+   2. **Next: ASan+UBSan** (`gate.sh asan`, 2 cores on build-1, build-2 or build-5; queued on the claim board; a
+      first start on build-5 was stopped within minutes to yield the cores to a priority project), then tidy, fuzz, coverage, package with lintian, one claim each. The bundle on all three is at `6c29da6c`.
       Coverage was 82.8% at 0.95.5.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
@@ -28,7 +29,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       Both workflows are restored on `feature/stack-0.14`, arm64 runner, packages from apt, `develop` and
       `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
       debian:trixie container on a claimed Pi (Docker is on all four) before develop is pushed, and the `deb`
-      workflow's steps too, which nothing has run; then watch the first run on each branch
+      workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1,
+      build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
+      make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
    4. `LLMS.yaml` is done: `cc9131ad` on `feature/stack-0.14`, validated, linked from the README, its path sent to
       the coordinator and the three answers to the LLMS.yaml session. Keep it in step with what it describes.
