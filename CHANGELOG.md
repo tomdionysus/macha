@@ -23,6 +23,7 @@
   `maintenance.garbage_grace` says.
 - The hosted GitHub workflows (CI and CodeQL) run on GitHub's arm64 runner, for `develop` and `main` only, and link
   Dannan, Dagda and libtorrent from their published packages. Releases are gated on the arm64 build machines.
+- The `deb` workflow builds a release's amd64 packages from its tag on GitHub's x86-64 runner, started by hand.
 
 ## 0.97.2: seeks across split AC-3 frames play; byte ranges follow RFC 9110
 

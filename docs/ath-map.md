@@ -10,7 +10,7 @@ and the namespace and the metadata it is stored in) to where it lands in Ath, as
 - **(c)** stays in Macha behind a libath hook: hydration hints, the catalogue root, playback and viewer weights,
   anything that names Macha's catalogue, media, torrents or HTTP API.
 
-It was read from Macha 0.97.1 (`main`, `f4cd2c71`). Line numbers are of that tree. The migration is one-time:
+It was read from Macha 0.97.1. Line numbers are of that tree. The migration is one-time:
 nothing stays byte-identical, and Ath keeps no reader of Macha's old formats (Ath decision 11). Each stored format
 below says whether the cutover converts it or a drain empties it first.
 

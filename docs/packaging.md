@@ -80,3 +80,7 @@ The version comes from `git describe`: the tag `0.97.0` gives `0.97.0`; a build 
 `0.97.0+git3.gabc1234`. A tag must match `project(macha VERSION ...)` in `CMakeLists.txt`. The tests
 are not run by the package build (`nocheck` by default): they run at the release gate on the build
 machines, under sanitizers too.
+
+The amd64 packages are built on GitHub's x86-64 runner by the `deb` workflow
+(`.github/workflows/deb.yml`), started by hand with the version. It builds that release's tag, runs the
+tests and lintian, and keeps the packages as the run's artifact.
