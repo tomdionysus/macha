@@ -37,13 +37,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
-   4. `LLMS.yaml` is on `feature/stack-0.14`, linked from the README, with `project.manifest` (format 0.7.0); it passes
-      the format's checker (`build/llms-venv`, `checker/check.py` in the format's repository). Before the tag: compare
-      the whole file with the tree, set `project.checked_against` to 0.98.0, and look again whether a linked project has
-      published its own file: `manifest` and `provided_by` (Dannan node API, Dagda store API) are left out because
-      none had on 2026-12-10 (404 for Dannan, Dagda, Macha core and Macha client). Dagda's draft calls its interface
-      `Store contract`; take names only from the published file. Its `architectures` gains amd64 when those packages are
-      published.
+   4. `LLMS.yaml` was compared whole with the tree for 0.98.0 at `0df9dac9` (`project.checked_against`), and passes the
+      format's checker (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare again only
+      what changed since, and look once more for the linked projects' own files: `manifest` and `provided_by` (Dannan
+      node API, Dagda store API) are left out because none is published (404 on 2026-12-10 for Dannan, Dagda, Macha
+      core, Macha client and dannan-libtorrent). Dagda's draft calls its interface `Store contract`; take names only
+      from the published file. Its `architectures` gains amd64 when those packages are published.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
       files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
