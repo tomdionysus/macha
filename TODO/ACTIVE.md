@@ -19,8 +19,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
    1. TSan: done, green at `e1790057` (COMPLETED.md). Lint: green at `6c29da6c`, which
       only wraps a comment lint had found too long. The branch tip only adds to `LLMS.yaml` after that; pushed to both.
-   2. **Next: ASan+UBSan** (`gate.sh asan`, 2 cores on build-1, build-2 or build-5; queued on the claim board; a
-      first start on build-5 was stopped within minutes to yield the cores to a priority project), then tidy, fuzz, coverage, package with lintian, one claim each. The bundle on all three is at `6c29da6c`.
+   2. **Now: ASan+UBSan** on build-2 at `6c29da6c`, resumed with one core (`J=1 gate.sh asan`) after its two went to a
+      priority project; a job stopped that way resumes from its built objects on the same machine. Tidy waits in line
+      for build-1 or build-5 beside it. Then fuzz, coverage, package with lintian, one claim each. Every long job is
+      watched with `build/gate-098/watch.sh`, which also ends when the claim is gone: the board can take one back
+      while the session is idle, and a job without a claim is stopped at once. Refresh the bundle before the package
+      step; the branch has `LLMS.yaml` changes after `6c29da6c`.
       Coverage was 82.8% at 0.95.5.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
