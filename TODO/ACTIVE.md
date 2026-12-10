@@ -139,12 +139,16 @@ stage them for apt and report the run and the sha256s to the coordinator.
 - **Standing order** (the maintainer, 2026-12-10, relayed): every commit on GitHub is also on the forge, and branches
   completely merged are removed from both, as part of every merge. A branch goes only when its tip is an ancestor of
   `develop` or `main` on both servers; its name and tip are recorded here first; deleted by name, never by pattern.
-  Compared 2026-12-10: all 9 branches and 183 tags on GitHub are on the forge at the same commits; no branch is an
-  ancestor, so none is deleted. Squash-merged by `f4aaa422` (0.97.0), kept until the maintainer answers:
-  `feature/integration` `d3b7e57c`, `port/dannan-dagda` `64980b54`, `feature/catalogue-envelope` `a2a6cb10` (has a
-  worktree), `feature/copied-video-plan` `f5b34011`, `feature/fuse-extents-on-open` `c1a8a832`, `feature/match-fixes`
-  `9b2a0a8f`, `feature/skip-segments` `683118b8`, `feature/allocator-gauges` `2b4a6530`, `feature/classifier`
-  `0bb8b208`. Settle them before the rewrite's final trial. The other ten hold unmerged work.
+  Compared 2026-12-10: all 9 branches and 183 tags on GitHub are on the forge at the same commits; none is an ancestor.
+  A squash-merged branch goes once its work is shown to be in develop by content (relayed: "Delete after a check").
+  **Checked, NOT deleted: this session's permission check refused it, so the maintainer is asked here.** All from
+  `f4aaa422` (0.97.0), tips in `build/squash-merged-branches-2026-12-10.bundle`: `feature/integration` `d3b7e57c` (the
+  squash's tree is this tip plus three files already on main); its ancestors `port/dannan-dagda` `64980b54`,
+  `feature/copied-video-plan` `f5b34011`, `feature/fuse-extents-on-open` `c1a8a832`, `feature/match-fixes` `9b2a0a8f`,
+  `feature/skip-segments` `683118b8`; every changed line traced: `feature/allocator-gauges` `2b4a6530`,
+  `feature/classifier` `0bb8b208`. Only the first two are on GitHub. Settle them before the rewrite's final trial.
+  Kept: `feature/catalogue-envelope` `a2a6cb10`, whose worktree `../macha-envelope` holds a staged, unfinished revert of
+  `d22c7914` (conflict in `src/api/catalogue_api.cpp`), the start of the error envelope planned below.
 - **Standing order** (the maintainer, 2026-12-10, relayed): "Before any release, LLMS.yaml MUST be updated and
   rationalised." No tag, patch releases included, until it is done: the whole file read against the release, what
   changed corrected, what a pointed-to document already says cut, every path and link resolving, validated. It names
