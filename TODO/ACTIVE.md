@@ -54,7 +54,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       list by the coordinator's decision; say so in the question. In new plan text use `key.tsv`'s neutral names.
       A local bundle of the old history first, never pushed. Ask the maintainer here before the force push, listing
       refs, tags, releases and pull request refs, with the command to switch the workflows off for the push.
-   6. Tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
+   6. `LLMS.yaml` read against the final tree, updated and rationalised, validated, committed; the release report says
+      so. Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
       coordinator their sha256s.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
@@ -69,7 +70,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 dannan-libtorrent 2.0.11-1). `.github/workflows/deb.yml` is written (`e1790057`), not run; GitHub offers it once it is
 on `main`. After the rewrite and the tag: one version at a time, the artifact by `gh run download`, `*_amd64.deb` only
 to the apt repository's incoming directory, sha256s to the coordinator. dannan-libtorrent's amd64 build is Macha's too,
-but its repository is only on the forge: the coordinator is asking the maintainer about GitHub.
+but its repository is only on the forge. The maintainer chose a public GitHub repository (relayed, 2026-12-10), on
+condition that its files and history are checked first and the findings reported to him before the push. Checked: one
+commit, no secret, no address; to clean are the forge's host name and the apt directory's name (`TODO/ACTIVE.md`,
+`docs/packaging.md`) and a build node's name (`TODO/COMPLETED.md`); the author e-mail address is in the commit, as in
+Macha's. **Next: ask him here** (with the force-push question if that is ready), then create it, add the amd64
+workflow, build 2.0.11-1.
 
 **Who waits on what:**
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
@@ -138,6 +144,10 @@ but its repository is only on the forge: the coordinator is asking the maintaine
 - The history rewrite also takes out the forge's host name and the names of projects not public on GitHub (the
   coordinator, 2026-12-10, from the maintainer's rule that a public file names only public repositories). The
   maintainer sees both tag counts, 60 and 125, before the force push.
+- **Standing order** (the maintainer, 2026-12-10, relayed): "Before any release, LLMS.yaml MUST be updated and
+  rationalised." No tag, patch releases included, until it is done: the whole file read against the release, what
+  changed corrected, what a pointed-to document already says cut, every path and link resolving, validated. It names
+  another project only if its repository is public on GitHub.
 - Standing: LLMS.yaml in every release, changed with what it describes; it points, it does not contain (the
   maintainer, relayed 2026-12-10). Useful schema gaps go to the LLMS.yaml session by message.
 - The stack on Dannan and Dagda is named the Tir stack (the maintainer, relayed by Dannan, 2026-12-10).
