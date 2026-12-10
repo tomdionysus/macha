@@ -1,6 +1,6 @@
 # Packaging
 
-Macha ships as one Debian package, `macha`, for Debian trixie (arm64 and x86-64), built by
+Macha ships as one Debian package, `macha`, for Debian trixie (arm64), built by
 `tools/build-deb.sh`. Dannan and Dagda come from their own packages and are never bundled.
 
 ## What the package installs

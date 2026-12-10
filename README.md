@@ -132,7 +132,7 @@ versions, systemd setup, upgrades and removal:
 [Linux](docs/install-linux.md) · [macOS](docs/install-macos.md) ·
 [Quick start](docs/quickstart.md).
 
-On Debian 13 (arm64 or x86-64), from the tomcully.com apt repository, which
+On Debian 13 (arm64), from the tomcully.com apt repository, which
 brings Dannan and Dagda with it:
 
 ```bash
