@@ -53,7 +53,8 @@ dannan::NodeConfig dannan_node_config(const Config& config, dannan::identity::Cl
     out.refuse_unreachable_cluster = true;
     out.heartbeat = config.heartbeat;
     out.dead_after = config.dead_after;
-    // Dannan takes forget_after as given: a node is never forgotten before it could be declared dead twice.
+    // Dannan takes forget_after as given: a node is never forgotten before it could be declared
+    // dead twice.
     out.forget_after = std::max(config.maintenance.garbage_grace, 2 * config.dead_after);
     out.telemetry_interval = config.telemetry_interval;
     out.connect_timeout = config.connect_timeout;
