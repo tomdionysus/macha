@@ -233,30 +233,32 @@ class PlaybackStageError final : public std::runtime_error {
     }
 };
 
-// An idempotent creation's failure is answered to every request waiting on it. Each throws its
-// own copy, of the type handle() answers by, made while the caller's reference to the creation
-// keeps the stored one alive, so requests on different threads never share one exception object.
+// An idempotent creation's failure is answered to every request waiting on it. The creation keeps
+// its own copy and each waiting request throws another, of the type handle() answers by, made while
+// the caller's reference to the creation keeps the stored one alive. Each is built again from the
+// values it carries: a copied std::runtime_error shares its message with the original, and requests
+// on different threads share neither an exception object nor its text.
 [[noreturn]] void rethrow_copy(const std::exception_ptr& error) {
     try {
         std::rethrow_exception(error);
     } catch (const JsonError& e) {
-        throw JsonError(e);
+        throw JsonError(e.what());
     } catch (const PlaybackChoiceError& e) {
-        throw PlaybackChoiceError(e);
+        throw PlaybackChoiceError(e.code(), e.choice(), e.what(), e.choices());
     } catch (const PlaybackCapabilityError& e) {
-        throw PlaybackCapabilityError(e);
+        throw PlaybackCapabilityError(e.what());
     } catch (const std::invalid_argument& e) {
         throw std::invalid_argument(e.what());
     } catch (const std::out_of_range& e) {
         throw std::out_of_range(e.what());
     } catch (const AccountSessionLimitError& e) {
-        throw AccountSessionLimitError(e);
+        throw AccountSessionLimitError(e.held(), e.limit());
     } catch (const AccountTranscodeLimitError& e) {
-        throw AccountTranscodeLimitError(e);
+        throw AccountTranscodeLimitError(e.held(), e.limit());
     } catch (const ResourceLimitError& e) {
-        throw ResourceLimitError(e);
+        throw ResourceLimitError(e.what());
     } catch (const PlaybackStageError& e) {
-        throw PlaybackStageError(e);
+        throw PlaybackStageError(e.trace(), e.stage(), e.what(), e.failure());
     } catch (const std::exception& e) {
         throw std::runtime_error(e.what());
     }
@@ -3461,9 +3463,15 @@ struct PlaybackManager::Impl {
                 rollback_resources(*session, resource_reservation);
             release_session_slot(account);
             if (idempotent) {
+                std::exception_ptr stored;
+                try {
+                    rethrow_copy(error);
+                } catch (...) {
+                    stored = std::current_exception();
+                }
                 {
                     Lock lock(idempotent->mutex);
-                    idempotent->error = error;
+                    idempotent->error = std::move(stored);
                     idempotent->complete = true;
                 }
                 idempotent->cv.notify_all();

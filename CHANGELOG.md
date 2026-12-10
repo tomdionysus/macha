@@ -14,6 +14,8 @@
   longer drops a node's control session. Small kept read buffers hold their size, not a 16 MiB extent.
   The store's collector always runs, over its own register spaces as well as Macha's provider; Macha's owner pass
   is unchanged. Status gains `dagda.gc.register_spaces`.
+- Playback: requests that join a failed session creation share nothing with the request that made it. Answers are
+  unchanged.
 - Downgrade: Dagda 0.8 writes CONTROL debts that an older store refuses. Before going back to 0.97, let a node's
   debts be paid (Dagda's `control_owed_count` reaches 0).
 - Dannan 0.13.0 stopped adjusting two node settings, so Macha now does it: a founding node nobody can dial is still

@@ -2488,6 +2488,8 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
         b.join();
         CHECK(first.status == 503);
         CHECK(second.status == 503);
+        // The joiner's answer is the owner's, every field of it.
+        CHECK(second.body == first.body);
         CHECK(engine->probes() == 1);
         CHECK(create_session(*playback, media_id, direct, {}, anonymous, keyed("failing-create-1"))
                   .status == 503);
