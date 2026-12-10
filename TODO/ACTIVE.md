@@ -56,10 +56,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       0.71.0, 0.97.0, 0.97.1, 0.97.2. All 13 branches on the forge move, 7 of
       them on origin; 183 tags on each, no pull request refs. Left as they are, to be told
       to the maintainer: author e-mail addresses; six old README versions linking a repository that is not public;
-      an old id in past versions of `docs/ath-map.md`. The forge's host name and the private project names are on the
-      list by the coordinator's decision; say so in the question. In new plan text use `key.tsv`'s neutral names.
-      A local bundle of the old history first, never pushed. Ask the maintainer here before the force push, listing
-      refs, tags, releases and pull request refs, with the command to switch the workflows off for the push.
+      an old id in past versions of `docs/ath-map.md`. In new plan text use `key.tsv`'s neutral names.
+      **Approved by the maintainer here, 2026-12-10, once the gate passes: the full rewrite, 125 tags, force pushed
+      to GitHub and the forge.** Nothing more to ask, unless the final trial's refs differ from the ones above. Order:
+      fresh `clone-2` from the final tips, trial, verify, a local bundle of the old history (never pushed), both
+      workflows switched off (`gh workflow disable`), the push, every ref compared on both servers, workflows on
+      again, then the four release pages checked on their moved tags.
    6. `LLMS.yaml` as in 4, committed; the release report says so. Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
       coordinator their sha256s.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
@@ -146,7 +148,7 @@ Its files and history were checked first and four private names folded out; the 
   (2026-12-10), because libstdc++'s reference counts are invisible to TSan, a copied message's too.
 - The history rewrite also takes out the forge's host name and the names of projects not public on GitHub (the
   coordinator, 2026-12-10, from the maintainer's rule that a public file names only public repositories). The
-  maintainer sees both tag counts, 60 and 125, before the force push.
+  maintainer saw both tag counts, 60 and 125, and chose the full rewrite with its force push.
 - **Standing order** (the maintainer, 2026-12-10, relayed): every commit on GitHub is also on the forge, and branches
   completely merged are removed from both, as part of every merge. A branch goes only when its tip is an ancestor of
   `develop` or `main` on both servers; its name and tip are recorded here first; deleted by name, never by pattern.
