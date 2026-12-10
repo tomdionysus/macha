@@ -19,13 +19,20 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
    1. TSan: done, green at `e1790057` (COMPLETED.md). Lint: green at `6c29da6c`, which
       only wraps a comment lint had found too long. The branch tip only adds to `LLMS.yaml` after that; pushed to both.
-   2. **Now: ASan+UBSan** on build-2 at `6c29da6c`, resumed with one core (`J=1 gate.sh asan`) after its two went to a
-      priority project; a job stopped that way resumes from its built objects on the same machine. Tidy waits in line
-      for build-1 or build-5 beside it. Then fuzz, coverage, package with lintian, one claim each. Every long job is
-      watched with `build/gate-098/watch.sh`, which also ends when the claim is gone: the board can take one back
-      while the session is idle, and a job without a claim is stopped at once. Refresh the bundle before the package
-      step; the branch has `LLMS.yaml` changes after `6c29da6c`.
-      Coverage was 82.8% at 0.95.5.
+   2. **ASan+UBSan ran in full at `6c29da6c` on build-2: 604 of 605, 32 of 32, 21 of 21; no report about Macha.** The one
+      failure, `test_ingest_torrent_jobs_visible_and_actionable_from_non_owning_node` (signal 11; repeated alone it
+      failed on run 7 with a core), is a race in GCC 14.2's libasan: a starting thread's record and the list of a
+      `dlopen`ed library's globals come from one unlocked allocator under two different mutexes, so a thread starting
+      while a plugin loads can get overlapping memory. The core shows the plugin's globals list written over the
+      thread's record; LLVM has since given the records their own allocator. The hosted CI's sanitizer job has the same
+      race. Check running on build-2 under claim `asan-case` (`/home/maintainer/gate-098/case`, `rep.sh <case> <runs>
+      <report_globals>`): 80 repeats with `report_globals=0`. If green, the fix in hand: the plugin MODULE targets
+      (torrent, FUSE, the tests' own plugins) are compiled with `--param asan-globals=0` when GCC builds with address,
+      with a paragraph in `tests/TESTING.md`; then that case 80 times with the default options, and the cases that load
+      plugins, in the ASan build only; no second full run. **Tidy runs** on build-5 (claim `tidy`, `logs/tidy.log`).
+      Then fuzz, coverage (82.8% at 0.95.5), package with lintian, one claim each; refresh the bundle first. Every
+      long job is watched with `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim
+      is stopped at once, and resumes from its built objects on the same machine.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
