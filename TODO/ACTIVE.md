@@ -13,7 +13,7 @@ yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
-   Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), tip `a2a2932c`, pushed. Release build and
+   Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/tom/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
@@ -29,12 +29,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    2. TSan again in full (520 cases passed before build-1 went down; its sanitized Dannan and Dagda are in
       `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
-      `lir-develop-cluster/build/github-ci-order.md`). Both workflows stay on. Restore `ci.yml` and `codeql.yml` on
-      `feature/stack-0.14` (removed by `984da965`, with README badges and CONTRIBUTING and CHANGELOG text to put
-      back), on the arm64 runner, packages from apt, no `pull_request`; `ci/stack-packages` (`../macha-ci`) has a
-      start. Causes to settle first: main and develop failed 2026-12-06 in "Build and test" with exit 123, then develop
-      with exit 1 (logs in `build/ci-<run>.log`); develop's latest run passed. Push nothing to GitHub's `main`
-      until the cause is known.
+      `lir-develop-cluster/build/github-ci-order.md`). Causes of the 2026-12-06 failures, from the logs: a
+      clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
+      `http.cpp` (develop). Both were fixed on develop, whose latest run passed; `main` gets the fix with 0.98.0.
+      Both workflows are restored on `feature/stack-0.14`, arm64 runner, packages from apt, `develop` and
+      `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
+      debian:trixie container on a claimed Pi before develop is pushed; then watch the first run on each branch
+      and report both to the coordinator. `ci/stack-packages` is superseded.
    4. `LLMS.yaml` in the root, by `lir-develop-cluster/build/llms-yaml-order.md`; its path to the coordinator
       before the tag.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
