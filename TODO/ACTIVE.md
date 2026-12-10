@@ -8,32 +8,35 @@ commits; the maintainer's backups hold the maps.
 
 ## Resume here
 
-Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; Tir ML keeps 1 core per Pi;
+Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
-   `build/gate-098/gate.sh`, copied with the sources to `/home/tom/gate-098` on build-1, build-2 and build-5 (logs
+   `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. **The TSan report is proved false; its fix is to be built.** Probes without Macha code (build-1, 2026-12-10,
+   1. **The TSan report is proved false; its fix is in its first build.** Probes without Macha code (build-1, 2026-12-10,
       400 rounds a mode; `build/gate-098/eptr_probe.cpp`, `probe2.sh`): storing the owner's own exception reports,
       a plain copy still reports on the shared `std::runtime_error` message, a copy rebuilt from its values does
       not; ASan clean and no object freed while read, in any mode. Fix `32a7f582` on `feature/stack-0.14` rebuilds
       it; committed locally with `e1790057` (the `deb` workflow), NOT pushed until
-      `media_playback/test_playback_probes_once_and_replays_idempotent_creates` passes on the TSan build. Queued:
-      build-1 only, 2 cores (`build/wait-tsan.txt`, claim name `tsan`). When held: copy
-      `build/gate-098/macha.bundle` (at `e1790057`) and `gate.sh` there, run `gate.sh tsan` detached.
-   2. TSan again in full (520 cases passed before build-1 went down; its sanitized Dannan and Dagda are in
-      `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian.
+      `media_playback/test_playback_probes_once_and_replays_idempotent_creates` passes on the TSan build. **Running:**
+      `gate.sh tsan` on build-1 since 2026-12-10 19:52Z, pid 237211 there, under claim `tsan` (2 cores, until 22:22Z),
+      at `e1790057`; result in `logs/tsan.log`, whose last line is `== tsan exit=N` (the earlier run's is
+      `tsan-1.log`). When it ends: read the log, release the claim, and push `feature/stack-0.14` to origin and the
+      forge if that case passed. A failure is diagnosed before any change.
+   2. After that run covers the whole suite: ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian, one claim
+      each, recopying the bundle and `gate.sh`. Coverage was 82.8% at 0.95.5.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
-      `lir-develop-cluster/build/github-ci-order.md`). Causes of the 2026-12-06 failures, from the logs: a
+      `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
       `http.cpp` (develop). Both were fixed on develop, whose latest run passed; `main` gets the fix with 0.98.0.
       Both workflows are restored on `feature/stack-0.14`, arm64 runner, packages from apt, `develop` and
       `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
-      debian:trixie container on a claimed Pi before develop is pushed; then watch the first run on each branch
+      debian:trixie container on a claimed Pi (Docker is on all four) before develop is pushed, and the `deb`
+      workflow's steps too, which nothing has run; then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
    4. `LLMS.yaml` is done: `cc9131ad` on `feature/stack-0.14`, validated, linked from the README, its path sent to
       the coordinator and the three answers to the LLMS.yaml session. Keep it in step with what it describes.
@@ -71,7 +74,7 @@ but its repository is only on the forge: the coordinator is asking the maintaine
 **Who waits on what:**
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
   constructors; `237b3f2`: a cleanly stopped peer reads as whole. Ath's cutover notes: the Macha row of
-  `lir-develop-cluster/TODO/ACTIVE.md`, to read in full then.
+  the coordinator's `TODO/ACTIVE.md`, to read in full then.
 - dannan-tools is 0.14.1 on all three live nodes beside libdannan0.12 0.12.4: prove it reads 0.12.4's custody files
   before any hand-run command there.
 - Nobody yet: whose `gfx/macha_logo.png` is (the coordinator asks the maintainer). The five uncommitted files in the
@@ -119,15 +122,22 @@ but its repository is only on the forge: the coordinator is asking the maintaine
 - Found-issue 28 (crossed directory moves) is left to Ath (the maintainer, 2026-12-07), as 26 is: Ath's merged
   engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
 - Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
-  own branch for 0.98.0; the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
+  own branch, for the minor after 0.98.0 (repin only); the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
 - 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.2 with the dannan-libtorrent swap (the maintainer, 2026-12-07 and -08).
   Dagda 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
 - Hosted CI exists, on `develop` and `main` only, and passes (the maintainer, 2026-12-10: "There absolutely should be
   Github CI. But it should work properly."), replacing its removal. It is never the gate: the gate is on the Pis.
   Its ASan step stays and builds Dannan and Dagda from source (CLAUDE.md; the coordinator agreed, 2026-12-10);
-  the other jobs link the published packages. An x86-64 job follows once the amd64 -dev packages are on apt: the
-  maintainer asked for Intel packages of everything, built on GitHub runners; the order comes separately.
+  the other jobs link the published packages. An x86-64 CI job can follow once the amd64 -dev packages are on apt.
+- amd64 packages for every version on apt and every new release, built by a hand-started workflow on GitHub's runners
+  (the maintainer, 2026-12-10), since a Pi cannot build them and the Mac must not. The workflow runs the tests itself:
+  the package build only compiles them.
+- The TSan report is fixed at its cause, not suppressed: each request gets a failure rebuilt from its values
+  (2026-12-10), because libstdc++'s reference counts are invisible to TSan, a copied message's too.
+- The history rewrite also takes out the forge's host name and the names of projects not public on GitHub (the
+  coordinator, 2026-12-10, from the maintainer's rule that a public file names only public repositories). The
+  maintainer sees both tag counts, 60 and 125, before the force push.
 - Standing: LLMS.yaml in every release, changed with what it describes; it points, it does not contain (the
   maintainer, relayed 2026-12-10). Useful schema gaps go to the LLMS.yaml session by message.
 - The stack on Dannan and Dagda is named the Tir stack (the maintainer, relayed by Dannan, 2026-12-10).
@@ -137,8 +147,8 @@ but its repository is only on the forge: the coordinator is asking the maintaine
   The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
   sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
 - Releases (the maintainer, 2026-12-07, relayed): a minor or patch is tagged as soon as its full gate passes,
-  without his word; a major is his. Report the tag to the coordinator and stage the debs to `tomcully-apt/incoming`.
-  arm64 only until he says otherwise.
+  without his word; a major is his. Report the tag to the coordinator and stage the debs to the apt
+  repository's `incoming`. arm64 goes out first; amd64 follows straight after the tag.
 - Dagda runs the collector, always; no client runs its own (the maintainer, relayed by Dagda 2026-12-07). Macha's
   owner pass through `Node::collector()` moves into Dagda's maintenance, its `ReachabilityProvider` kept, when
   Dagda sends the shape.
@@ -147,7 +157,7 @@ but its repository is only on the forge: the coordinator is asking the maintaine
   config file in step 1.
 - Multi-range requests are served as `206 multipart/byteranges` per RFC 9110 (the maintainer): a client gets what
   it asked for; a deterministic boundary keeps a resumed send byte-identical.
-- Mirror macha and dannan-libtorrent to git.tomcully.com with every push, all branches and tags, no force, no
+- Mirror macha and dannan-libtorrent to the forge with every push, all branches and tags, no force, no
   `--mirror` (the maintainer): a copy off GitHub.
 - No GitHub purge of the commits the 2026-12-06 rewrite replaced (the maintainer): they go when GitHub collects them.
 - The Ath map's work comes after the P0 steps (the maintainer); Ath's cutover migrates Macha's formats once, with no
