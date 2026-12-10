@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-08, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-10, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -12,36 +12,56 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-0. **Now, alone: 0.98.0 on Dannan 0.14.1 / Dagda 0.8.2** (the maintainer via the coordinator, 2026-12-07; other
-   new development paused). Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed:
-   `9d734eab` repin and dannan-libtorrent swap, `984da965` hosted workflows removed, `bf01185d` two node behaviours
-   Dannan 0.13.0 stopped supplying, `a2a2932c` Dagda 0.8.2 pin. Release build and suite green on venus against the
-   installed debs: 605 + 32 + 21. **The full gate is running**, one claimed step at a time with
-   `build/gate-098/gate.sh` (copied to jupiter, saturn and venus under `/home/tom/gate-098`, with Dannan 0.14.1 and
-   Dagda 0.8.2 tag sources for the sanitized builds; logs in `/home/tom/gate-098/logs`). **Paused by the
-   maintainer's order (2026-12-08, via the coordinator): finish the running job, start nothing, wait for his
-   resume.** TSan on jupiter did not complete: jupiter rebooted at about 02:33Z (not Macha's doing) after 520 cases
-   passed, so the run must be repeated. One TSan report before the reboot, in
-   `media_playback/test_playback_probes_once_and_replays_idempotent_creates` (exit 66): thread A frees a string
-   at `playback.cpp:4563` (`PlaybackManager::handle`), and thread B reads it, holding the create mutex, copying a
-   coalesced probe failure in `PlaybackStageError` (`playback.cpp:213`) via `rethrow_copy` (`:259`) from
-   `Impl::create` (`:3360`). It looks like the shared exception_ptr's refcount, which TSan cannot see in
-   uninstrumented libstdc++, but neither `tests/tsan.supp` line matched (no `_M_release` frame on the free side).
-   Unproven: on resume, prove whether this is the libstdc++ refcount or a real Macha race (B copying while A
-   destroys), and fix it at its cause if it is Macha's; then rerun TSan (`gate.sh tsan`; the sanitized Dannan and
-   Dagda are built in `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian, each
-   under its own claim. Not on neptune (Dagda 0.7.1 until Ilmarinen
-   0.1.0 is staged). Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64
-   debs to tomcully-apt/incoming, tell the coordinator. `feature/stack-config` is held and not extended.
+0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
+   Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), tip `a2a2932c`, pushed. Release build and
+   suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
+   `build/gate-098/gate.sh`, copied with the sources to `/home/tom/gate-098` on build-1, build-2 and build-5 (logs
+   in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
+   1. **The TSan report, to prove.** `media_playback/test_playback_probes_once_and_replays_idempotent_creates`: the
+      owner frees a failed creation's exception at the end of its handler (`playback.cpp:4563`); the joiner read it
+      in `rethrow_copy` (`:259`). By reading it is false: the joiner reads only while holding a reference, and the
+      count that orders the free is inside uninstrumented libstdc++, whose frames TSan does not show, so
+      `tests/tsan.supp` cannot match. Probe written, not run: `build/gate-098/eptr_probe.cpp` (`shared`,
+      `annotated`, `separate`; build with `g++ -std=c++20 -O1 -g -fsanitize=thread`, run each mode, then again
+      without TSan under ASan). Expected if false: `shared` reports, the other two do not, no violations in any. Candidate
+      fix at the cause, no suppression: store a distinct copy in `IdempotentCreation::error` (`Impl::create`,
+      `:3466`), so its last release is through the `shared_ptr`, which TSan sees.
+   2. TSan again in full (520 cases passed before build-1 went down; its sanitized Dannan and Dagda are in
+      `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian.
+   3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
+      `lir-develop-cluster/build/github-ci-order.md`). Both workflows stay on. Restore `ci.yml` and `codeql.yml` on
+      `feature/stack-0.14` (removed by `984da965`, with README badges and CONTRIBUTING and CHANGELOG text to put
+      back), on the arm64 runner, packages from apt, no `pull_request`; `ci/stack-packages` (`../macha-ci`) has a
+      start. Causes to settle first: main and develop failed 2026-12-06 in "Build and test" with exit 123, then develop
+      with exit 1 (logs in `build/ci-<run>.log`); develop's latest run passed. Push nothing to GitHub's `main`
+      until the cause is known.
+   4. `LLMS.yaml` in the root, by `lir-develop-cluster/build/llms-yaml-order.md`; its path to the coordinator
+      before the tag.
+   5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
+      names and private addresses out of history. The coordinator measured 8 commits in `TODO/` files, oldest
+      `22ed1fab`, and 60 tags, 0.47.0 to 0.97.2. Search too for other public and private addresses, build node
+      names, private domains and repository names, in every file version and message. Method from Ilmarinen; a
+      separate clone; a local bundle of the old history, never pushed; prove every tip and tag identical outside
+      the intended files. Ask the maintainer here before the force push, listing refs, tags, releases and pull
+      request refs, with the command to switch the workflows off for the push.
+   6. Tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
+      coordinator their sha256s.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
 2. **Paused, for the minor after 0.98.0:** `fix/fsync-metadata` (found-issue 29, `775cf661`, worktree
-   `../macha-fsync`, green on venus); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
+   `../macha-fsync`, green on build-5); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
    the config reader on `feature/stack-config` (its uncommitted 0.6.1 repin edits are superseded by 0.98.0's and
-   are held untouched); `ci/stack-packages` (moot: hosted CI removed).
+   are held untouched); `ci/stack-packages` is taken up by item 0.3.
 
 **Who waits on what:**
+- Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
+  constructors; `237b3f2`: a cleanly stopped peer reads as whole. Ath's cutover notes: the Macha row of
+  `lir-develop-cluster/TODO/ACTIVE.md`, to read in full then.
+- dannan-tools is 0.14.1 on all three live nodes beside libdannan0.12 0.12.4: prove it reads 0.12.4's custody files
+  before any hand-run command there.
+- Nobody yet: whose `gfx/macha_logo.png` is (the coordinator asks the maintainer). The five uncommitted files in the
+  main worktree are Macha's superseded 0.6.1 repin; left in place, never in the release.
 - The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
   trial is over, all three nodes accept X25519 with a WARN).
 - Dannan and Dagda: sanitized -dev packages (arm64), `libdannan-{asan,tsan}-dev` and `libsha1dc-dev` in Dannan 0.16.0
@@ -86,21 +106,20 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
 - Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
   own branch for 0.98.0; the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
-- Dannan 0.13.1 comes as a deb (2026-12-07), not a prefix built on a Pi: the branch builds against what nodes will
-  install. 0.98.0 pins Dagda 0.6.1 (the maintainer, 2026-12-07): there is no Dagda 0.5.1, and 0.6.1 is the Dagda
-  built on Dannan 0.13.
-- 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.1 with the dannan-libtorrent swap (the maintainer, 2026-12-07, overriding
-  the audit's case for 0.13.1 / 0.6.1): every project up to date on the stack first.
-- Dagda 0.8.2, not 0.8.1 (the maintainer, 2026-12-08): 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
+- 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.2 with the dannan-libtorrent swap (the maintainer, 2026-12-07 and -08).
+  Dagda 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
-- No hosted CI: `.github/workflows` removed on `feature/stack-0.14` (the coordinator, 2026-12-07, under the arm64-only
-  ruling; the repin broke the amd64 build). The Pi gate with `tools/ci.sh` is the gate.
+- Hosted CI exists, on `develop` and `main` only, and passes (the maintainer, 2026-12-10: "There absolutely should be
+  Github CI. But it should work properly."), replacing its removal. It is never the gate: the gate is on the Pis.
+- The stack on Dannan and Dagda is named the Tir stack (the maintainer, relayed by Dannan, 2026-12-10).
+- No restart of Mimir, no node reboot and no package work that could restart it on a live node until its fix (the
+  coordinator, 2026-12-10). Macha's own restarts are allowed.
 - Dependencies are linked, never built from their sources (the maintainer, 2026-12-07): CI links the -dev packages.
   The one exception, recorded: the sanitizer build compiles Dannan and Dagda instrumented until their owners ship
   sanitizer packages (the maintainer chose to ask them). Nothing is vendored in the tree.
 - Releases (the maintainer, 2026-12-07, relayed): a minor or patch is tagged as soon as its full gate passes,
   without his word; a major is his. Report the tag to the coordinator and stage the debs to `tomcully-apt/incoming`.
-  arm64 only until he says otherwise; no hosted CI for amd64.
+  arm64 only until he says otherwise.
 - Dagda runs the collector, always; no client runs its own (the maintainer, relayed by Dagda 2026-12-07). Macha's
   owner pass through `Node::collector()` moves into Dagda's maintenance, its `ReachabilityProvider` kept, when
   Dagda sends the shape.
