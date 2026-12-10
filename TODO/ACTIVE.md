@@ -70,12 +70,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 dannan-libtorrent 2.0.11-1). `.github/workflows/deb.yml` is written (`e1790057`), not run; GitHub offers it once it is
 on `main`. After the rewrite and the tag: one version at a time, the artifact by `gh run download`, `*_amd64.deb` only
 to the apt repository's incoming directory, sha256s to the coordinator. dannan-libtorrent's amd64 build is Macha's too,
-but its repository is only on the forge. The maintainer chose a public GitHub repository (relayed, 2026-12-10), on
-condition that its files and history are checked first and the findings reported to him before the push. Checked: one
-commit, no secret, no address; to clean are the forge's host name and the apt directory's name (`TODO/ACTIVE.md`,
-`docs/packaging.md`) and a build node's name (`TODO/COMPLETED.md`); the author e-mail address is in the commit, as in
-Macha's. **Next: ask him here** (with the force-push question if that is ready), then create it, add the amd64
-workflow, build 2.0.11-1.
+and its repository is public on GitHub since 2026-12-10 (the maintainer's answer here: clean commit, then publish).
+Its files and history were checked first and four private names folded out; the old commit is in
+`build/dannan-libtorrent-before-publish.bundle`, never to be pushed. Its CI builds both architectures' packages on
+develop and main: first run 48634303677. **Next:** when it passes, take the `deb-x86-64` artifact's `*_amd64.deb`,
+stage them for apt and report the run and the sha256s to the coordinator.
 
 **Who waits on what:**
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
