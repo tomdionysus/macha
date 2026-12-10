@@ -17,15 +17,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/tom/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. **The TSan report is false; the fix is written, to verify.** The probe without Macha code (build-1,
-      2026-12-10, 400 rounds a mode) reports the same race when the owner's own exception is stored, nothing when
-      the count's ordering is declared to TSan or a separate copy is stored; ASan is clean and no object was freed
-      while read, in any mode. Fix `32a7f582` on `feature/stack-0.14`, committed locally, NOT pushed: the creation
-      keeps its own failure, rebuilt from its values (a copied `std::runtime_error` shares a counted message TSan
-      cannot see either). A second probe is queued for that message (`build/wait-probe.txt`, any machine, 1 core;
-      run `build/gate-098/probe2.sh` there with `eptr_probe.cpp` and `tsan_stub.cpp`): expected, `SHARED_TEXT
-      separate` may report, `OWN_TEXT separate` must not. Then queue build-1 alone, 2 cores, for item 2; push the
-      fix once its case passes. `macha.bundle` here is at `32a7f582`, to recopy.
+   1. **The TSan report is proved false; its fix is to be built.** Probes without Macha code (build-1, 2026-12-10,
+      400 rounds a mode; `build/gate-098/eptr_probe.cpp`, `probe2.sh`): storing the owner's own exception reports,
+      a plain copy still reports on the shared `std::runtime_error` message, a copy rebuilt from its values does
+      not; ASan clean and no object freed while read, in any mode. Fix `32a7f582` on `feature/stack-0.14` rebuilds
+      it; committed locally with `e1790057` (the `deb` workflow), NOT pushed until
+      `media_playback/test_playback_probes_once_and_replays_idempotent_creates` passes on the TSan build. Queued:
+      build-1 only, 2 cores (`build/wait-tsan.txt`, claim name `tsan`). When held: copy
+      `build/gate-098/macha.bundle` (at `e1790057`) and `gate.sh` there, run `gate.sh tsan` detached.
    2. TSan again in full (520 cases passed before build-1 went down; its sanitized Dannan and Dagda are in
       `deps-tsan` there), then ASan+UBSan, lint, tidy, fuzz, coverage, package with lintian.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
@@ -39,12 +38,19 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    4. `LLMS.yaml` is done: `cc9131ad` on `feature/stack-0.14`, validated, linked from the README, its path sent to
       the coordinator and the three answers to the LLMS.yaml session. Keep it in step with what it describes.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
-      names and private addresses out of history. The coordinator measured 8 commits in `TODO/` files, oldest
-      `22ed1fab`, and 60 tags, 0.47.0 to 0.97.2. Search too for other public and private addresses, build node
-      names, private domains and repository names, in every file version and message. Method from Ilmarinen; a
-      separate clone; a local bundle of the old history, never pushed; prove every tip and tag identical outside
-      the intended files. Ask the maintainer here before the force push, listing refs, tags, releases and pull
-      request refs, with the command to switch the workflows off for the push.
+      names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
+      files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
+      (local): `clone` (mirror clone; refresh it from the final tips first), `key.tsv` (the rules),
+      `rewrite.py <copy>`, `verify.py <clone> <copy>`. Trial: 1286 commits, 1140 changed, 0 failures: trees equal
+      outside `TODO/`, identities, dates, parents and `TODO/` file lists equal, every ref on its matching commit, no
+      rule's text left. 125 tags move, 0.24.0 to 0.97.2; with the host and address rules alone it was 60, from
+      0.47.0 (the private project names and the laptop's host name entered earlier). Release pages on moved tags:
+      0.71.0, 0.97.0, 0.97.1, 0.97.2. Origin: 9 branches, 183 tags, no pull request refs. Left as they are, to be told
+      to the maintainer: author e-mail addresses; six old README versions linking a repository that is not public;
+      an old id in past versions of `docs/ath-map.md`. The forge's host name and the private project names are on the
+      list by the coordinator's decision; say so in the question. In new plan text use `key.tsv`'s neutral names.
+      A local bundle of the old history first, never pushed. Ask the maintainer here before the force push, listing
+      refs, tags, releases and pull request refs, with the command to switch the workflows off for the push.
    6. Tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
       coordinator their sha256s.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
@@ -54,6 +60,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    `../macha-fsync`, green on build-5); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
    the config reader on `feature/stack-config` (its uncommitted 0.6.1 repin edits are superseded by 0.98.0's and
    are held untouched); `ci/stack-packages` is taken up by item 0.3.
+
+**amd64 packages** (the maintainer, 2026-12-10: every package, every version, on GitHub's runners). Macha's are 0.97.0,
+0.97.1 and 0.97.2 (Debian's libtorrent, so nothing is needed first), then 0.98.0 (needs amd64 of Dagda 0.8.2 and
+dannan-libtorrent 2.0.11-1). `.github/workflows/deb.yml` is written (`e1790057`), not run; GitHub offers it once it is
+on `main`. After the rewrite and the tag: one version at a time, the artifact by `gh run download`, `*_amd64.deb` only
+to the apt repository's incoming directory, sha256s to the coordinator. dannan-libtorrent's amd64 build is Macha's too,
+but its repository is only on the forge: the coordinator is asking the maintainer about GitHub.
 
 **Who waits on what:**
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
