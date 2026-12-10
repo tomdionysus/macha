@@ -136,6 +136,14 @@ if(MACHA_SANITIZE)
     # of running one against this codebase's lock ordering.
     add_compile_options(-fsanitize=${MACHA_SANITIZE} -fno-omit-frame-pointer -g)
     add_link_options(-fsanitize=${MACHA_SANITIZE})
+    # GCC 14's libasan takes a new thread's record and a loaded library's list of
+    # globals from one unlocked allocator, so a thread that starts during a
+    # plugin's dlopen can crash inside libasan. A plugin therefore registers no
+    # globals; its heap, stack and undefined-behaviour checks stay.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND MACHA_SANITIZE MATCHES "address")
+        add_compile_options(
+            "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,MODULE_LIBRARY>:--param=asan-globals=0>")
+    endif()
     message(STATUS "Sanitizers enabled: ${MACHA_SANITIZE}")
 endif()
 

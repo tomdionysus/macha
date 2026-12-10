@@ -101,6 +101,10 @@ link and the plugins `dlopen`, so instrumenting only part of it would leave
 the interposed allocator and the shadow memory disagreeing across that
 boundary.
 
+Under GCC, the plugins' own globals are left out of the address checks: GCC 14's
+`libasan` can crash when a thread starts while a library with checked globals is
+loaded. The plugins' heap, stack and undefined-behaviour checks are unchanged.
+
 ```sh
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DMACHA_WARNINGS_AS_ERRORS=ON -DMACHA_SANITIZE=address,undefined
