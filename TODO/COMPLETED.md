@@ -2,6 +2,11 @@
 
 Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
 
+## 2026-12-10 -- 0.98.0 gate: lint
+
+- Format and SPDX checks green at `6c29da6c` on build-2. The first run, at `e1790057`, found one comment over the
+  column limit in `src/cluster/dannan_bridge.cpp`; only that comment changed, so TSan's result stands.
+
 ## 2026-12-10 -- dannan-libtorrent on GitHub; 2.0.11-1 for amd64
 
 - Public on the maintainer's word, after its files and history were checked; CI on develop and main only.

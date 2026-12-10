@@ -18,7 +18,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
    1. TSan: done, green at `e1790057` (COMPLETED.md). Lint: green at `6c29da6c`, which
-      only wraps a comment lint had found too long. The branch is pushed to both remotes there.
+      only wraps a comment lint had found too long. The branch tip only adds to `LLMS.yaml` after that; pushed to both.
    2. **Next: ASan+UBSan** (`gate.sh asan`, 2 cores on build-1, build-2 or build-5; queued on the claim board; a
       first start on build-5 was stopped within minutes to yield the cores to a priority project), then tidy, fuzz, coverage, package with lintian, one claim each. The bundle on all three is at `6c29da6c`.
       Coverage was 82.8% at 0.95.5.
@@ -33,8 +33,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
-   4. `LLMS.yaml` is done: `cc9131ad` on `feature/stack-0.14`, validated, linked from the README, its path sent to
-      the coordinator and the three answers to the LLMS.yaml session. Keep it in step with what it describes.
+   4. `LLMS.yaml` is on `feature/stack-0.14`, linked from the README, with `project.manifest` (format 0.7.0); it passes
+      the format's checker (`build/llms-venv`, `checker/check.py` in the format's repository). Before the tag: compare
+      the whole file with the tree, set `project.checked_against` to 0.98.0, and look again whether a linked project has
+      published its own file: `manifest` and `provided_by` (Dannan node API, Dagda store API) are left out because
+      none had on 2026-12-10 (404 for Dannan, Dagda, Macha core and Macha client). Dagda's draft calls its interface
+      `Store contract`; take names only from the published file. Its `architectures` gains amd64 when those packages are
+      published.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
       files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
@@ -51,8 +56,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       list by the coordinator's decision; say so in the question. In new plan text use `key.tsv`'s neutral names.
       A local bundle of the old history first, never pushed. Ask the maintainer here before the force push, listing
       refs, tags, releases and pull request refs, with the command to switch the workflows off for the push.
-   6. `LLMS.yaml` read against the final tree, updated and rationalised, validated, committed; the release report says
-      so. Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
+   6. `LLMS.yaml` as in 4, committed; the release report says so. Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
       coordinator their sha256s.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
