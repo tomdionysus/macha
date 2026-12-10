@@ -2,6 +2,27 @@
 
 Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
 
+## 2026-12-10 -- 0.98.0 gate: ASan+UBSan
+
+- In full at `6c29da6c` on build-2: 604 of 605, runtime 32 of 32, torrent 21 of 21; no report about Macha.
+- The failure, `test_ingest_torrent_jobs_visible_and_actionable_from_non_owning_node`, is a race in GCC 14.2's libasan:
+  a starting thread's record and a `dlopen`ed library's list of globals come from one unlocked allocator. Repeated alone
+  it failed on run 7, and the core shows the plugin's list written over the thread's record; with
+  `report_globals=0` it passed 80 of 80. The first crash, in the full run, left no core and is taken as the same.
+- The evidence that it is libasan's. The stopped thread is in `asan_thread_start`, `AsanThread::ThreadStart`,
+  `ThreadRegistry::StartThread` (`sanitizer_thread_registry.cpp:316`, status not `Created`). Its `AsanThreadContext`
+  holds `ListOfGlobals` nodes whose globals are `torrent_disk_io.cpp`'s; only libasan writes either. In GCC 14.2's
+  source, `GetAsanThreadContext` and `RegisterGlobal` both use `GetGlobalLowLevelAllocator()`, which has no lock, under
+  `mu_for_thread_context` and `mu_for_globals`. The core does not catch the other thread in the act: the registration
+  had already returned.
+- The rate before: 1 failure in 7 runs alone, and 1 in the one full run. That is too few for a rate, so the passes
+  alone prove little; what removes the fault is that a plugin no longer registers any globals.
+- A workaround, not a fix of the race, accepted as that by the coordinator: no build checks plugin globals now
+  (`tests/TESTING.md`). It goes when Debian's GCC carries a fix.
+- Worked around at `56c36dfc`: plugins are compiled with `--param=asan-globals=0` (GCC, address only). With the default options
+  the case passes 80 of 80, and the groups that load plugins pass: hydration_catalogue 74, rpc_cluster 43,
+  service_root 14, fuse_subsystem 7, subsystem_supervisor 4.
+
 ## 2026-12-10 -- 0.98.0 gate: lint
 
 - Format and SPDX checks green at `6c29da6c` on build-2. The first run, at `e1790057`, found one comment over the

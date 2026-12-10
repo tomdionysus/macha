@@ -17,19 +17,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. TSan: done, green at `e1790057` (COMPLETED.md). Lint: green at `6c29da6c`, which
-      only wraps a comment lint had found too long. The branch tip only adds to `LLMS.yaml` after that; pushed to both.
-   2. **ASan+UBSan done.** In full at `6c29da6c` on build-2: 604 of 605, 32 of 32, 21 of 21, no report about Macha. The
-      one failure was a race in GCC 14.2's libasan between a starting thread and a plugin's `dlopen`. With the plugins'
-      globals left unregistered (`--param=asan-globals=0` on MODULE targets, GCC with address only) the case passes 80 of
-      80 with the default options, and the five groups that load plugins pass (74, 43, 14, 7 and 4 cases). It is not
-      run in full again. **Tidy runs** on build-5 at `6c29da6c` (claim `tidy`, `logs/tidy.log`); no source file has
-      changed since. Then fuzz, coverage (82.8% at 0.95.5), package with lintian, one claim each, from the refreshed
-      bundle. Every long job is watched with `build/gate-098/watch.sh`, which also ends when its claim is gone: a job
-      without a claim is stopped at once, and resumes from its built objects on the same machine.
-      **LLMS.yaml:** the coordinator's five points are in, except amd64: `architectures`, the environment and the package
-      route say arm64 until an amd64 package of 0.98.0 has been built and passes. Dannan's interface name is added to
-      `provided_by` when Dannan's own file exists.
+   1. Done: TSan at `e1790057`, lint at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
+      `56c36dfc` (COMPLETED.md). The branch is at `ae839144`: after `6c29da6c` only the sanitizer build option, documents
+      and `LLMS.yaml` changed, no source file.
+   2. **Running: tidy** on build-5 (claim `tidy`, `logs/tidy.log`) and **fuzz** on build-2 (claim `fuzz`, one core,
+      `J=1`, `logs/fuzz.log`, then 600 s for each target). Then coverage (82.8% at 0.95.5) and package with lintian, one
+      claim each, from `macha.bundle` as refreshed at `ae839144`. Every long job is watched with
+      `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim is stopped at once, and
+      resumes from its built objects on the same machine. A finding is checked again by its own configuration only.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
@@ -41,12 +36,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded.
-   4. `LLMS.yaml` was compared whole with the tree for 0.98.0 at `0df9dac9` (`project.checked_against`), and passes the
-      format's checker (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare again only
-      what changed since, and look once more for the linked projects' own files: `manifest` and `provided_by` (Dannan
-      node API, Dagda store API) are left out because none is published (404 on 2026-12-10 for Dannan, Dagda, Macha
-      core, Macha client and dannan-libtorrent). Dagda's draft calls its interface `Store contract`; take names only
-      from the published file. Its `architectures` gains amd64 when those packages are published.
+   4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
+      corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
+      (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
+      look again for the linked projects' own files (none published on 2026-12-10), for `manifest` and Dannan's interface
+      name in `provided_by`. **amd64** is not claimed: `architectures`, the environment and the package route gain it when
+      an amd64 package of 0.98.0 has been built and passes. The tag does not wait for it (the coordinator, 2026-12-10).
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
       files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
@@ -133,6 +128,8 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- Plugins register no globals with GCC's ASan (2026-12-10): a workaround for a race in GCC 14's libasan, preferred to
+  `report_globals=0`, which would drop the check everywhere, and to retries. It goes when Debian's GCC has a fix.
 - Found-issue 28 (crossed directory moves) is left to Ath (the maintainer, 2026-12-07), as 26 is: Ath's merged
   engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
 - Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
