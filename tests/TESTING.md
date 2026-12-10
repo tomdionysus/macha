@@ -101,9 +101,14 @@ link and the plugins `dlopen`, so instrumenting only part of it would leave
 the interposed allocator and the shadow memory disagreeing across that
 boundary.
 
-Under GCC, the plugins' own globals are left out of the address checks: GCC 14's
-`libasan` can crash when a thread starts while a library with checked globals is
-loaded. The plugins' heap, stack and undefined-behaviour checks are unchanged.
+**No build checks the plugins' own globals for overflows.** GCC 14's `libasan`
+can crash when a thread starts while a library with checked globals is loaded:
+`GetAsanThreadContext` and `RegisterGlobal` take memory from one unlocked
+allocator, each under a mutex of its own. `CMakeLists.txt` therefore builds the
+plugins with `--param=asan-globals=0` under GCC, and the Clang sanitizer build,
+for the fuzz targets, loads no plugin. Globals in core and the executables are
+checked, and so are the plugins' heap, stack and undefined behaviour. The option
+is a workaround: remove it once Debian's GCC carries a fix.
 
 ```sh
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
