@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# tools/ci.sh on GitHub's runners: format and SPDX checks, the release build
+# with every test binary, clang-tidy, the ASan and UBSan build with the same
+# tests, and the coverage build, its report sent to Codecov. Dannan, Dagda and
+# libtorrent are linked from their packages in the tomcully.com apt repository,
+# which are arm64 only, so the runner is too. A release is gated on the build
+# machines, not here.
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore: ['TODO/**', 'docs/**', '**/*.md']
+
+# A newer push to the same branch cancels the run it makes stale.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DANNAN_VERSION: "0.14.1"
+  DAGDA_VERSION: "0.8.2"
+  LIBTORRENT_VERSION: "2.0.11-1"
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    container:
+      image: debian:trixie
+      # LeakSanitizer needs ptrace to stop the process's threads.
+      options: --cap-add SYS_PTRACE --security-opt seccomp=unconfined
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
+          # The pinned releases exactly: apt would otherwise take the newest.
+          apt-get install -y --no-install-recommends \
+            build-essential cmake pkgconf git \
+            libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
+            fuse3 libfuse3-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            "libdannan-dev=$DANNAN_VERSION" "libdagda-dev=$DAGDA_VERSION" \
+            "dannan-libtorrent2.0-boost1.92-dev=$LIBTORRENT_VERSION" \
+            clang-format-19 clang-tidy-19 lcov python3 \
+            gnupg  # Codecov's uploader verifies its own signature
+
+      # The sanitizer build alone compiles Dannan and Dagda, instrumented: no
+      # sanitizer-built package of either exists. Nothing else links these.
+      - name: Fetch Dannan and Dagda for the sanitizer build
+        run: |
+          git clone --depth 1 --branch "$DANNAN_VERSION" https://github.com/tomdionysus/dannan.git /opt/dannan-src
+          git clone --depth 1 --branch "$DAGDA_VERSION" https://github.com/tomdionysus/dagda.git /opt/dagda-src
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags, for the version string
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build and test
+        env:
+          # The ASan build compiles both again from these, instrumented.
+          MACHA_DANNAN_SRC: /opt/dannan-src
+          MACHA_DAGDA_SRC: /opt/dagda-src
+        run: sh tools/ci.sh --local
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v5
+        with:
+          files: build-coverage/coverage/coverage.info
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

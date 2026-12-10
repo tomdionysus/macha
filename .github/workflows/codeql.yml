@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# CodeQL security analysis of Macha's C++, built as in CI from the packages it
+# links, on the arm64 runner; the tests are not built here.
+name: CodeQL
+
+on:
+  push:
+    branches: [main, develop]
+    paths-ignore: ['TODO/**', 'docs/**', '**/*.md']
+  schedule:
+    - cron: "41 4 * * 1"
+
+# A newer push to the same branch cancels the run it makes stale.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DANNAN_VERSION: "0.14.1"
+  DAGDA_VERSION: "0.8.2"
+  LIBTORRENT_VERSION: "2.0.11-1"
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      security-events: write
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates
+          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
+          apt-get update
+          # The pinned releases exactly: apt would otherwise take the newest.
+          apt-get install -y --no-install-recommends \
+            build-essential cmake pkgconf git \
+            libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
+            fuse3 libfuse3-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            "libdannan-dev=$DANNAN_VERSION" "libdagda-dev=$DAGDA_VERSION" \
+            "dannan-libtorrent2.0-boost1.92-dev=$LIBTORRENT_VERSION"
+
+      - uses: actions/checkout@v4
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp
+          build-mode: manual
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMACHA_BUILD_TESTS=OFF
+          cmake --build build -j "$(nproc)"
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:c-cpp"

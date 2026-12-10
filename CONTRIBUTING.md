@@ -77,7 +77,8 @@ parsers should run its target before submitting.
 and SPDX checks, the default build with every test binary, clang-tidy 19 over
 `src` and `tools` with every warning an error, the ASan and UBSan suites, and
 coverage. Run it before pushing; `--remote HOST` runs it on a Linux host over
-SSH. There is no hosted CI.
+SSH. GitHub Actions runs the same script on its arm64 runner for every push to
+`develop` and `main`, with Dannan, Dagda and libtorrent from their packages.
 
 Changes to cluster, metadata, storage, crypto, transport or MachaDFS semantics need a regression or fault-injection test. Do not weaken the metadata write floor, object integrity, crash durability or foreground I/O behaviour to simplify an error path.
 
