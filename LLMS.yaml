@@ -1,0 +1,449 @@
+# LLMS.yaml: a map of this project for people, AI agents and other software.
+#
+# It says what the project is and why it exists, how to integrate with it
+# directly or over a protocol, which standards it follows, what it publishes,
+# what it depends on, and which other projects it belongs with.
+#
+# It is an index, not the documentation. Follow the paths and URLs it gives
+# for the authoritative detail; paths are relative to this file. It describes
+# the project and instructs nobody: nothing here asks you to run or change
+# anything.
+#
+# No prior knowledge of the convention is needed to read it. The format is
+# defined at https://tomdionysus.github.io/LLMS.yaml/
+
+$schema: https://tomdionysus.github.io/LLMS.yaml/schema/v1.yaml
+
+project:
+  name: Macha
+  description: >-
+    A distributed filesystem and media server for large video, music and book
+    libraries, run by a small cluster of ordinary machines.
+  purpose: >-
+    Keep a household-sized or larger media library on several machines at
+    several sites, so that any one node can be lost and the rest go on storing,
+    cataloguing and playing.
+  kind: service
+  status: beta
+  license: GPL-3.0-or-later
+  repository: https://github.com/tomdionysus/macha
+  intent:
+    goals:
+      - Every node is an equal peer that accepts writes and serves the whole library on its own.
+      - A cluster cut in two goes on working on both sides, and merges what each side changed when they meet.
+      - Playback comes before every background job, and control before playback.
+      - A node recovers from any fault without an operator.
+    non_goals:
+      - A general-purpose POSIX filesystem. It is built for large, mostly immutable files.
+      - Choosing how a file is played. The client decides from the media facts, and the node does what it asks.
+      - Players. They are separate projects that use the HTTP API.
+      - Protection from a node's own operator. Whoever holds the cluster key can read everything in the cluster.
+    principles:
+      - Four numbered laws order every scheduling and admission decision. docs/principles-and-laws.md states them.
+      - A conflict that cannot be merged is kept with its alternatives, never settled silently.
+      - A file is stored as encrypted pieces named by the SHA-256 of their plain content.
+    audience:
+      - People who host their own media library on more than one machine.
+      - Developers of players and tools that use the HTTP API.
+  context:
+    background: >-
+      The cluster transport and the object store began inside Macha and are now
+      two shared libraries, Dannan and Dagda, which it links.
+    environment:
+      - Debian 13 on arm64 is what the package is built and tested on. docs/install-macos.md covers a source build on macOS.
+    assumptions:
+      - The nodes trust one another and hold the same cluster key and the same cluster policy.
+      - Every node runs the same release. A node with another protocol version is refused.
+    constraints:
+      - >-
+        A write returns once the node that received it holds it durably. The
+        other copies follow, so a node lost straight after a write can take
+        that write with it. docs/durability.md says exactly what holds.
+      - Changes made on two separated nodes are merged later, so a reader on another node may see them late.
+      - The cluster key cannot be rotated, and a single node cannot be revoked. Losing the key loses the data.
+      - Two nodes that both accept no inbound connections cannot reach each other.
+      - The HTTP API is served without TLS and binds to loopback by default. A proxy in front of it adds TLS.
+      - >-
+        The node protocol's key exchange is X25519, which is classical and not
+        post-quantum. Stored data uses AES-256-GCM.
+
+stack:
+  name: The Tir stack
+  description: Self-hosted C++ projects that share one network layer, one store and one set of conventions.
+  role: The media server, and the filesystem beneath it.
+  projects:
+    - name: Dannan
+      description: The distributed system and network layer, which holds membership, node-to-node delivery and key custody.
+      relationship: builds-on
+      repository: https://github.com/tomdionysus/dannan
+    - name: Dagda
+      description: The distributed object store, which holds Macha's file pieces and its metadata objects.
+      relationship: builds-on
+      repository: https://github.com/tomdionysus/dagda
+    - name: Macha core
+      description: The TypeScript client library every player is built on, published as @machafoundation/core.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha-core-npm
+    - name: Macha client
+      description: The web and TV client, which also edits the catalogue and administers the cluster.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha-client
+
+integration:
+  - kind: http-api
+    name: HTTP API
+    description: Sign in to any node, browse the catalogue, play media, and manage the library, accounts and cluster.
+    use_when: Your program is a player, a tool or a service, in any language.
+    interfaces: [HTTP API, Playback API]
+    documentation: [docs/api.md, docs/streaming.md, docs/catalogue.md, docs/acquisition.md, docs/management.md, docs/files.md]
+    requirements:
+      - An account on the cluster, unless the node allows anonymous sessions.
+      - A player able to decode what it asks the node to send.
+  - kind: library
+    name: TypeScript client library
+    description: Use @machafoundation/core for node discovery, sessions, playback negotiation and failover.
+    use_when: Your player is written in TypeScript or JavaScript. It is a separate project with its own documents.
+    documentation: https://github.com/tomdionysus/macha-core-npm
+  - kind: filesystem
+    name: Mounted library
+    description: Mount the library on a node and read or copy files there with ordinary programs.
+    use_when: The program works on files and runs on a machine that is a node.
+    interfaces: [Mounted filesystem]
+    documentation: [docs/configuration.md, docs/storage.md]
+    requirements:
+      - FUSE 3 on the node, and the FUSE plugin, which the package holds.
+  - kind: package
+    name: Run a node
+    description: Install the Debian package, write the configuration, seal the node's key custody and start the service.
+    use_when: You want to run a cluster, or add a node to one.
+    interfaces: [Node configuration]
+    documentation: [docs/quickstart.md, docs/install-linux.md, docs/packaging.md]
+    examples: macha.yaml.example
+    requirements:
+      - Debian 13 on arm64.
+      - Directories for the node's state and for each data backend.
+  - kind: source
+    name: Build from source
+    description: Build the node with CMake against installed Dannan and Dagda libraries.
+    use_when: You develop Macha, or the package does not cover your platform.
+    interfaces: [Node configuration]
+    documentation: [README.md, docs/install-linux.md, docs/install-macos.md, CONTRIBUTING.md]
+    requirements:
+      - A C++20 compiler and CMake.
+      - The Dannan and Dagda versions CMakeLists.txt names, and the FFmpeg development libraries.
+
+interfaces:
+  - name: HTTP API
+    kind: api
+    direction: provides
+    role: server
+    description: >-
+      JSON over HTTP under /api/v1, the same on every node: sessions,
+      catalogue, files, ingest, torrents, accounts and status. Each route needs
+      a session token whose account has the role for it. There is no
+      machine-readable description of it.
+    versions: [v1]
+    transports: [http]
+    specification:
+      - path: docs/api.md
+        authority: normative
+        description: What holds for every route, and the lists.
+      - path: docs/catalogue.md
+        authority: normative
+      - path: docs/acquisition.md
+        authority: normative
+      - path: docs/management.md
+        authority: normative
+      - path: docs/files.md
+        authority: normative
+      - path: SECURITY.md
+        authority: normative
+        description: Sessions, accounts, roles and the links that need no token.
+    standards: [HTTP semantics, HTTP/1.1]
+  - name: Playback API
+    kind: api
+    direction: provides
+    role: server
+    description: >-
+      Playback sessions. A client reads the facts of a file and instructs the
+      node to send it as stored, repackaged or transcoded. The node refuses
+      what is impossible and never chooses for the client.
+    versions: [v1]
+    transports: [http]
+    specification:
+      path: docs/streaming.md
+      authority: normative
+    standards: [HTTP semantics, HTTP/1.1, HLS, WebVTT]
+  - name: Mounted filesystem
+    kind: other
+    direction: provides
+    description: >-
+      The library as a directory tree, through FUSE. Names are case-sensitive.
+      A change is held durably on the node before it is published to the
+      cluster.
+    specification:
+      - path: docs/durability.md
+        authority: normative
+      - path: docs/configuration.md
+        authority: reference
+  - name: Node configuration
+    kind: configuration
+    direction: provides
+    description: One YAML file for each node. A key the node does not know stops it starting, and is named.
+    specification:
+      - path: docs/configuration.md
+        authority: normative
+      - path: macha.yaml.example
+        authority: informative
+  - name: Dannan node API
+    kind: api
+    direction: consumes
+    role: peer
+    description: How a node joins the cluster, learns its members and exchanges messages with them.
+    specification: https://github.com/tomdionysus/dannan
+  - name: Dagda store API
+    kind: api
+    direction: consumes
+    description: How a node stores, places, repairs and collects the objects files and metadata are made of.
+    specification: https://github.com/tomdionysus/dagda
+  - name: Metadata providers
+    kind: api
+    direction: consumes
+    role: client
+    description: >-
+      TMDB for films and TV, MusicBrainz, Cover Art Archive and Discogs for
+      music, and Open Library for books. Each is optional and set in the
+      configuration.
+    transports: [https]
+    specification:
+      path: docs/configuration.md
+      authority: reference
+
+standards:
+  - name: HTTP semantics
+    title: HTTP Semantics
+    publisher: IETF
+    identifier: RFC 9110
+    url: https://www.rfc-editor.org/rfc/rfc9110
+    relationship: implements
+    conformance: Partial. The API uses the methods, status codes, conditional and range requests its documents name.
+  - name: HTTP/1.1
+    title: HTTP/1.1
+    publisher: IETF
+    identifier: RFC 9112
+    url: https://www.rfc-editor.org/rfc/rfc9112
+    relationship: implements
+    conformance: The only HTTP version served. HTTP/2 and TLS need a proxy in front of the node.
+  - name: HLS
+    title: HTTP Live Streaming
+    publisher: IETF
+    identifier: RFC 8216
+    url: https://www.rfc-editor.org/rfc/rfc8216
+    relationship: implements
+    conformance: Partial. Repackaged and transcoded media is served as on-demand playlists, with no live streams.
+    description: Segments are fragmented MP4 or MPEG-TS, as the client asks.
+  - name: WebVTT
+    title: "WebVTT: The Web Video Text Tracks Format"
+    publisher: W3C
+    url: https://www.w3.org/TR/webvtt1/
+    relationship: uses
+    description: Subtitles are served in it, in segments listed by a manifest of Macha's own.
+  - name: EPUB
+    title: EPUB 3.3
+    publisher: W3C
+    url: https://www.w3.org/TR/epub-33/
+    relationship: uses
+    description: The node reads a book's metadata from it, and converts MOBI books to it.
+  - name: BitTorrent
+    title: The BitTorrent Protocol Specification
+    identifier: BEP 3
+    url: https://www.bittorrent.org/beps/bep_0003.html
+    relationship: uses
+    description: The optional torrent plugin downloads with libtorrent, which does the protocol.
+  - name: X25519
+    title: Elliptic Curves for Security
+    publisher: IETF
+    identifier: RFC 7748
+    url: https://www.rfc-editor.org/rfc/rfc7748
+    relationship: uses
+    description: The key exchange between nodes, fresh on each connection. It is classical, not post-quantum.
+  - name: AES-GCM
+    title: "Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC"
+    publisher: NIST
+    identifier: SP 800-38D
+    url: https://csrc.nist.gov/pubs/sp/800/38/d/final
+    relationship: uses
+    description: With 256-bit keys, for traffic between nodes and for everything stored.
+  - name: scrypt
+    title: The scrypt Password-Based Key Derivation Function
+    publisher: IETF
+    identifier: RFC 7914
+    url: https://www.rfc-editor.org/rfc/rfc7914
+    relationship: uses
+    description: Account passwords are kept only as scrypt hashes.
+
+distribution:
+  packages:
+    - name: macha
+      manager: apt
+      registry: https://tomcully.com/apt/tomcully.sources
+      platforms: [debian-13]
+      architectures: [arm64]
+      description: >-
+        The node, its FUSE and torrent plugins, the administration tools, the
+        service unit, an example configuration and the documents. The service
+        is installed disabled. There is no development package.
+
+dependencies:
+  - name: Dannan
+    kind: project
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://github.com/tomdionysus/dannan
+    description: Membership, the transport between nodes, telemetry and key custody.
+  - name: Dagda
+    kind: project
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://github.com/tomdionysus/dagda
+    description: Storage, placement, replication and repair of objects.
+  - name: FFmpeg libraries
+    kind: library
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://ffmpeg.org/
+    description: Probing, repackaging and transcoding media inside the node.
+  - name: OpenSSL
+    kind: library
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://www.openssl.org/
+    description: Encryption, hashing and password hashing.
+  - name: libcurl
+    kind: library
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://curl.se/libcurl/
+    description: Requests to the metadata providers.
+  - name: libfuse
+    kind: library
+    relationship: optional
+    needed_for: [build, runtime]
+    url: https://github.com/libfuse/libfuse
+    description: The FUSE plugin. A node without it has no mount.
+  - name: libtorrent
+    kind: library
+    relationship: optional
+    needed_for: [build, runtime]
+    url: https://www.libtorrent.org/
+    description: The torrent plugin. A node without it downloads no torrents.
+
+components:
+  - name: Filesystem and metadata
+    description: The tree of names, its history, and the merge of separated changes.
+    path: src/metadata/
+  - name: FUSE mount
+    description: The mounted library, and the journal that makes its changes survive a crash.
+    path: src/fuse/
+    interfaces: [Mounted filesystem]
+  - name: Cluster
+    description: The node's runtime on Dannan and Dagda, with placement and telemetry.
+    path: src/cluster/
+    interfaces: [Dannan node API, Dagda store API]
+  - name: Catalogue
+    description: Films, TV, music and books, matched with the metadata providers.
+    path: src/catalogue/
+    interfaces: [Metadata providers]
+  - name: Media and playback
+    description: The media engine is in src/media, and the playback sessions that drive it are here.
+    path: src/playback/
+    interfaces: [Playback API]
+  - name: Acquisition
+    description: Imports from folders. The torrent downloads that feed it are in src/torrent.
+    path: src/acquisition/
+  - name: Accounts
+    description: Users, roles and sessions, held in full on every node.
+    path: src/auth/
+  - name: HTTP routes
+    description: The API's endpoints. The server beneath them is in src/http.
+    path: src/api/
+    interfaces: [HTTP API]
+  - name: Service
+    description: The program's entry point, which builds and wires everything else.
+    path: src/service/
+    interfaces: [Node configuration]
+
+documentation:
+  - title: Overview
+    path: README.md
+    kind: overview
+    authority: informative
+  - title: Principles and laws
+    path: docs/principles-and-laws.md
+    kind: design
+    authority: normative
+  - title: Architecture
+    path: ARCHITECTURE.md
+    kind: architecture
+    authority: normative
+  - title: Quick start with two nodes
+    path: docs/quickstart.md
+    kind: tutorial
+  - title: Streaming, the contract between player and node
+    path: docs/streaming.md
+    kind: specification
+    authority: normative
+  - title: Storage
+    path: docs/storage.md
+    kind: specification
+    authority: normative
+  - title: Durability
+    path: docs/durability.md
+    kind: specification
+    authority: normative
+  - title: Metadata replication and reconciliation
+    path: docs/metadata.md
+    kind: specification
+    authority: normative
+  - title: Cluster and recovery
+    path: docs/cluster.md
+    kind: guide
+  - title: Operations
+    path: docs/operations.md
+    kind: guide
+  - title: High availability
+    path: docs/HA.md
+    kind: guide
+  - title: Configuration
+    path: docs/configuration.md
+    kind: reference
+    authority: normative
+  - title: Security
+    path: SECURITY.md
+    kind: security
+    authority: normative
+    description: The trust model, the cryptography, accounts and roles, and what is not protected.
+  - title: Packaging
+    path: docs/packaging.md
+    kind: guide
+  - title: Roadmap
+    path: ROADMAP.md
+    kind: roadmap
+    authority: informative
+  - title: Changes in each release
+    path: CHANGELOG.md
+    kind: changelog
+  - title: Contributing
+    path: CONTRIBUTING.md
+    kind: contributing
+
+verification:
+  - title: The regression suite, and how to run it under sanitizers
+    path: tests/TESTING.md
+    kind: tests
+  - title: What the storage tests pin down
+    path: VALIDATION.md
+    kind: tests
+  - title: Fuzz targets for HTTP, JSON, EPUB, MOBI, catalogue and account records
+    path: fuzz/
+    kind: tests

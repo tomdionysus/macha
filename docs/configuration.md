@@ -772,6 +772,9 @@ catalogue:
         musicbrainz:
           enabled: true
           contact: https://example.invalid/macha
+        discogs:
+          enabled: true
+          token_file: /etc/macha-discogs.token
       books:
         roots: [/Books]
         openlibrary:
@@ -779,6 +782,10 @@ catalogue:
           contact: https://example.invalid/macha
           cover_size: L
 ```
+
+Discogs is a second source for music, after MusicBrainz. It is off unless
+`discogs.enabled` is set, and asks nothing without a token in
+`discogs.token_file`. Requests to it are at least one second apart.
 
 The `books` provider runs when `books.enabled` is set (below) and its own
 block does not say `enabled: false`; it never runs without it. Make the root

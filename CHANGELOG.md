@@ -7,6 +7,8 @@
 - The BitTorrent plugin links the stack's libtorrent 2.0.11 on Boost 1.92.0, `dannan-libtorrent2.0-boost1.92`,
   under `/opt/dannan/libtorrent-2.0.11-boost1.92`, in place of Debian's `libtorrent-rasterbar2.0t64`: libtorrent's
   API carries Boost.Asio types, so it must share Dannan's Boost. Debian's package may stay installed beside it.
+- `LLMS.yaml` in the repository's root is a map of the project for people and AI agents. The configuration document
+  now covers the Discogs music provider.
 - From the store: a write that leaves a replica without its copy, DATA or CONTROL, is owed and paid when that node
   returns. A split no longer holds a commit, a survey or a stop on a peer that never answers. A bulk transfer no
   longer drops a node's control session. Small kept read buffers hold their size, not a 16 MiB extent.

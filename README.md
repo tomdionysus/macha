@@ -184,6 +184,10 @@ start the service ([Linux](docs/install-linux.md) has the details). Uninstall
 | [Validation](VALIDATION.md) | [Contributing](CONTRIBUTING.md) |
 | [Code of conduct](CODE_OF_CONDUCT.md) | |
 
+[`LLMS.yaml`](LLMS.yaml) describes this project for people and for AI agents:
+what it is, how to integrate with it, the standards it follows and where the
+documentation is.
+
 Developed with substantial use of AI-assisted implementation. If this troubles you
 greatly, there are [many alternatives](https://pinggy.io/blog/best_self_hosted_media_servers).
 
