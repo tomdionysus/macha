@@ -263,8 +263,13 @@ Its files and history were checked first and four private names folded out; the 
     under the reused numbers, which are safe on the peers. An edit loses to the other side's (`:146-155`), no conflict
     recorded. Neither path logs.
   - *FUSE batch numbers*: a second counter a new author does not cure. The origin comes from the node, and the next number is
-    worked out only at start (`fuse_frontend.cpp:5116`). Once the peers' head arrives, a batch of two or more operations
-    at or below its clock is taken as already published (`:3347`) and never applied.
+    worked out only at start (`fuse_frontend.cpp:5116`), from this node's own head alone: `wait_for_initial_namespace`
+    (`:4807`) returns the first valid local record and asks no peer (read again 2026-12-11, Dagda's question). Once the
+    peers' head arrives, anything at or below its clock is taken as already published (`:3347`) and never applied,
+    **a single operation too**, as `identity_batch` starts true for every batch (the comments at `:3339` and `:3360` say
+    otherwise). Waiting for peers at start is no cure: an absent node may never return. Raising the number when a later
+    view shows a higher clock must also renumber what is journalled and unpublished, or such a node takes a new origin.
+    Dagda 0.8.6 may tell the host that its node was restored (planned, not accepted).
   - *User records* count versions (`auth/users.cpp:432`): an edit made before the sync loses to a higher version (`:110`).
   - *Not affected*: file ids are random 128-bit (`metadata.cpp:130`); FUSE inode numbers stay on the node and are not in
     the metadata. Not checked: an old copy's unfinished FUSE operations being replayed, and the retention ledgers.
