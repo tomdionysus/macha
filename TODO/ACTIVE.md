@@ -382,7 +382,7 @@ Its files and history were checked first and four private names folded out; the 
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). Its notes are read
       (`build/wt-085/CHANGELOG.md` in Dagda's tree, `a6081514`): the open is refused, naming the path, the offset and the
-      system's error, the file is unchanged, and the next open finds everything. **Written 2026-12-11, not committed, not run:** case `unread` of `tools/refusal-test.py`, stage 5. One start
+      system's error, the file is unchanged, and the next open finds everything. **Committed at `9482dcee`, not run yet:** case `unread` of `tools/refusal-test.py`, stage 5. One start
       is made with a library loaded before the C library that fails `pread` on the claims journal from its middle on (the
       library itself tried on build-5: it fails those reads and no other file's). It fails on 0.8.2 by design, which cuts.
       The install document stays strict

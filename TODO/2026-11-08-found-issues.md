@@ -291,7 +291,7 @@ Ordered by what they cost a user.
     `heads_revision()`, but it moves on every call to `accept_commit`, changed or not, so used as it is it would rebuild
     the inventory for nothing; the number must move only with the set, and the inventory must carry the one read before
     its walk. On Dagda 0.8.2 a mend closes the gate only between steps; its full effect needs 0.8.5.
-    **Mend written for 0.98.0** (2026-12-11, not yet committed): the number moves once per change of the set; the inventory and
+    **Mend written for 0.98.0** (2026-12-11, `719f2595`, green): the number moves once per change of the set; the inventory and
     the index carry the one read before the walk; a node that is behind answers one more than its own as known.
     Not covered, and not new: with one usable head the release gate is open while the objects of a head set aside or not
     readable are protected by their claims and the grace alone.
