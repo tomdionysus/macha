@@ -80,7 +80,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - With several heads S is stamped as well: both of Dagda's gates want the sole head (`release_view`), so they are shut then, and S moves when the set shrinks to one.
   - Condition 5, by reading: each commit already costs one rebuild today; S moves once per commit too, and once more for each
     sibling or merge. A case counts it.
-  - Red tests to write first: in `test_storage_metadata.cpp` (a sibling at the same generation moves it; a head replaced while
+  - Red tests, written and not run yet (kept as they stood in `build/gate-098/red-tests/`, to run on the old source once
+    `beside.sh` ends): in `test_storage_metadata.cpp` (a sibling at the same generation moves it; a head replaced while
     the highest generation stands; the same head again, and one with more witnesses, move nothing; a flag set and lifted moves
     it, a repeated failure does not); in `test_rpc_cluster.cpp` or `test_namespace_service.cpp`, with a `MachaReachability` of
     the test's own over a `Service`: number and inventory move with a sibling, a node that is behind is told so, and the count
