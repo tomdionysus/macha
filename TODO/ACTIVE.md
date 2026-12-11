@@ -23,26 +23,24 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     written in `../macha-stack` (uncommitted): the destructor waits for every running put and launches none; the executor
     counts a put inside its task. **Red is shown** (build-5, the old destructor, `build/gate-098/put-red.sh`): the new case
     `test_a_failed_writer_leaves_no_put_running` failed 5 of 5, four at `puts.active == 0`, the third run without a
-    `REQUIRE` line (its log `put-red.3` is not explained yet). The green run is owed. **build-5's tree holds the old
-    destructor now: sync the source again before building.**
+    `REQUIRE` line (its log `put-red.3` is not explained yet). The green run
+    (`build/gate-098/put-green.sh`, logs `put-green.*` on build-5) started at 12:55Z under the claim `writer`. Then red once
+    for the silent-peer case, with the cancel taken out of the destructor, and the whole suite.
     The coordinator takes the mend into 0.98.0 (2026-12-11) on these conditions, with what reading has shown so far:
-    1. *The wait must end; name the deadline; hold no lock a put needs; a case with a put that never gets an answer.* Only
-       the FUSE publication (`open_publication`) has puts in the background; ingest's writer puts on its own thread. A put's
-       task takes neither the handle's `m_` nor `open_writes_mutex_`. On a stop, `request_io_cancellation` ends the wait for
-       peers within 20 ms. Otherwise a wait for peers ends by `fuse.publication_no_progress_deadline`, **but the counter
-       that re-arms it is the whole file system's, so it is no fixed bound**; behind it stands the call's own
-       no-progress watch, and `call_deadline::object_transfer` (30 min) at the latest. The local admission has no deadline
-       of the caller's (it ends on stop or cancel), nor has the disk write. Puts still queued are waited for as well.
-       Likely answer: the handle gives up its own puts when it goes (a queued one ends at once, a running one sees a
-       cancel). `WriteOptions.cancelled` is one flag, today the file system's. Not designed or written yet.
-    2. *No handle alive when the store stops.* `Service::stop` stops the services (FUSE and its workers joined) before
-       `store_node_->stop()`. **Open:** `Inode::data_publication` holds the writer, so a publication cut short by the
-       stop may keep its handle until the frontend is destroyed. Read `fuse_frontend.cpp` around 4097-4260 (who resets it
-       after an error) and `subsystem_supervisor.cpp` 250-267 (is the instance destroyed at the stop, or later). If one
-       can survive, the frontend's `stop()` drops it after joining its workers.
-    3. *The same pattern elsewhere, by search; tell the coordinator before mending.* Clean: hydration (`hydration.cpp`
-       875 waits for all), ingest, `commit_call`. Still to read: `metadata_manager.cpp` 691 and 1350 (calls in flight in a
-       vector), `fuse_frontend.hpp` 661, `media_catalogue` and the HTTP side.
+    1. *The wait must end; name the deadline; hold no lock a put needs; a case with a put that never gets an answer.*
+       **Written 2026-12-11.** Waiting alone had no fixed bound: `fuse.publication_no_progress_deadline` is re-armed by the
+       whole file system's counter. So each background put now has a cancel of its own (`PendingExtent::cancelled`), which
+       the destructor sets before it waits: a queued put never starts, a running one stops waiting for peers within 20 ms
+       (Dagda's poll) and for admission, and what is left is the local disk's write of one extent. The mount's cancel sets
+       each running put's flag too (`put_cancels_`), and a remount's reset still lets the same handles go on. The puts need
+       neither `m_` nor `open_writes_mutex_`. New case: `test_an_abandoned_writer_does_not_wait_for_a_silent_peer`.
+    2. *No handle alive when the store stops.* **Met, by reading, no change:** `SubsystemSupervisor::stop` joins the
+       subsystem's thread, which stops **and destroys** the frontend, its inodes and their `data_publication` first
+       (`subsystem_supervisor.cpp` 245-259); ingest is stopped in `NodeServices::stop` too. `Service::stop` calls
+       `store_node_->stop()` only after that.
+    3. *The same pattern elsewhere, by search (every future, async call and detached thread in `src/`).* Clean: hydration
+       (waits for all), ingest, `commit_call`, `metadata_manager.cpp` 691 and 1350 (an abandoned RPC owns its promise and
+       its payload). To finish: the two detached threads in `playback.cpp` (3431, 3789).
     Then 40 runs alone without a failure, and the new cases under ASan and TSan with the rest.
   - **Case 2, `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **The setup's
     edit in `../macha-stack` is not to be committed before the coordinator's question is answered:** when a claim is
