@@ -65,7 +65,10 @@ jobs:
             done
             [ -n "$best" ] || { echo "no amd64 release of $package fits debian/control" >&2; exit 1; }
             echo "$package $best"
-            set -- "$@" "$package=$best"
+            # With the packages it needs at one exact version: its library.
+            set -- "$@" "$package=$best" $(apt-cache show "$package=$best" |
+              sed -n 's/^Depends: //p' | tr ',' '\n' |
+              sed -nE 's/^ *([^ ]+) \(= ([^)]+)\)$/\1=\2/p')
           done
           [ $# -eq 0 ] || apt-get install -y --no-install-recommends "$@"
           apt-get build-dep -y ./

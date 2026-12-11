@@ -41,7 +41,11 @@ jobs:
           apt-get install -y --no-install-recommends curl ca-certificates
           curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
           apt-get update
-          # The pinned releases exactly: apt would otherwise take the newest.
+          # The pinned releases exactly, the libraries with the -dev packages: apt would
+          # otherwise take the newest.
+          printf 'Package: %s\nPin: version %s\nPin-Priority: 1001\n\n' \
+            'libdannan*' "$DANNAN_VERSION" 'libdagda*' "$DAGDA_VERSION" \
+            'dannan-libtorrent2.0-boost1.92*' "$LIBTORRENT_VERSION" >/etc/apt/preferences.d/stack
           apt-get install -y --no-install-recommends \
             build-essential cmake pkgconf git \
             libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
