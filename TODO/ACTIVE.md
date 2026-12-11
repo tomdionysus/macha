@@ -21,7 +21,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    1. Done (COMPLETED.md): coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint, tidy, fuzz and ASan+UBSan at
       `6c29da6c`, the last one's finding fixed in the build at `56c36dfc`. After `6c29da6c`
       only the sanitizer build option, the lintian override, documents, `LLMS.yaml`, the two container tests and the two
-      lint scripts changed, no source file (branch at `691da1b6`).
+      lint scripts changed, no source file (branch at `feature/stack-0.14`'s head).
    2. **Package, and what is next.** `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
       The package step passed at `afe8a930` in a clean `debian:trixie` container (COMPLETED.md); the deb is in
@@ -274,11 +274,16 @@ Its files and history were checked first and four private names folded out; the 
       refused node reached both peers. 0.97.2 then served under its own id, and wrote with one peer stopped.
     - *Journal refusal:* 0.98.0 refused the unreadable frame by name and offset, "nothing was changed". The store after it
       has all 88 complete records the same; only the 60 bytes of the planted torn tail went. The script counted the pack's
-      new size as damage. **Second run started 03:50Z from `082378fc`**, which
-      skips the pack's size line and leaves the size to the byte check. Left to see: 0.97.2 starting after it, and the
-      kill -9 case.
+      new size as damage. 
+    - **Second run (`082378fc`, `logs/refusal-run2.log`, node logs in `refusal-082378fc/`): early and journal passed whole**,
+      0.97.2 serving again after both with nothing lost. *kill -9* (80 ms after the start, before DATA had recovered): the
+      store was the same but for the planted tail; stopped by a yield to Dannan before 0.97.2 had started after it.
+    - Its node logs showed two standing conflicts (`/meanwhile-early/001.bin`, `004.bin`): the script's doing. It changed
+      the same old files through two nodes with no wait between, and Macha recorded that rightly. Both scripts now let the
+      nodes agree first (`76e2e4b1` and the commit after it). The passed upgrade run had the same step, its node logs are
+      gone, and its files were right.
     - `691da1b6` is stricter, on the coordinator's word: it accepts only the planted 60 bytes cut at the pack's own end
-      before they were added, and no change to the claims journal. **The next run uses it, not `082378fc`.**
+      before they were added, and no change to the claims journal. **The next run uses the branch's head.**
     - 0.12.4's dannan-tools reads custody made by 0.14.1 (shown). The other direction is the upgrade run's on 0.8.5.
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). To write once 0.8.5's source is read. Until the journal and kill -9 cases have passed, the
