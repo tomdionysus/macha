@@ -580,19 +580,34 @@ its root; `--objects` names the control object store so the tree
 can be walked, the delta chain actually replayed (naming the first frame that
 diverges), and a stat timed against it.
 
-## Restoring a node's state from a copy
+## Starting a node from a copy of its store
 
-A node authors its metadata mutations under an author id and a sequence kept
-in `<state_path>/metadata/author.meta`, and no sequence may be used twice.
-After restoring a node's state from a backup, delete `metadata/author.meta`
-before starting it: a node that has authored before then takes a new
-author id and starts again at 1, logged as `metadata author record missing;
-authoring as a new author`.
+**While other nodes of the cluster are alive, do not start a node from a copy of its store.** A disk or virtual machine
+snapshot put back counts as a copy. The node can reuse numbers its peers have already seen from it, and the merge then
+takes files for deleted: new files and directories can vanish from every node, including ones that were safe on the
+peers, with nothing in the log. An ordinary restart or upgrade does not do this.
 
-A node also takes a new author id by itself, logged as `metadata author chain
-cannot be continued (...); authoring as a new author`, when the head it is
-about to extend lacks a mutation it had accepted or its head set was replaced
-by a recovery from the cache seed.
+- **One node lost.** It can join again as a new node, with an empty state directory and empty DATA. The test
+  `rpc_cluster/test_replacement_node_recovers_namespace_and_replication` shows one directory and one file coming back in
+  full that way, with two nodes and two copies. No test shows that everything does (accounts, the catalogue and artwork
+  are not checked), so this is not yet recommended as a complete restore.
+- **Every node lost, and all the copies were taken with the whole cluster stopped.** Start every node from its own copy,
+  all of them and none empty. No peer has then seen newer numbers, and every object is where it was. Untested.
+- **Every node lost, and the copies were taken at different times or while the cluster ran.** There is no recommended
+  way. Keep every copy untouched, start no node, and ask. Starting the newest copy and letting the others join empty
+  loses whatever only the other nodes held.
+- **Last resort, with other nodes alive.** Untested. Stop all writes to the node from outside first: no mount, no
+  users, no imports. Mark its metadata author as broken before the first start:
+  ```bash
+  sudo touch /var/lib/macha/metadata/author-chain-broken
+  ```
+  Start it, wait until it has caught up with its peers, and restart it once more before allowing any write. The marker
+  alone is not enough: the mount numbers its batches separately, and works out the next number only at start.
+
+The marker makes the node take a new author id and start again at 1, as it must, since no sequence of an author may be
+used twice. It logs `metadata author chain cannot be continued (...); authoring as a new author`. A node also does this
+by itself when the head it is about to extend lacks a mutation it had accepted, or when its head set was replaced by a
+recovery from the cache seed; it cannot yet tell by itself that its whole state is an older copy.
 
 ## Inspecting a replica's heads offline
 

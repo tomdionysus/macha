@@ -16,8 +16,19 @@
   is unchanged. Status gains `dagda.gc.register_spaces`.
 - Playback: requests that join a failed session creation share nothing with the request that made it. Answers are
   unchanged.
-- Downgrade: Dagda 0.8 writes CONTROL debts that an older store refuses. Before going back to 0.97, let a node's
-  debts be paid (Dagda's `control_owed_count` reaches 0).
+- Downgrade: in the upgrade test 0.97.2 opened and served stores that 0.98.0 had written, one node at a time and then
+  all three, and no file was lost. It ignores the copies 0.98.0 still owes an absent node and leaves their record as it
+  is: they are not made until the node runs 0.98.0 again. Never go back on a store 0.98.0 refused to open: see
+  "Upgrading a node" in `docs/packaging.md`.
+- `tools/upgrade-test.py` upgrades a three-node cluster from the released package to the new one and takes it back,
+  comparing every file. It runs before a release is tagged.
+- Known limit, in 0.97 as well: while other nodes of the cluster are alive, do not start a node from a copy of its
+  store; a disk or virtual machine snapshot put back counts as a copy. Files can vanish from every node, including ones
+  that were safe on the others, with nothing in the log. An ordinary restart or upgrade is not affected.
+  `docs/operations.md`, "Starting a node from a copy of its store", says what to do instead and what is untested.
+- Known limit, in 0.97 as well: the collector removes at most 64 DATA objects at a time, and on an idle cluster starts
+  the next 64 only when something else happens, such as a write. Space from deleted files can stay used for as long as
+  the cluster is idle, with no fixed limit. No wanted file is affected.
 - Dannan 0.13.0 stopped adjusting two node settings, so Macha now does it: a founding node nobody can dial is still
   refused at start-up, and a peer is still forgotten no sooner than twice `dead_after`, whatever
   `maintenance.garbage_grace` says.

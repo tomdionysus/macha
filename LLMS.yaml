@@ -469,6 +469,7 @@ documentation:
   - title: Packaging
     path: docs/packaging.md
     kind: guide
+    description: Installing and upgrading a node, building the package, and the upgrade test run before a release.
   - title: Roadmap
     path: ROADMAP.md
     kind: roadmap

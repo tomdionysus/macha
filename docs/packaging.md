@@ -41,6 +41,33 @@ custody ([Install on Linux](install-linux.md)). Then `sudo systemctl enable --no
 The web client is served from `/usr/share/macha/dashboard` when `web.root` is not set and that
 directory exists; the client's own package puts it there.
 
+## Upgrading a node
+
+One node at a time. Do not script a way back: whether one is safe depends on why the upgrade stopped.
+
+1. `sudo apt-get install --download-only macha`, then `sudo systemctl stop macha`.
+2. Copy the whole state directory (`state_path`, `/var/lib/macha`), `retention/` included, while the service is
+   stopped. If `storage.metadata.path` lies outside it, copy and check that directory in the same way.
+   `sudo du -sh /var/lib/macha` says how much space the copy needs. It holds the node's keys: keep it as private as the
+   original.
+   ```bash
+   sudo cp -a /var/lib/macha /path/with/space/macha-state
+   sudo sh -c 'cd /var/lib/macha && find . -type f -printf "%s %p\n" | sort' > before.sizes
+   sudo sh -c 'cd /path/with/space/macha-state && find . -type f -printf "%s %p\n" | sort' | diff before.sizes -
+   sudo sh -c 'cd /var/lib/macha && find . -type f -print0 | sort -z | xargs -0 sha256sum' > before.sha256
+   sudo sh -c 'cd /path/with/space/macha-state && sha256sum --quiet -c -' < before.sha256
+   ```
+   The copy is good when neither `diff` nor `sha256sum` prints anything. Do not go on otherwise.
+3. `sudo apt install macha`, then `sudo systemctl start macha`. Wait for `"status":"ok"` before the next node.
+
+If the new version refuses the store (its log says a journal `holds a frame at offset N this version cannot
+read`), run `sudo systemctl stop macha` at once, and keep the state directory and its journal as they are. The
+service does not stop by itself: it stays in the cluster, answers status and sign-ins, and still takes account
+changes. **Do not start an older version on it:** an older one may cut the journal at that frame, lose every claim after it, and
+then collect what those claims kept. Do not put the copy back while other nodes of the cluster are alive, as
+[Starting a node from a copy of its store](operations.md#starting-a-node-from-a-copy-of-its-store) explains: leave the
+node stopped, and ask before going further.
+
 ## Moving a node from a tarball install
 
 A node installed before the package keeps its configuration in `/etc/macha/macha.yaml` and runs as
@@ -76,6 +103,9 @@ tools/build-deb.sh
 lintian build-deb/*.changes
 ```
 
+Build a release in a clean `debian:trixie` container. On Raspberry Pi OS the package would depend on Raspberry
+Pi's own ffmpeg, whose versions Debian never reaches, and could not be installed on Debian.
+
 The version comes from `git describe`: the tag `0.97.0` gives `0.97.0`; a build three commits later
 `0.97.0+git3.gabc1234`. A tag must match `project(macha VERSION ...)` in `CMakeLists.txt`. The tests
 are not run by the package build (`nocheck` by default): they run at the release gate on the build
@@ -84,3 +114,23 @@ machines, under sanitizers too.
 The amd64 packages are built on GitHub's x86-64 runner by the `deb` workflow
 (`.github/workflows/deb.yml`), started by hand with the version. It builds that release's tag, runs the
 tests and lintian, and keeps the packages as the run's artifact.
+
+### The upgrade test
+
+`tools/upgrade-test.py` runs before a release is tagged. It starts three nodes in Docker containers from
+the last released package, upgrades them one at a time to the new package while files change, and takes
+them back again. It removes every store it made. The package it installs is the very file that is published:
+it prints that file's SHA-256. Name the stack's packages that are not in the apt repository yet with `--new-libs`.
+
+```bash
+tools/upgrade-test.py --old 0.97.2 --old-libs "dannan-tools=0.12.4" \
+    --new build-deb/macha_0.98.0_arm64.deb --cpu 3
+```
+
+Garbage collection is on, with a grace of a minute. After each stage every file is compared with its
+SHA-256, and at the stages' ends each node reads all of them with its peers stopped and its cache emptied.
+While it waits for the collector it writes and removes a small file at each look, because a sweep takes 64
+objects and on a quiet cluster the next begins only at another event: a pass does not show that the collector
+finishes by itself. Every start fails the test if the node cut its claims journal or changed its key custody
+file. The last stage goes back to the old release with a node missing. On a failure each node's log is left
+in the current directory. It needs Docker, `/dev/fuse` and the apt source the packages come from.
