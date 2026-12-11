@@ -302,6 +302,9 @@ Its files and history were checked first and four private names folded out; the 
     - **To add for that run, a refusal on the second node** (the coordinator, 2026-12-11): the first already on 0.98.0, the
       third on 0.97.2; 0.97.2 starts again between them; the same checks, conflicts included. The third node may be left to
       reading if I can say why it differs in nothing.
+      *Design:* after the three cases n1 is upgraded for good, then case `second` is the journal case on n2 with peers n1
+      (0.98.0) and n3 (0.97.2). The third node adds nothing: in every case n3 is stopped for the `pair` rounds, so n2 on
+      0.97.2 already runs and takes writes with 0.98.0 as its only peer, which is all a refusal on n3 would be.
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). To write once 0.8.5's source is read. The install document stays strict
       until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
