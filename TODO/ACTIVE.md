@@ -26,8 +26,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       **Package must be built again, in a clean Debian container.** The one of `42364814` was built on the Pi against
       Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
       container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
-      otherwise; running at `afe8a930` (which allows lintian's RUNPATH finding by name) on build-2 since 01:39Z (claim
-      `package`, one core, until 02:38Z; `logs/package.log`); it has not passed yet.
+      otherwise; **running at `afe8a930` (which allows lintian's RUNPATH finding by name) on build-3 since
+      02:03Z** (claim `package`, one core, until 02:57Z, as another session has that machine from 03:00Z;
+      `logs/package.log` in `/home/maintainer/gate-098` there). It was stopped twice on build-2 to yield, so it has
+      not passed yet. `STACK="libdannan-dev=... libdagda-dev=..."` names the versions where the Pi has older ones.
       On a Pi other than build-2 copy `gate.sh` and `macha.bundle` there first.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
@@ -89,7 +91,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       in `/home/maintainer/gate-098/upgrade` with that deb, log `logs/upgrade.log`, ending in `== upgrade exit=`; copy the
       script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. It also
       compares the custody file's sha256 at every start, prints the deb's sha256, and takes debs that apt does not have yet
-      (`--new-libs`, for Dagda 0.8.5). The new script is on build-2, not run yet. While it waits for the collector it writes and removes a small file
+      (`--new-libs`, for Dagda 0.8.5). The new script is in `upgrade/` on build-2 and build-3, not run yet. While it waits for the collector it writes and removes a small file
       (Open items), so a pass does not show that the collector finishes by itself. The coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
