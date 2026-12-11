@@ -16,14 +16,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
-   in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. Done: coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
-      `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
-      and `LLMS.yaml` changed, no source file.
-   2. Fuzz is done: six targets, no findings (COMPLETED.md).
-      A finding is checked again by its own configuration only. `watch.sh <address> <host>
+   in `logs/` there). On build-3, whose own Dagda is older,
+   only steps that run in a container (package, the upgrade test). In order:
+   1. Done (COMPLETED.md): coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint, tidy, fuzz and ASan+UBSan at
+      `6c29da6c`, the last one's finding fixed in the build at `56c36dfc`. The branch is at `afe8a930`: after `6c29da6c`
+      only the sanitizer build option, the lintian override, documents and `LLMS.yaml` changed, no source file.
+   2. **Package, and what is next.** `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
-      **Package must be built again, in a clean Debian container.** The one of `42364814` was built on the Pi against
+      The package must be built again, in a clean Debian container: the one of `42364814` was built on the Pi against
       Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
       container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
       otherwise; **running at `afe8a930` (which allows lintian's RUNPATH finding by name) on build-3 since
@@ -87,7 +87,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
       store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Five runs, none past
       0.97.2.** The fifth (01:29:41Z to 01:34:43Z) passed all of stage 1 on three 0.97.2 nodes, then 0.98.0's package
-      would not install (item 2's fault, the gate's and not Macha's). **The sixth waits for the new package**: one core,
+      would not install (item 2's fault, the gate's and not Macha's). **The sixth waits for the new package**, on the
+      machine that has it (copy the deb if it is another): one core,
       in `/home/maintainer/gate-098/upgrade` with that deb, log `logs/upgrade.log`, ending in `== upgrade exit=`; copy the
       script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. It also
       compares the custody file's sha256 at every start, prints the deb's sha256, and takes debs that apt does not have yet
@@ -262,6 +263,8 @@ Its files and history were checked first and four private names folded out; the 
   maintainer's, and it departs from the scope the maintainer recorded.** The maintainer has been told and has not
   answered. If there is no answer when 0.8.5 is staged, ask with the question dialog before the repin; 0.8.2 wins if
   the maintainer wants it, and the coordinator gets the maintainer's words.
+- The upgrade test's pass counts only with the custody file's sha256 unchanged at every start and no cut claims journal
+  (the coordinator, 2026-12-11); its files stay uncommitted in `../macha-stack` until it has passed once.
 - The release package is built in a clean `debian:trixie` container, never on a Pi's own packages (2026-12-11): Raspberry
   Pi's ffmpeg has epoch 8, so a package linked against it cannot be installed on Debian. The upgrade test found it.
 - The collector defect waits for the release after 0.98.0, whose scope is the repin (the coordinator agrees,
