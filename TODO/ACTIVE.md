@@ -19,8 +19,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    in `logs/` there). On build-3, whose own Dagda is older,
    only steps that run in a container (package, the upgrade test). In order:
    1. Done (COMPLETED.md): coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint, tidy, fuzz and ASan+UBSan at
-      `6c29da6c`, the last one's finding fixed in the build at `56c36dfc`. The branch is at `afe8a930`: after `6c29da6c`
-      only the sanitizer build option, the lintian override, documents and `LLMS.yaml` changed, no source file.
+      `6c29da6c`, the last one's finding fixed in the build at `56c36dfc`. After `6c29da6c`
+      only the sanitizer build option, the lintian override, documents, `LLMS.yaml`, the two container tests and the two
+      lint scripts changed, no source file (branch at `3f4a9b26`).
    2. **Package, and what is next.** `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
       The package step passed at `afe8a930` in a clean `debian:trixie` container (COMPLETED.md); the deb is in
@@ -91,8 +92,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       - whether dannan-tools 0.14.1 reads custody made by 0.12.4: the sixth run asked while macha ran, so its "does NOT
         read it" is wrong (corrected in the result file); the script now stops the node first;
       - writes on a peer while a node is being put back, and new files on the node as soon as it serves;
-      - how the `metadata author chain cannot be continued` warnings compare with 0.97.2's: the sixth run's node logs went
-        with its containers. Read them while that run is on.
+      - the warnings and errors of each node by stage, with `metadata author chain cannot be continued` apart (the
+        coordinator's condition, 2026-12-11): both scripts print them and keep every node's log in the current directory,
+        pass or fail (`94b9a2e7`). A count that differs between stages is explained in the result sent to it.
       A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
    9. **0.98.0 goes out on Dagda 0.8.5; the tag waits until it is staged** (the coordinator, 2026-12-11). On 0.8.2 the
       owed-copies journal only grows once it holds 512 frames and nothing is owed, with a warning each time; nothing is
@@ -265,9 +267,20 @@ Its files and history were checked first and four private names folded out; the 
        it under its own identity and count it in votes. Custody is tried in both directions.
     4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
     5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
-    **How to build it** (2026-12-11): `tools/refusal-test.py` (`43c57574` on `feature/stack-0.14`). **Its
-    first run began at 03:47Z on build-3** (claim `refusal`, until 05:17Z, `logs/refusal.log` ending in `== refusal
-    exit=`), watched by `refusal-watch.sh`. It stands on
+    **How to build it** (2026-12-11): `tools/refusal-test.py` (`43c57574` on `feature/stack-0.14`). **First run,
+    2026-12-11, build-3 (`logs/refusal.log`), stopped in its second case on the script's own fault:**
+    - *Early refusal (unknown layout): passed.* Every object, claim and record the same; only `connectivity/inbound.bin`,
+      `membership/known-nodes.bin`, `observation/observations.jsonl` and `users/users.bin` changed. An account made on the
+      refused node reached both peers. 0.97.2 then served under its own id, and wrote with one peer stopped.
+    - *Journal refusal:* 0.98.0 refused the unreadable frame by name and offset, "nothing was changed". The store after it
+      has all 88 complete records the same; only the 60 bytes of the planted torn tail went. The script counted the pack's
+      new size as damage. **Next: let that line through where `cut_packs()` proves the bytes, commit, run again** (one
+      core, a directory named for the commit, `build/gate-098/refusal-watch.sh`). Left to see: 0.97.2 starting after it, and
+      the kill -9 case.
+    - 0.12.4's dannan-tools reads custody made by 0.14.1 (shown). The other direction is the upgrade run's on 0.8.5.
+    - It knows Dagda 0.8.2 only. Whether it is run again on 0.8.5, which adds a refusal, is to be agreed with the coordinator.
+
+    It stands on
     `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
     - *Compare the store:* `dagda-tools` (apt) on the refusing node, beside 0.97.2's libraries. `dagda-migrate --state
       /data/state --node-state /data/state --cluster-key /data/cluster.key --credential macha-custody --credentials-dir
@@ -342,6 +355,9 @@ Its files and history were checked first and four private names folded out; the 
   maintainer's, and it departs from the scope the maintainer recorded.** The maintainer has been told and has not
   answered. If there is no answer when 0.8.5 is staged, ask with the question dialog before the repin; 0.8.2 wins if
   the maintainer wants it, and the coordinator gets the maintainer's words.
+- A lint step that finds no file to read fails, and prints how many it read (the coordinator, 2026-12-11, after a fault in
+  another project). `tools/check-format.sh` and `check-spdx.sh` passed with nothing checked in a tree without `.git`;
+  fixed at `3f4a9b26`. The gate's own steps were not empty: format read 295 files and clang-tidy 109, in real clones.
 - The upgrade test's pass counts only with the custody file's sha256 unchanged at every start and no cut claims journal
   (the coordinator, 2026-12-11).
 - The release package is built in a clean `debian:trixie` container, never on a Pi's own packages (2026-12-11): Raspberry
