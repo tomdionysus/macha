@@ -21,15 +21,15 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
    2. **Fuzz: four of six targets done** at `6c29da6c`, no findings (auth_records, catalogue_snapshot, epub, http; 600 s
-      each). Stopped 2026-12-11 01:38Z to yield build-2 to a priority session: `fuzz_json` and the sixth remain. Run
-      `gate.sh fuzz` again **on build-2**, where the build and the logs are: it skips finished targets (the new `gate.sh` must
-      be copied there first). A finding is checked again by its own configuration only. `watch.sh <address> <host>
+      each). The last two, `fuzz_json` and `fuzz_mobi`, run **on build-2** since 01:40Z (claim `fuzz`, `fuzz-rest.sh`, with
+      the programs built at `6c29da6c`: no file in `src/` changed since; `logs/fuzz.log` ends in `== fuzz exit=`).
+      A finding is checked again by its own configuration only. `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
       **Package must be built again, in a clean Debian container.** The one of `42364814` was built on the Pi against
       Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
       container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
-      otherwise; begun at `afe8a930` (which allows lintian's RUNPATH finding by name) and stopped by the same yield, so
-      the container step has not passed yet. A queue place for one core is held (`claim-board wait`, claim `package`).
+      otherwise; running at `afe8a930` (which allows lintian's RUNPATH finding by name) on build-2 since 01:39Z (claim
+      `package`, one core, until 02:38Z; `logs/package.log`); it has not passed yet.
       On a Pi other than build-2 copy `gate.sh` and `macha.bundle` there first.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
@@ -89,9 +89,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       0.97.2.** The fifth (01:29:41Z to 01:34:43Z) passed all of stage 1 on three 0.97.2 nodes, then 0.98.0's package
       would not install (item 2's fault, the gate's and not Macha's). **The sixth waits for the new package**: one core,
       in `/home/maintainer/gate-098/upgrade` with that deb, log `logs/upgrade.log`, ending in `== upgrade exit=`; copy the
-      script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. Still to
-      add: the custody file's sha256 compared at every start; the deb's sha256 printed; an option for debs apt does not have
-      yet (Dagda 0.8.5 is staged, not published). While it waits for the collector it writes and removes a small file
+      script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. It also
+      compares the custody file's sha256 at every start, prints the deb's sha256, and takes debs that apt does not have yet
+      (`--new-libs`, for Dagda 0.8.5). The new script is on build-2, not run yet. While it waits for the collector it writes and removes a small file
       (Open items), so a pass does not show that the collector finishes by itself. The coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
@@ -136,7 +136,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
         begins after its latest start, so unknown, and stays so (no restart for it). live-a not read. Dagda has the
         silent cut to answer for 0.5.0 and 0.8.5. Run nothing on the live stores. Macha refuses an extent past 64M
         itself, but does not check the packing threshold, so there Dagda's refusal is what an operator sees.
-   10. **The install steps** (for `docs/packaging.md`, with the coordinator; not written yet). Before the upgrade, with the
+   10. **The install steps** (for `docs/packaging.md`, written in
+      `../macha-stack`, uncommitted until the test passes; not tried on a node). Before the upgrade, with the
       service stopped: copy the whole state directory, `retention/` included; say how much space it needs, and prove the copy
       by comparing sizes and sha256s. If 0.98.0 refuses the store: stop the service, keep the directory and the journal,
       **never start 0.97.2 on it** (0.5.0 would cut the journal, and its collector may then delete what those claims
