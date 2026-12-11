@@ -17,10 +17,17 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   CHANGELOG. Its case was red on the old source (build-5, 11:57Z) and is green with the fix, with the 409 case and both
   route cases; the suites gave 32 and 21 passed, and **2 of 616 failed** in `macha-tests`. It is not committed before
   both are explained:
-  - `filesystem_fuse/test_publication_writer_failure_stays_invisible`: segfault, again in 3 of 40 runs alone on build-5
-    (`/home/maintainer/macha-stack-014/build-rel`). Find out whether `89d7203e` without the fix does it too.
-  - `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`: `REQUIRE` at `test_namespace_service.cpp:810`,
-    a claim still retained after the restart, once; forty runs alone: `logs/rep.*` on build-5.
+  - `filesystem_fuse/test_publication_writer_failure_stays_invisible`: segfault, 1 in 13 alone. **A fault of the product,
+    older than the fix** (found by core, 2026-12-11): `~WriteHandle` drained through `drain_staging_locked`, which stops at
+    the first failed put (and launches it again), so the puts behind it outlive the handle and write into a store that is
+    stopping. A service that stops just after a failed publication can meet it. Mend written, not yet built or run: the
+    destructor waits for every running put and launches none; the executor counts a put inside its task. New case
+    `test_a_failed_writer_leaves_no_put_running`: **its red run on the old destructor is owed** before the green one.
+  - `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`: 5 of 45 alone. The likely cause, not proven:
+    the test wipes `retention` but not Dagda's record of claims still owed to a peer (`ledger/owed-copies.bin`), which is
+    paid after the restart. The setup now removes that record too; proof is the same 45 short runs without a failure
+    (`timeout 2.2`; a failure shows within a second, a pass takes 50 s), then whole runs.
+  - Not committed and not yet told to the coordinator: the first is one more change to 0.98.0's product code.
   Then: commit, push to both, report to the coordinator (what core does with the 503, why the code stays `node_unreachable`).
 - b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2, and a job that named only
   `libdannan-dev=0.14.1` failed. Written in `../macha-stack`, not committed: an apt preferences file in `ci.yml`,
