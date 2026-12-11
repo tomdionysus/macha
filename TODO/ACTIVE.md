@@ -42,10 +42,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1,
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
-      and report both to the coordinator. `ci/stack-packages` is superseded. **Running since
-      2026-12-11 04:55Z:** `ci` at `1ec7d6c5` on build-1 (claim `hosted`, two cores; log `logs/hosted-ci.log`;
-      `hosted-watch.sh` ends with it and releases the claim). Then `codeql`, then `deb`, one claim each; `macha.bundle`
-      and the steps are at that head.
+      and report both to the coordinator. `ci/stack-packages` is superseded. **State
+      2026-12-11 06:35Z, all at `1ec7d6c5`:** `ci` passed install, checkout, format, SPDX, the release build and all tests
+      on build-1 (605 + 32 + 21), then my watcher stopped it in clang-tidy when the claim ran out (exit 137, not a
+      fault). The rest runs in three parts, each a cut-down `tools/ci.sh` in a fresh container: `ci-tidy` on build-1
+      (claim `hosted` to 08:16Z) and `ci-asan` on build-2 (claim `hosted`, about 170 minutes) are running, then
+      `ci-cov`, `codeql`, `deb`. Logs `logs/hosted-<name>.log`. Watch with
+      `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>"`, which tells two claims apart.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
@@ -231,68 +234,18 @@ Its files and history were checked first and four private names folded out; the 
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
   Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
-- **The author-chain warning, and the short-file fault it may reopen** (**red 2026-12-11**; 0.97.2 by
-  reading only). 0.97.2 warned `metadata author chain cannot be continued` 7 times in the refused-store run, every file
-  right. Cause: the background merge takes the two lowest hashes of three standing heads (`metadata_manager.cpp:1132`);
-  when neither is the node's own, the number it reserves for its retention claim (`:1248`) fails the chain check and the
-  node takes a new author id for nothing. Not the number reuse of a restored node: number, commit and head set are synced
-  before the writer is answered.
-  - *The opening:* a change of author between a write's reservation (`:1680`) and `note_author_accepted` (`:1833`), or
-    between that and `fs.own_latest_mutation()` (`fuse_frontend.cpp:3971`), leaves no accepted number, so `cache_record`
-    (`:297`) and `published_dot` guard nothing, and a file still being written can lose its tail
-    (`fuse_writes_retired_unlinked`). In the first gap only a merge can do it: writes hold `mutation_mutex_` from one to
-    the other. In the second a write can too (its head lacks an accepted mutation, or the marker stands), so a fix in
-    the merge alone would not cover it.
-  - *Red test:* branch `test/author-rotation` (`b13d1f3b`, worktree `../macha-author`, both servers, **red on build-1 04:47Z, Dagda 0.8.2**: both cases
-    read back short after write, fsync of the first half, flush and release succeeded; the control passes):
-    `test_a_new_author_before_a_commit_...` and `..._after_a_commit_...`, by the publication guard and the
-    `publication_committed` hook; they end at the file read back after flush and close. Run: rsync to
-    `macha-repin` on build-1 or build-2, incremental `build-0.98`, `macha-tests` with that case.
-  - **Design accepted 2026-12-11 (the coordinator); being written on `fix/author-change`, from `test/author-rotation`,
-    never on `feature/stack-0.14`.** The coordinator asks the maintainer which release takes it; nothing lands in 0.98.0
-    before that answer. Conditions: (1) first settle what a restart between the commit and the note loses, by reading,
-    then a test; in memory if nothing; if `author.meta` must change format, **stop and tell it before writing**.
-    (2) A restored node without the marker whose first act is a merge loses no more than today; with the marker,
-    nothing. (3) Both red cases green, the control unchanged, and one case with a real three-head merge held in the gap
-    by a hook. (4) The test prints the size found and written, and looks for `fuse_writes_retired_unlinked` before it
-    stops. (5) The claim kept for ever goes into the notes as a known limit. Checks to repeat if it goes into 0.98.0:
-    TSan, ASan and UBSan suites, lint, tidy; fuzz only if a target reads a changed file. Not coverage.
-  - ***In progress 2026-12-11:*** worktree `../macha-author`, branch `fix/author-change` (local). **(a) and (b) are written
-    in six source files with `docs/metadata.md`; not built, not committed.**
-    - (a) `MetadataDelta::mutation` (never encoded) carries the mutation's number into its edit; `commit_file` puts it in the
-      entry it hands back; the mount's `published_dot` is that number. `own_latest_mutation` is gone. The FUSE journal does
-      not encode it, so the way back to 0.97.2 is not touched.
-    - (b) `MetadataReplica::latest_accepted_`, in memory only, survives a change of author. `author.meta` keeps its format.
-    - **(c) is left out, by reading:** a restored node, no marker, three heads: the two merged lack its last accepted number
-      and the third holds it. Today the merge changes the author, which keeps the next write from reusing a number the peers
-      have seen; with (c) it would reuse it. The needless author change and its warning stay, as today. **Tell the
-      coordinator, with the unit test that shows it.**
-    - **Tests to write:** (1) `test_storage_metadata.cpp`, after `test_a_broken_author_chain_starts_a_new_author`:
-      `author_accepted` after a new author is the old dot; a restart between the commit and the note continues the same
-      author; a merge lacking an accepted number, then a write on a head that holds it, never gives the spent number (the
-      case against (c)). (2) `test_rpc_cluster.cpp`, after `test_history_is_not_truncated_while_two_heads_are_held`
-      (its foreign head is the pattern): a node whose whole directory is put back from a copy, without and with
-      `<state_path>/metadata/author-chain-broken`, first act a merge with a peer's head holding its lost commit: every
-      entry is there, the next write's number is not the lost one, and it outlives a later merge. (3) the lagging-view cases
-      in `test_filesystem_fuse.cpp` 815 to 950: a real merge in the gap. Heads fold lowest hash first, so in the
-      publication guard make two peer heads without this node's latest number (clock one short, the file erased) and
-      draw `previous` at random until both hashes are below this node's head, then call `metadata.read_record()`; see the
-      change by `author_ids().front()`. Print the size found and written, and look for `fuse_writes_retired_unlinked` before
-      the size checks and before `stop()`.
-    - Then build and run on a Pi under a claim, also once with (a) and (b) each taken out; commit; push to both servers.
-      No fuzz target reads a file this changes.
-  - *The terms* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
-    the checks to run again go to it before the repin; it puts 0.98.0 or later to the maintainer. **Design to it before
-    code**, answering: does the chain check still fire for a commit that builds on a head without the node's own (the
-    restored node needs it); can a claim labelled without it be released wrongly, or never.
-  - *Design so far:* the commit hands its own number to the publication, and the latest accepted number is kept apart from
-    the current author, so a change of author erases neither; the check itself stays as it is for writes.
-    The merge's claim number skips only the comparison with the accepted number, not the `author-chain-broken` marker.
-  - *Claims, by reading* (`reserve_mutation_dot`; Dagda `retention.cpp:152`): a claim is released when the sole head's
-    clock reaches its author's number. Without the check the merge labels its claim as any merge holding the node's own
-    head does today: the number is above all reserved and all in the merged clock, so it is not released early. It could
-    be kept for ever in one case: the author changes before its next accepted write, so its clock never gets there (space
-    kept, nothing lost). Any change of author leaves such claims today too.
+- **The author-change fix is done, green, and waits for a release** (`fix/author-change` at `06b22b8d`, both servers,
+  worktree `../macha-author`; COMPLETED.md). The coordinator asks the maintainer which release takes it: **nothing on
+  `feature/stack-0.14` before that answer comes.** Reported to the coordinator 2026-12-11 with part (c) left out, which
+  it had accepted; its word on that is awaited. If it goes into 0.98.0: merge it, and TSan, ASan and UBSan suites, lint
+  and tidy run again on it (none has; no fuzz target reads a changed file; not coverage). If not, move its two
+  changelog lines from 0.98.0 to the next release. The merge still takes a new author for nothing, with its warning.
+- Small, after 0.98.0: a build tree configured before the repin keeps `LibtorrentRasterbar_DIR` at Debian's libtorrent,
+  and the torrent cases then crash (signal 11, Boost 1.83 beside 1.92). `CMakeLists.txt` could refuse a system path from
+  the cache. Until then: `cmake -U LibtorrentRasterbar_DIR -U CMAKE_PREFIX_PATH <tree>`. Done on build-2's
+  `macha-repin/build-0.98`; **build-1's has the same stale path.**
+- Both build-1's and build-2's `macha-repin` sources are the fix branches' (`test/author-rotation`, `fix/author-change`):
+  sync `feature/stack-0.14` there before any release use.
 - Done at `1ec7d6c5` on `feature/stack-0.14`, **not run yet** (they run with the 0.8.5 gate): the install document asks for
   no writes on any node until every node is upgraded and the nodes agree on one head, and says how that is read (same
   `generation`, `head_holders` = `head_holders_present` = the number of nodes, `heads_set_aside` 0, twice); both container
@@ -423,6 +376,10 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- The author-change fix leaves the merge's own chain check as it is (2026-12-11, mine, reported to the coordinator):
+  without it a restored node without the marker could reuse a number its peers have seen. Cost: a needless new author
+  and its warning. Its two parts, the commit's own number and the last accepted number kept in memory, each cure the
+  mount alone; both stay, as one also guards the served view.
 - `LLMS.yaml` on a default branch describes the release that branch holds, and goes there as one commit of its own (the
   maintainer, 2026-12-11, approved for macha and dannan-libtorrent). Macha's client repositories are not this session's:
   the coordinator was told that nobody has them open.

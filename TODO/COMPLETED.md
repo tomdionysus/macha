@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
 
+## 2026-12-11 -- The author-change fix (a file being written lost its tail)
+
+`fix/author-change` at `06b22b8d`. A merge of two peers' heads that both lack this node's last commit gives the node a
+new author id; around a commit that erased the accepted number, the mount took an older view for a removal, and
+the later writes were dropped although `close` had answered success. A commit now hands its own number to the mount
+(`MetadataDelta::mutation`, never encoded) and the replica keeps the last accepted number in memory across a change of
+author. `author.meta` and the FUSE journal are unchanged. Build-2, release build, Dagda 0.8.2: 613 + 32 + 21 cases
+passed (06:27Z), eight of them new. With both parts out, the real three-head merge and both author cases failed (the author
+cases: 2097152 bytes found of 4194304 written); with either part alone the mount cases pass; only a unit test fails
+without the second part, and none fails without the first alone. The restored-node cases (first act a merge, with and
+without the marker) pass with and without the fix: they guard, they do not prove. No sanitizer, lint or tidy run yet.
+
 ## 2026-12-11 -- 0.98.0: the refused-store test, on Dagda 0.8.2
 
 Passed on build-2, 03:59Z to 04:06Z, one core (`tools/refusal-test.py` at `7be197e8`; the same deb as the upgrade test,
