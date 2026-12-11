@@ -45,7 +45,22 @@ directory exists; the client's own package puts it there.
 
 One node at a time. Do not script a way back: whether one is safe depends on why the upgrade stopped.
 
-Before the first node is stopped, list the [metadata conflicts](management.md#metadata-conflicts) that stand on each
+Before the first node is stopped, check three things on every node: the libraries apt would install, the disk that
+holds the state, and the conflicts that stand.
+
+```bash
+sudo apt-get update && apt-cache policy libdannan0.14 | sed -n 's/^  Candidate: //p'
+df -h /var/lib/macha
+sudo journalctl -u macha --no-pager | grep -i 'no space left'
+```
+
+**Stop and ask before going further if** apt's candidate for `libdannan0.14` is newer than 0.14.2, which no upgrade test
+has run with; if the state disk lacks room for a second copy of the state directory and the copy is to go there; or if
+the log has a `no space left` line: a store whose disk once filled up can lose a claim at its next start. The journal may
+not reach back to the whole life of the store, so no line found is not a proof. If `storage.metadata.path` lies on
+another disk, check that one too.
+
+Then list the [metadata conflicts](management.md#metadata-conflicts) that stand on each
 node, and keep the answer. It changes no metadata; any account with `media_viewer` may ask, and the password stays off
 the command line (write a `"` or `\` in it as `\"` or `\\`):
 
@@ -170,7 +185,7 @@ SHA-256, and at the stages' ends each node reads all of them with its peers stop
 While it waits for the collector it writes and removes a small file at each look, because a sweep takes 64
 objects and on a quiet cluster the next begins only at another event: a pass does not show that the collector
 finishes by itself. Every start fails the test if the node cut its claims journal or changed its key custody
-file. The last stage goes back to the old release with a node missing. Each stage ends with every node's count
+file. Each change of release, and each stage's end, names the Dannan and Dagda packages the running macha has loaded. The last stage goes back to the old release with a node missing. Each stage ends with every node's count
 of warnings and errors, and each node's whole log is left in the current directory, pass or fail. It needs Docker,
 `/dev/fuse` and the apt source the packages come from.
 
@@ -185,9 +200,10 @@ each to the version that was not being served, which must then read back whole.
 ### The refused-store test
 
 `tools/refusal-test.py` takes the same arguments and runs beside the upgrade test. One node of three is stopped for its
-upgrade and the new release refuses its store, in three ways: the layout marker is unknown, the claims journal ends in a
-frame that cannot be read, and the same again with the process killed while it starts. After each the store is compared
-with a copy taken before, object by object, and the old release is started on it while both peers, still on the old
-release, take writes. Then the first node is upgraded, the second is refused in the second way, and goes on under the old
+upgrade and the new release refuses its store, in four ways: the layout marker is unknown, the claims journal ends in a
+frame that cannot be read, the same again with the process killed while it starts, and the disk fails to read the second
+half of the journal (the refusal must then name the file, the offset and the system's error; Dagda before 0.8.5 cuts the
+journal instead and fails this case). After each the store is compared with a copy taken before, object by object, and
+the old release is started on it while both peers, still on the old release, take writes. Then the first node is upgraded, the second is refused in the second way, and goes on under the old
 release beside one peer on each. A refusal on the last node, with both peers on the new release, is not run: the part of
 that case in which the third node is stopped leaves the returned node with a peer on the new release alone.

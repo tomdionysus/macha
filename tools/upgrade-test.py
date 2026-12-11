@@ -148,10 +148,22 @@ class Node:
     def running(self):
         return self.sh("pgrep -x macha", check=False).returncode == 0
 
-    def launch(self):
+    def libraries(self):
+        """The Dannan and Dagda packages whose files the running macha has loaded."""
+        return self.text(
+            "pid=$(pgrep -x macha) || { echo 'macha is not running'; exit 0; }\n"
+            "sed -n 's,^[^/]*\\(/.*lib\\(dannan\\|dagda\\).*\\),\\1,p' /proc/$pid/maps"
+            " | sort -u | while read -r file; do\n"
+            "  owner=$(dpkg -S \"$file\" 2>/dev/null | cut -d: -f1)\n"
+            "  if [ -n \"$owner\" ]; then dpkg-query -W -f '${Package} ${Version}\\n' \"$owner\"\n"
+            "  else echo \"$file, of no package\"; fi\n"
+            "done | sort -u | paste -sd, -").strip() or "no shared Dannan or Dagda library"
+
+    def launch(self, environment=""):
         self.sh("echo \"== start $(dpkg-query -W -f '${Version}' macha)\" >> /data/macha.log")
         run("docker", "exec", "-d", self.box, "nice", "-n", "19", "sh", "-c",
-            "exec /usr/bin/macha --config /data/config.yaml >> /data/macha.log 2>&1")
+            f"{environment} exec /usr/bin/macha --config /data/config.yaml"
+            " >> /data/macha.log 2>&1")
 
     def start(self):
         self.launch()
@@ -323,6 +335,7 @@ class UpgradeTest:
             say(f"   log of stage {self.stage_name.split('.')[0]}, {node.name}:"
                 f" {levels.count(['WARN'])} warnings, {levels.count(['ERROR'])} errors,"
                 f" {chain} author chain, {len(retired)} dropped writes, {len(new)} lines")
+            say(f"   libraries loaded on {node.name} at the stage's end: {node.libraries()}")
 
     def save_logs(self):
         """Every node's whole log, in the current directory, before its container goes."""
@@ -670,7 +683,7 @@ class UpgradeTest:
         if node.version() != version:
             raise Failed(f"{node.name} has {node.version()}, not {version}")
         node.start()
-        say(f"  {node.name} runs {version}")
+        say(f"  {node.name} runs {version} with {node.libraries()}")
 
 
 def main(kind=UpgradeTest, description=__doc__):

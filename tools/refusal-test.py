@@ -10,6 +10,7 @@ what is judged is what the refused start did:
   early      the state's layout marker names a layout nobody knows
   journal    the claims journal ends in a frame that opens and cannot be read
   killed     the same, with the process killed while DATA is still being recovered
+  unread     the disk fails every read of the claims journal from its middle on (Dagda 0.8.5 on)
   second     as journal, on the second node, once the first runs the new release
 
 The store is read whole before and after by dagda-migrate, which opens every object and checks
@@ -76,6 +77,40 @@ add_executable(frame frame.cpp)
 target_link_libraries(frame PRIVATE dagda::dagda)
 """
 
+# Loaded before the C library by one start: reads of the claims journal at or past UNREAD_FROM fail
+# as a disk's do. The file itself is not touched.
+UNREAD_CPP = """\
+#include <cerrno>
+#include <cstdlib>
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+bool fails(int fd, size_t size, off64_t offset) {
+  struct stat opened {}, journal {};
+  return fstat(fd, &opened) == 0 && stat("/data/state/retention/claims.log", &journal) == 0 &&
+         opened.st_dev == journal.st_dev && opened.st_ino == journal.st_ino &&
+         offset + static_cast<off64_t>(size) > std::atoll(std::getenv("UNREAD_FROM"));
+}
+using Read = ssize_t (*)(int, void*, size_t, off64_t);
+ssize_t read_or_fail(const char* name, int fd, void* into, size_t size, off64_t offset) {
+  if (fails(fd, size, offset)) {
+    errno = EIO;
+    return -1;
+  }
+  return reinterpret_cast<Read>(dlsym(RTLD_NEXT, name))(fd, into, size, offset);
+}
+}  // namespace
+
+extern "C" ssize_t pread(int fd, void* into, size_t size, off_t offset) {
+  return read_or_fail("pread", fd, into, size, offset);
+}
+extern "C" ssize_t pread64(int fd, void* into, size_t size, off64_t offset) {
+  return read_or_fail("pread64", fd, into, size, offset);
+}
+"""
+
 
 class RefusalTest(upgrade.UpgradeTest):
     def stages(self):
@@ -92,11 +127,11 @@ class RefusalTest(upgrade.UpgradeTest):
         self.users = []
         self.tools(node)
         self.custody_made_by_new(node, peers[0])
-        for turn, case in enumerate(("early", "journal", "killed"), 2):
+        for turn, case in enumerate(("early", "journal", "killed", "unread"), 2):
             self.stage(f"{turn}. {node.name} is refused by {self.new}: {case}")
             self.refusal(node, peers, case)
         second, third = peers
-        self.stage(f"5. {node.name} runs {self.new}, and {second.name} is refused by it: second")
+        self.stage(f"6. {node.name} runs {self.new}, and {second.name} is refused by it: second")
         self.change_release(node, self.new_deb, self.new)
         self.files.change(node, "upgraded", 14)
         self.agree()
@@ -112,6 +147,7 @@ class RefusalTest(upgrade.UpgradeTest):
         node.sh("mkdir -p /frame/build && cat > /frame/frame.cpp", data=FRAME_CPP.encode())
         node.sh("cat > /frame/CMakeLists.txt", data=FRAME_CMAKE.encode())
         node.sh("cd /frame/build && cmake -G Ninja .. && ninja -j1", timeout=1800)
+        node.sh("g++ -shared -fPIC -x c++ -o /frame/unread.so -", data=UNREAD_CPP.encode())
 
     def custody_made_by_new(self, node, peer):
         """The other way round from upgrade-test.py: the new tool makes it, the old one reads it."""
@@ -150,6 +186,8 @@ class RefusalTest(upgrade.UpgradeTest):
 
         if case == "early":
             node.sh(f"cp -p {MARKER} /frame/marker && echo dagda-state-layout-v99 > {MARKER}")
+        elif case == "unread":
+            planted = node.text(f"sha256sum < {JOURNAL}")
         else:
             node.sh("/frame/build/frame")
             if int(node.text(f"stat -c %s {JOURNAL}")) <= journal:
@@ -159,17 +197,20 @@ class RefusalTest(upgrade.UpgradeTest):
         if case == "killed":
             self.kill_in_recovery(node)
         else:
-            node.launch()
+            node.launch(f"UNREAD_FROM={journal // 2} LD_PRELOAD=/frame/unread.so"
+                        if case == "unread" else "")
             wait_for("the refusal", 180, lambda: None if REFUSED in node.log_since_start()
                      else "the log has no refusal: " + node.log_tail(5))
-            self.say_refusal(node)
+            refused = self.say_refusal(node)
+            if case == "unread":
+                self.names_the_read(refused)
             if not node.running():
                 raise Failed("the refused process ended by itself; the document says it does not")
             # An account made on the refused node, and seen on both peers before it is stopped.
             self.add_user(node, f"on-refused-{case}", peers)
         self.files.change(peers[0], f"meanwhile-{case}", 14)
         self.add_user(peers[1], f"on-peer-{case}", peers)
-        if case in ("journal", "second"):
+        if case in ("journal", "second", "unread"):
             wait_for("DATA's recovery", 300, lambda: None if RECOVERED in node.log_since_start()
                      else "not recovered yet")
             time.sleep(5)
@@ -214,6 +255,14 @@ class RefusalTest(upgrade.UpgradeTest):
     def say_refusal(self, node):
         line = next(each for each in node.log_since_start().splitlines() if REFUSED in each)
         say("  refused: " + line[-260:])
+        return line
+
+    def names_the_read(self, refused):
+        """The refusal says which file, from where on, and what the system said."""
+        for told in (JOURNAL, "cannot be replayed past offset ", "Input/output error",
+                     "nothing was changed"):
+            if told not in refused:
+                raise Failed(f"the refusal of a failed read does not say '{told}'")
 
     def kill_in_recovery(self, node):
         """Kills macha after it has begun on its store and before DATA is recovered."""
