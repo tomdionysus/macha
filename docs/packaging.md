@@ -57,7 +57,9 @@ token=$(printf '{"credentials":{"username":"%s","password":"%s"}}' "$user" "$pas
 printf 'header = "Authorization: Bearer %s"' "$token" | curl -sS -K - $api/manage/metadata/conflicts; echo
 ```
 
-`"conflicts":[]` means none. One that stands does not hold the upgrade: compare the list after it.
+`"conflicts":[]` means none. **If any conflict is listed, stop and ask before going further.** Keep the list, and
+compare it with a new one on every node after each node's upgrade: the same `id`s, each with the same side
+`installed`. A conflict that is new after a node's upgrade always stops the next node.
 
 1. `sudo apt-get install --download-only macha`, then `sudo systemctl stop macha`.
 2. Copy the whole state directory (`state_path`, `/var/lib/macha`), `retention/` included, while the service is
