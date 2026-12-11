@@ -259,7 +259,8 @@ Its files and history were checked first and four private names folded out; the 
     (`src/cluster/message_routes.hpp`) answers an unbound type 501, which `submit_ingest` (`cluster_jobs.cpp:482`) turns
     into 409 `node_not_ingest_capable`.
   - Fix: until the node has started, an unbound type is answered `503 node_starting`; after it, 501 as now. "Started" is after
-    `services->start()` (`service.cpp:585`), since the torrent plugin binds its routes there. A failed start ends the
+    `services->start()` (`service.cpp:585`). The plugins start on threads of their own, so a torrent type may still be
+    501 for a moment after it: a peer then lists no torrents for the node until its next poll, as before. A failed start ends the
     process and systemd starts it again, so it goes on answering `node_starting`.
   - Design (2026-12-11): `MessageRoutes` gets `starting()`, called in `Service::start` before the node listens, and
     `started()`; without them an unbound type is 501, as stand-ins and tests expect. `submit_ingest` gets an outcome
@@ -434,6 +435,9 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- An unreleased fix for a fault that can be used against a running service is pushed to neither server before its release:
+  it stays on this machine, with a bundle under `../backups` (the coordinator, 2026-12-11), because both servers can be
+  read by anyone. Ordinary work is pushed as before.
 - The starting-node fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator). The sanitizer, lint and
   tidy runs wait for it, so that they run once, on the final source.
 - The author-change fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator), with TSan, ASan and
