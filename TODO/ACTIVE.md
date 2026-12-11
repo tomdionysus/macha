@@ -77,14 +77,24 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     0.8.2 does not ask again between deletes. That one is kept out of the release tree until the repin, in
     `build/gate-098/mid-sweep-case.cpp` (local); run on 0.8.2 once to see it red. `accept_sibling_head` is in
     `tests/test_support.hpp`.
-  - Next: green on the mended tree, then the three suites, then the report to the coordinator. To count: the reconciler clears and sets heads aside again when the
-    membership moves (`metadata_manager.cpp` 992, 1037), which moves S twice each time.
+  - Next: green on the mended tree, then the three suites, then the report to the coordinator.
   - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
     claims and the grace protect its objects. It is so today.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
-- **After the three mends, by reading** (the coordinator, 2026-12-11): can Macha's own generation announcement reach a listener
-  before the state it names can be read, and does anything put that right if nothing more is written? Report before changing
-  anything; it enters 0.98.0 only if it can lose data.
+- **The generation announcement, read, nothing run** (asked by the coordinator, 2026-12-11; report it with the mends, change
+  nothing first):
+  - It never comes before its state: `MetadataServer::accept_commit` announces after the replica has changed and written its
+    heads under its lock, and a peer reads them under the same lock (`metadata_server.cpp` 94, `metadata.cpp` 3857).
+  - Put right with no further write, for a higher generation: every heartbeat advertises it, reads refuse an older cache, and the
+    collector counts as behind, so it deletes nothing.
+  - Not put right by the maintenance pass alone, for a sibling at the same generation: the notice is sent once, to the peers
+    connected then, and the advert does not differ. Also when the notice arrives and the peer cannot be read in that run:
+    `discover_accepted_heads` logs the failure, the run counts as complete and its demand is spent. The next converging read
+    (the cache lasts 250 ms), membership change or commit asks every peer again; a node nobody reads from waits for one.
+  - Can it lose data: not by itself, by this reading. Until then the sibling's objects stand on claims and the grace alone,
+    which is the gap already known for a head heard of and not accepted. So not for 0.98.0; a defect for the next release.
+- The head set's number moves at most twice for a membership change (set-aside heads cleared, then set aside again), and not
+  when a head that cannot be rebuilt is found so again: it compares states (`metadata.cpp` 3000). Read, not counted.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
 - c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log and the refused-store
