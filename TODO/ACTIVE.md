@@ -76,9 +76,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       (live-a, live-b) and 0.3.3 or 0.4.0 (live-c), and written by 0.5.0 since 2026-12-02. Until the coordinator says so:
       no upgrade of Macha or its Dagda on the live nodes, and no restart for this. Once 0.98.0 is on apt, an `apt upgrade`
       by hand there would take it: no hold is set. The coordinator's answer
-      (2026-12-11): **the tag does not wait for 0.8.5**; stage the debs and send their sha256s, and it holds their
-      publication. Dagda has confirmed this reading (0.5.0, 0.8.2, 0.8.4, 0.8.5); the publication now waits on its
-      reading of what 0.5.0 to 0.8.2 does to a store 0.5.0 wrote. `collect_garbage` stays on. The install on the nodes is the maintainer's decision.
+      (2026-12-11): stage the debs and send their sha256s, and it holds their publication. Dagda has confirmed this reading (0.5.0, 0.8.2, 0.8.4, 0.8.5); and its reading of 0.5.0 to 0.8.2 is in (item 9). `collect_garbage` stays on. The install on the nodes is the maintainer's decision.
       To turn collection off, should it ever be needed: on one node at a time, `collect_garbage: false` in
       `/etc/macha/config.yaml` (keep a copy), then restart `macha`. **A `SIGHUP` reload does not change it**:
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
@@ -107,11 +105,23 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
         by reading that a paid debt's frames stay in the journal and 0.7.0 refuses them, whatever the count; 0.8.5
         rewrites the journal when the last such debt is paid and at open. So the CHANGELOG gives no
         `control_owed_count` rule for 0.97.2 unless the test shows it matters.
-      - Open, with the coordinator: whether 0.98.0 goes out on Dagda 0.8.2 or 0.8.5. It asks once Dagda's reading of
-        0.5.0 to 0.8.2 is in. Change nothing before that; the gate and this test go on with 0.8.2.
+      - The run on 0.8.2 proves the script and finds faults early. The one that counts runs on Dagda 0.8.5 (item 9).
       - A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
       - Macha shows `control_owed_count` nowhere. Only if Dagda keeps that number in a rollback step, show it beside
         repair in Status; not for 0.98.0 if 0.97.2 does not depend on it.
+   9. **0.98.0 goes out on Dagda 0.8.5; the tag waits until it is staged** (the coordinator, 2026-12-11). On 0.8.2 the
+      owed-copies journal only grows once it holds 512 frames and nothing is owed, with a warning each time; nothing is
+      lost, but the nodes should change Dagda once. Fuzz finishes on 0.8.2. On the coordinator's word: read 0.8.3 to
+      0.8.5's release notes, repin, then once each the release suite, the upgrade test (both directions) and package;
+      sanitizers and fuzz again only if the repin changes Macha's own code. Then the rewrite, the tag, the staging.
+      - Dagda's reading of 0.5.0 to 0.8.2, from the diffs, not tested: the store opens unchanged and only
+        `ledger/owed-copies.bin` is new; nothing is released or pruned that 0.5.0 would keep; 0.5.0 can open it again
+        and ignores the debts. Mixed versions in one cluster are not covered: the upgrade test shows that.
+      - Opening is newly refused for a journal frame that decrypts but cannot be read (0.5.0 cut the journal there
+        silently), and for settings past a limit. Read on live-b and live-c 2026-12-11: packing threshold 1M for DATA
+        and metadata (limit 128M), extent 4M (128M); Macha never sets the claim batch, whose default is the limit. live-a
+        is not read: its extent is 4M by REFERENCE.md, its packing is unchecked. Macha refuses an extent past 64M
+        itself, but does not check the packing threshold, so there Dagda's refusal is what an operator sees.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
@@ -201,6 +211,7 @@ Its files and history were checked first and four private names folded out; the 
   engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
 - Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
   own branch, for the minor after 0.98.0 (repin only); the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
+- 0.98.0 moves from Dagda 0.8.2 to 0.8.5 before its tag (the coordinator, 2026-12-11; item 0.9 has the reason).
 - 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.2 with the dannan-libtorrent swap (the maintainer, 2026-12-07 and -08).
   Dagda 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
