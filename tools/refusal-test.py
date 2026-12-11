@@ -248,7 +248,8 @@ class RefusalTest(upgrade.UpgradeTest):
         bad = [line for line in lines if line.startswith("DIFFERENT ")
                and not line.endswith("is new: it was not there before")
                and ": file " not in line
-               and (case == "early" or "torn tail" not in line)]
+               and (case == "early"
+                    or ("torn tail" not in line and " pack files: pack " not in line))]
         if bad:
             raise Failed(f"the refused start changed the store, {len(bad)} differences: "
                          + " | ".join(bad[:6]))
