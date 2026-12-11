@@ -34,6 +34,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
        (Dagda's poll) and for admission, and what is left is the local disk's write of one extent. The mount's cancel sets
        each running put's flag too (`put_cancels_`), and a remount's reset still lets the same handles go on. The puts need
        neither `m_` nor `open_writes_mutex_`. New case: `test_an_abandoned_writer_does_not_wait_for_a_silent_peer`.
+       Accepted by the coordinator (2026-12-11), with two things to show. *The cancel touches only a failed or abandoned
+       publication:* a commit drains every put before it publishes, under the lock the destructor takes, so nothing is left
+       to cancel after it; case `test_an_abandoned_writer_cancels_no_other_publication` (`build/gate-098/beside.sh`; run it
+       after the chain). *What a cancelled put leaves:* an unclaimed object at the most, here or on a peer, since claims are
+       made only at the metadata commit (`node_services.cpp` 522-565); the ordinary DATA sweep lets go of it after the grace.
     2. *No handle alive when the store stops.* **Met, by reading, no change:** `SubsystemSupervisor::stop` joins the
        subsystem's thread, which stops **and destroys** the frontend, its inodes and their `data_publication` first
        (`subsystem_supervisor.cpp` 245-259); ingest is stopped in `NodeServices::stop` too. `Service::stop` calls
