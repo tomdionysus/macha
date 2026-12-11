@@ -194,7 +194,11 @@ Its files and history were checked first and four private names folded out; the 
   `complete=0` and swept nothing for six minutes at `no_progress_backoff_ms` 5000; one file written and removed made each
   sweep 64 more within 3 s, and stop again. The file is the same in 0.97.2 and 0.98.0. Nothing is lost: deleted media's
   space comes back late, 64 objects an event; how late on the live nodes is not measured. Not in 0.98.0 unless the
-  maintainer says so: both were told 2026-12-11. The fix starts from a failing test of the loop.
+  maintainer says so: both were told 2026-12-11. For the
+  next release, beside the rename defect (the coordinator agrees): the failing test first (more than 64 objects, no other
+  event, an injected clock), then the cure in `maintenance.cpp`, where an incomplete sweep sets the time of the next one
+  itself; not a larger limit, and not a periodic event. The upgrade test wakes the collector, so its pass does not
+  show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
 - Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
   mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
   Every file was right. Compare with 0.98.0 in the next run.
