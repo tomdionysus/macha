@@ -19,6 +19,7 @@ Run it under a one-core claim on a build machine, as a user who may use Docker a
 import argparse
 import hashlib
 import io
+import json
 import os
 import pathlib
 import shutil
@@ -87,6 +88,10 @@ catalogue:
     listen: 127.0.0.1
     port: 7438
 """
+
+CONFLICTS = "/api/v1/manage/metadata/conflicts"
+# Files with a conflict made on purpose, that no other step touches.
+APART = ("apart-new.bin", "apart-old.bin")
 
 
 class Failed(Exception):
@@ -243,7 +248,8 @@ class Files:
 
     def change(self, node, folder, count):
         """A round of every kind of change, through one node."""
-        older = sorted(name for name in self.expected if not name.startswith(folder + "/"))
+        older = sorted(name for name in self.expected
+                       if not name.startswith(folder + "/") and name not in APART)
         self.write(node, folder, count)
         if len(older) >= 12:
             self.overwrite(node, older[1], 2_200_000)
@@ -278,12 +284,21 @@ class UpgradeTest:
         self.old_deb = None
         self.stage_name = None
         self.counted = {}  # each node's log lines already counted
+        self.password = None
+        self.planted = {}  # the conflicts made on purpose, by path, as first listed
+        self.earlier = {}  # and the SHA-256 of the write that is not served
 
     def stage(self, name):
-        """Begins a stage, after saying what each node logged in the one before."""
-        self.count_log()
+        """Begins a stage, after checking and saying what the one before left."""
+        self.end_stage()
         self.stage_name = name
         say(name)
+
+    def end_stage(self):
+        if self.stage_name is not None:
+            self.check_conflicts()
+            self.count_log()
+            self.stage_name = None
 
     def count_log(self):
         """Each node's warnings and errors since the stage began, the author chain's apart."""
@@ -308,6 +323,94 @@ class UpgradeTest:
             path = pathlib.Path(f"{self.prefix}-{node.name}.log")
             path.write_bytes(log)
             say(f"   {path}: {len(log)} bytes")
+
+    # The API, and the metadata conflicts it lists.
+
+    def read_password(self, founder):
+        self.password = founder.text(
+            "sed -n 's/^  password: //p' /data/state/initial-root-password").strip()
+
+    def api(self, node, method, path, body=None, token=None):
+        """The answer's JSON. Secrets go in on standard input, never on a command line."""
+        lines = [f'url = "http://127.0.0.1:7438{path}"', f'request = "{method}"']
+        if token:
+            lines.append(f'header = "Authorization: Bearer {token}"')
+        if body is not None:
+            lines.append('header = "Content-Type: application/json"')
+            lines.append("data = " + json.dumps(json.dumps(body)))
+        out = node.sh("curl -sS -m 20 -K -", data="\n".join(lines).encode()).stdout
+        try:
+            return json.loads(out)
+        except ValueError:
+            return {}
+
+    def session(self, node, username, password):
+        answer = self.api(node, "POST", "/api/v1/session",
+                          {"credentials": {"username": username, "password": password}})
+        return answer.get("token")
+
+    def conflicts(self, node):
+        """The conflicts standing at this node, by path."""
+        token = self.session(node, "root", self.password)
+        answer = self.api(node, "GET", CONFLICTS, token=token)
+        if "conflicts" not in answer:
+            raise Failed(f"{node.name} does not list its conflicts: {str(answer)[:200]}")
+        return {each["key"]: each for each in answer["conflicts"]}
+
+    def check_conflicts(self):
+        """Every node lists the conflicts made on purpose, unchanged, and no other."""
+        def complaint(node):
+            try:
+                found = self.conflicts(node)
+            except Failed as error:
+                return str(error)
+            wrong = sorted(key for key in set(found) | set(self.planted)
+                           if any(found.get(key, {}).get(part) != self.planted.get(key, {}).get(part)
+                                  for part in ("id", "installed", "base", "left", "right")))
+            return " | ".join(f"{key}: {found.get(key)}, not {self.planted.get(key)}"
+                              for key in wrong) or None
+        for node in self.nodes:
+            wait_for(f"the conflicts on {node.name}", 60, lambda n=node: complaint(n))
+        say(f"   standing conflicts on every node: {len(self.planted)}, all made on purpose")
+
+    def plant_conflicts(self):
+        """Two sides of the cluster write the same files without having seen each other."""
+        first, second, third = self.nodes
+        first.stop()
+        for name in APART:
+            self.files.overwrite(second, name, 70_000)
+            self.earlier[name] = self.files.expected[name]
+        self.agree([second, third])
+        second.stop()
+        third.stop()
+        first.start()
+        for name in APART:
+            self.files.overwrite(first, name, 300_000)
+        self.agree([first])
+        second.start()
+        third.start()
+        self.agree()  # the later write is served
+        keys = {f"/{name}" for name in APART}
+
+        def probe():
+            self.planted = self.conflicts(first)
+            return None if set(self.planted) == keys else f"conflicts on {sorted(self.planted)}"
+        wait_for("the conflicts made on purpose", 120, probe)
+        for key, each in self.planted.items():
+            sizes = (each["left"]["size"], each["right"]["size"])
+            if each["installed"] != "left" or sizes != (300_000, 70_000):
+                raise Failed(f"the later write to {key} is not the one in place: {each}")
+            say(f"   conflict made on {key}: the later write is served, the earlier one kept")
+
+    def settle_conflict(self, node, name):
+        """The alternative that is not served is chosen, and must be the earlier write, whole."""
+        token = self.session(node, "root", self.password)
+        each = self.planted.pop(f"/{name}")
+        self.api(node, "POST", f"{CONFLICTS}/{each['id']}/resolve?choice=right", token=token)
+        self.files.expected[name] = self.earlier[name]
+        self.agree()
+        self.check_conflicts()
+        say(f"   /{name} settled on {node.name}, {node.version()}: the earlier write reads whole")
 
     # The machines.
 
@@ -386,6 +489,8 @@ class UpgradeTest:
             self.agree()
         self.collects(second, "old")
         self.read_alone()
+        self.read_password(first)
+        self.plant_conflicts()
 
         new = run("dpkg-deb", "-f", self.args.new, "Version").stdout.decode().strip()
         self.stage(f"2. one node at a time to {new}, with changes between")
@@ -400,6 +505,7 @@ class UpgradeTest:
 
         self.stage("3. the collector on the new release alone")
         self.collects(third, "new")
+        self.settle_conflict(second, APART[0])
         self.read_alone()
         say(f"   custody made under {old}: " + self.custody(first))
 
@@ -417,6 +523,7 @@ class UpgradeTest:
         self.files.change(first, "back-all", 14)
         self.agree()
         self.collects(first, "back-all")
+        self.settle_conflict(third, APART[1])
         self.read_alone()
 
         self.stage(f"6. debts to a node that is gone, then back to {old}")
@@ -582,6 +689,7 @@ def main(kind=UpgradeTest, description=__doc__):
     try:
         test.build()
         test.stages()
+        test.end_stage()
         say("PASSED")
     except Failed as error:
         failed = error

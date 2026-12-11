@@ -20,7 +20,6 @@ arguments, and --new must be the package that is released:
 """
 
 import importlib.util
-import json
 import pathlib
 import sys
 import time
@@ -88,8 +87,7 @@ class RefusalTest(upgrade.UpgradeTest):
         for turn, each in enumerate(self.nodes):
             self.files.change(each, f"old-{turn}", 21)
             self.agree()
-        self.password = node.text("sed -n 's/^  password: //p' /data/state/initial-root-password"
-                                  ).strip()
+        self.read_password(node)
         self.users = []
         self.tools(node)
         self.custody_made_by_new(node, peers[0])
@@ -293,25 +291,6 @@ class RefusalTest(upgrade.UpgradeTest):
                 say(f"   {kind}: {name}")
 
     # Accounts and the cluster's view of the node, through the API.
-
-    def api(self, node, method, path, body=None, token=None):
-        """The answer's JSON. Secrets go in on standard input, never on a command line."""
-        lines = [f'url = "http://127.0.0.1:7438{path}"', f'request = "{method}"']
-        if token:
-            lines.append(f'header = "Authorization: Bearer {token}"')
-        if body is not None:
-            lines.append('header = "Content-Type: application/json"')
-            lines.append("data = " + json.dumps(json.dumps(body)))
-        out = node.sh("curl -sS -m 20 -K -", data="\n".join(lines).encode()).stdout
-        try:
-            return json.loads(out)
-        except ValueError:
-            return {}
-
-    def session(self, node, username, password):
-        answer = self.api(node, "POST", "/api/v1/session",
-                          {"credentials": {"username": username, "password": password}})
-        return answer.get("token")
 
     def add_user(self, node, name, seen_by):
         token = self.session(node, "root", self.password)
