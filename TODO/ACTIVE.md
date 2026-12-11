@@ -73,8 +73,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       registers one always, and `collect_garbage` is true. The stores were migrated or made under Dagda 0.3.2
       (live-a, live-b) and 0.3.3 or 0.4.0 (live-c), and written by 0.5.0 since 2026-12-02. Until the coordinator says so:
       no upgrade of Macha or its Dagda on the live nodes, and no restart for this. Once 0.98.0 is on apt, an `apt upgrade`
-      by hand there would take it: no hold is set. **Whether the tag waits for 0.8.5 is the coordinator's decision, awaited**;
-      if it does, 0.98.0 is repinned and its gate's reach decided then.
+      by hand there would take it: no hold is set. The coordinator's answer
+      (2026-12-11): **the tag does not wait for 0.8.5**; stage the debs and send their sha256s, and it holds their
+      publication until Dagda confirms this reading. The install on the nodes is the maintainer's decision.
+      Ready, not applied, should Dagda refute it: on one node at a time, `collect_garbage: false` in
+      `/etc/macha/config.yaml` (keep a copy), then restart `macha`. **A `SIGHUP` reload does not change it**:
+      `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
+      (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
