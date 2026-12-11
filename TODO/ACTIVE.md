@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-10, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-11, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -21,8 +21,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
    2. **Running: fuzz** on build-2 (claim `fuzz`, one core, `J=1`, `logs/fuzz.log`, then 600 s for each target).
-      **Queued: coverage** (82.8% at 0.95.5), two cores on any of the three; then package with lintian, one claim each,
-      from `macha.bundle` as refreshed at `42364814`: copy it to the Pi first. Every long job is watched with
+      **Running: coverage** on build-5 (claim `Macha`'s two cores there, `logs/coverage.log`, pinned to two CPUs with
+      `taskset`), at `42364814`; compare with 82.8% at 0.95.5. **Left: package** with lintian, one claim. The sources at
+      `42364814` are `macha-42364814.bundle` on build-1 and build-2 (move it to `macha.bundle` first; on build-2 only
+      once fuzz ends) and `macha.bundle` on build-5. Every long job is watched with
       `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim is stopped at once, and
       resumes from its built objects on the same machine. A finding is checked again by its own configuration only.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
@@ -130,6 +132,9 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- `LLMS.yaml` on a default branch describes the release that branch holds, and goes there as one commit of its own (the
+  maintainer, 2026-12-11, approved for macha and dannan-libtorrent). Macha's client repositories are not this session's:
+  the coordinator was told that nobody has them open.
 - Plugins register no globals with GCC's ASan (2026-12-10): a workaround for a race in GCC 14's libasan, preferred to
   `report_globals=0`, which would drop the check everywhere, and to retries. It goes when Debian's GCC has a fix.
 - Found-issue 28 (crossed directory moves) is left to Ath (the maintainer, 2026-12-07), as 26 is: Ath's merged
