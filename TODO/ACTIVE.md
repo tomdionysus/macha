@@ -37,9 +37,22 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     coordinator's terms, 2026-12-11). Separately, two nodes **can** hand a swept object
     back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
     Dagda mends it in 0.8.6, test first; "Please do not build round it".
-- **Asked of the coordinator, 2026-12-11, answer awaited:** found-issues 31 (a sibling head does not outdate the collector's
-  inventory; found in Dagda 0.8.5's release notes). Mend it in 0.98.0, before step d, so that the sanitizers still run once
-  (recommended), or in the next release. Nothing is written. Step d waits for the answer.
+- **The sibling head and the collector (found-issues 31): into 0.98.0** (the coordinator, 2026-12-11), red test first, before
+  step d. Nothing is written; **Dagda's answer comes first** (asked 2026-12-11: equality or order, is either number stored,
+  the union of providers). Conditions:
+  1. The number moves with the accepted set, under the same lock, only on a real change; nobody can read the new set with
+     the old number. The inventory and the index of `maintenance_objects_cached` carry the number read before the walk.
+  2. Keep what the numbers say today: a node that knows of a higher generation it has not accepted deletes nothing.
+  3. A counter that starts again at 1 must never match something stored, nor look older.
+  4. Tests: a second head accepted during a sweep, the object's claim withheld; one that replaces the first at the same
+     generation between two sweeps; a node that is behind deletes nothing; the same head accepted again moves nothing. Say
+     which can be green only on 0.8.5, and do not mark them passed on 0.8.2.
+  5. A busy library must still finish a sweep: a case or a count showing that steady writes do not restart the inventory for
+     ever. If they can, the figure goes to the coordinator before a remedy is chosen.
+  Design put to Dagda: a counter S in memory; `generation()` is S, the inventory carries S, `known_generation()` is S, or S + 1
+  while a peer is known to be ahead. To check first: that `MetadataManager::converged()` never serves a head older than the
+  S read before it (`metadata_manager.cpp` 1532 reads `heads_revision`), and who else reads the inventory's generation.
+  0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
 - c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log with
@@ -466,6 +479,9 @@ Its files and history were checked first and four private names folded out; the 
 - An unreleased fix for a fault that can be used against a running service is pushed to neither server before its release:
   it stays on this machine, with a bundle under `../backups` (the coordinator, 2026-12-11), because both servers can be
   read by anyone. Ordinary work is pushed as before.
+- The sibling head's mend (found-issues 31) goes into 0.98.0 (the coordinator, 2026-12-11): it can delete data for good, and
+  0.8.5 asks for it. **It is the last source change taken into 0.98.0**, short of a fault in the mends themselves; anything
+  else found goes to the next release unless it loses data. `collect_garbage` stays on at the live nodes.
 - The failed writer's mend goes into 0.98.0 (the coordinator, 2026-12-11; the maintainer was told): a use after free in
   shipped code, mended at its cause, no stored format changed. Each background put has its own cancel, not the handle or
   the mount: a remount's reset lets the same handles go on.
