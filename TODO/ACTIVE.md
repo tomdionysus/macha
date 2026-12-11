@@ -12,15 +12,13 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 13:20Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
-- **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `silent-red.sh` (the destructor without its cancel: the
-  silent-peer case must fail twice; then the source is restored, built again, and the three suites run). Logs
-  `/home/maintainer/gate-098/logs/silent-red.*`. Case 2 runs there with its old setup, so it may fail as before.
-  `put-green.sh` before it is done (13:05Z): the silent-peer case 5 of 5, the failed-writer case 5 of 5, and the case that
-  used to fail, `test_publication_writer_failure_stays_invisible`, **40 of 40**, with the mended destructor.
-- **Then, under the same claim:** sync the source (the newest writer case and case 2's new setup are not there yet) and run
-  `beside.sh`: `test_an_abandoned_writer_cancels_no_other_publication` x10, case 2 x45. Then the whole `macha-tests` once.
-  Release the claim.
+**In hand, in this order (2026-12-11 13:35Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+- **Green on build-5 (13:16Z), on the source with a and the writer's mend:** 618 + 32 + 21, none failed (case 2 with its old
+  setup). The silent-peer case 5 of 5, the failed-writer case 5 of 5, `test_publication_writer_failure_stays_invisible`
+  **40 of 40**. With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
+- **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `beside.sh` (logs `/home/maintainer/gate-098/logs/beside.*`):
+  `test_an_abandoned_writer_cancels_no_other_publication` x10, then case 2's new setup x45, with the five longest waits.
+  Then the sibling head's red tests under the same claim; release it after the last whole run.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
   published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
@@ -29,7 +27,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     conditions are answered, by reading, and accepted or sent: the wait ends (a queued put never starts, a running one stops
     within 20 ms, the local disk's write of one extent is what is left); no handle outlives the store's stop; no other loop of
     the kind in `src/`; the cancel touches only the handle's own pending puts, of which a commit leaves none; a cancelled put
-    leaves at most an unclaimed object for the ordinary sweep. Owed: `silent-red`, the third case, and the cases under ASan and TSan.
+    leaves at most an unclaimed object for the ordinary sweep. Owed: the third case, and the cases under ASan and TSan.
   - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone): **answered by Dagda** (2026-12-11, by
     reading). The test's failure is its own setup's: the store pays the claims still owed for live tree nodes, rightly. The
     setup now waits until neither node owes a CONTROL claim (`store().control_owed_count()`) before it wipes the claims; it
@@ -60,24 +58,23 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   compares neither number, so `collect_garbage()` must commit against the state as it is then (it does: `mutate_delta`).
   **On 0.8.2 neither sweep asks again between deletes:** the mid-sweep case is tested on 0.8.5 only. Not covered by S + 1: a
   peer's head at our generation or lower that we have heard of and not accepted; claims and the grace protect there.
-  Design (read against the code 2026-12-11; not written): a counter S in memory, beside `heads_revision_`, which cannot serve:
-  it moves after `m_` is released, so a reader can see the new set with the old number, and it moves on calls that change nothing.
-  - S moves under `m_`, in one function that compares the accepted hashes and the set-aside ones with those it last saw. Called
-    at the start of `persist_heads_locked` (before the write, which can throw with the set already changed), after `load_heads`
-    and from `note_set_aside_locked`. A certificate that only gains witnesses moves nothing.
+  Design (settled against the code 2026-12-11; being written). **S replaces `heads_revision_`**, which has one reader
+  (`MetadataManager::local()`) and the fault that it moves after `m_` is released and on calls that change nothing:
+  - S moves under `m_`, in one function that compares, for each accepted head, its hash, whether it is set aside and whether it
+    is flagged unreconstructable, with what it last saw. The flag counts because a repaired head opens the sole-head gate again:
+    an inventory taken without it must not pass then. Called at the start of `persist_heads_locked` (before a write that can
+    throw), at the end of `load_heads`, where a head is set aside, dropped or cleared, and where the flag is set or lifted. A
+    certificate that only gains witnesses, or a retry that fails again, moves nothing.
   - `generation()` is S; `known_generation()` is S, or S + 1 while `MetadataServer::remote_generation()` is above the replica's.
-  - **The walk must not take an older head than its stamp.** `converged()` answers from a cache checked by generation alone, so
-    after a sibling it can give the old head: an inventory stamped with the new S would then hide the fault for good. The walk
-    takes `local()`, and `local()` is keyed by S in place of `heads_revision()`, for the reason above.
-  - The catalogue's half has the same gap: `CatalogueManager::maintenance_head` (`catalogue.cpp` 2622) takes `current()` and
-    compares generations. Both halves must come from the one view.
-  - `maintenance_index_generation_` becomes S. With several heads S is stamped as well: the sole-head gate is shut then, and S
-    moves when the set shrinks to one.
-  - `MaintenanceObjects::metadata_generation` is read only by the filesystem and the reachability adapter (checked).
-  - Besides `persist_heads_locked`'s callers, `reanchor_history` drops a certificate (`metadata.cpp` 3626, persisted at once) and
-    `flag_unreconstructable_locked` excludes a head from reads without changing the accepted set: S stays there.
-  - Condition 5, by reading: each commit already moves the generation and costs one rebuild today; S moves once per commit too,
-    and once more for each sibling or merge. The case counts it.
+    "Behind" is read before S, so an acceptance between the two cannot give the old number.
+  - The filesystem's index is stamped with S, read before the view, and is used again only at the same S. The view is
+    `local()`, not `converged()`, whose cache is checked by generation alone and can give the old head after a sibling.
+  - The catalogue's half takes its root and roots from the same index, not from `current()`; `maintenance_head()` goes.
+  - With several heads S is stamped as well: the sole-head gate is shut then, and S moves when the set shrinks to one.
+  - Condition 5, by reading: each commit already costs one rebuild today; S moves once per commit too, and once more for each
+    sibling or merge. A case counts it.
+  - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
+    claims and the grace protect its objects. It is so today.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
