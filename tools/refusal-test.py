@@ -196,6 +196,8 @@ class RefusalTest(upgrade.UpgradeTest):
         # Metadata is written to two nodes: with one peer stopped the returned node is the other.
         peers[1].stop()
         self.files.change(peers[0], f"pair-{case}", 14)
+        # Both rounds change the same older files: one after the other, or it is a conflict.
+        self.agree([node, peers[0]])
         self.files.change(node, f"pair-returned-{case}", 14)
         self.agree([node, peers[0]])
         peers[1].start()
