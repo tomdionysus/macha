@@ -257,28 +257,30 @@ Its files and history were checked first and four private names folded out; the 
     by a hook. (4) The test prints the size found and written, and looks for `fuse_writes_retired_unlinked` before it
     stops. (5) The claim kept for ever goes into the notes as a known limit. Checks to repeat if it goes into 0.98.0:
     TSan, ASan and UBSan suites, lint, tidy; fuzz only if a target reads a changed file. Not coverage.
-  - *Read 2026-12-11 for the fix (worktree `../macha-author`, branch `fix/author-change`, local, no code yet):*
-    - **Condition 1: memory is enough, by reading.** `note_author_accepted` changes memory only today; `accepted` reaches
-      `author.meta` with the next reservation. A restart empties the decoded cache and every inode's `published_dot`, the
-      head itself is durable, and an author that was replaced is never continued. So no format change. A test must show it.
-    - **(a)** `FileSystem::commit_file` (`filesystem.cpp:2331`) hands back an entry without its new number: the manager
-      stamps it after the callback (`metadata_manager.cpp:1721`). Set `supplied_delta.mutation_sequences[origin]` before
-      `mutate()` (`:1694`, today `:1728`), have `commit_file` put that number in the returned copy's
-      `provenance.content` after `record_entry_change`, and have the mount take `published_dot` from
-      `committed.provenance.content` (`fuse_frontend.cpp:3971`). `own_latest_mutation` then has no user: remove it.
-      Check first: who compares `committed` with its provenance (`confirm_data_from_snapshot`, `same_base_content_locked`,
-      `journal_data_published`), and that no callback replaces the whole delta.
-    - **(b)** a memory-only `MetadataDot latest_accepted_` in `MetadataReplica`, set by every `note_author_accepted`,
-      filled from `author.meta` on load, returned by `author_accepted()`; `author_.accepted` keeps its check for writes.
-    - (b) alone is not enough: a write that changes the author builds on a head lacking the last commit, so a view holding
-      that write may lack the file's commit.
-    - **(c) may lose more than today in one case, by reading:** a restored node, no marker, three heads: the two merged
-      lack its last accepted number and the third holds it. Today the merge changes the author, which by chance keeps the
-      next write from reusing a number the peers have seen; with (c) it would reuse it. (a) and (b) should turn both red
-      cases green without (c). **Recommend leaving (c) out; tell the coordinator, with the test that shows it.** The
-      needless author change and its warning then stay, as today.
-    - No fuzz target reads a file this changes (auth records, catalogue snapshot, epub, http, json and mobi seen; the list
-      was cut short, look again).
+  - ***In progress 2026-12-11:*** worktree `../macha-author`, branch `fix/author-change` (local). **(a) and (b) are written
+    in six source files with `docs/metadata.md`; not built, not committed.**
+    - (a) `MetadataDelta::mutation` (never encoded) carries the mutation's number into its edit; `commit_file` puts it in the
+      entry it hands back; the mount's `published_dot` is that number. `own_latest_mutation` is gone. The FUSE journal does
+      not encode it, so the way back to 0.97.2 is not touched.
+    - (b) `MetadataReplica::latest_accepted_`, in memory only, survives a change of author. `author.meta` keeps its format.
+    - **(c) is left out, by reading:** a restored node, no marker, three heads: the two merged lack its last accepted number
+      and the third holds it. Today the merge changes the author, which keeps the next write from reusing a number the peers
+      have seen; with (c) it would reuse it. The needless author change and its warning stay, as today. **Tell the
+      coordinator, with the unit test that shows it.**
+    - **Tests to write:** (1) `test_storage_metadata.cpp`, after `test_a_broken_author_chain_starts_a_new_author`:
+      `author_accepted` after a new author is the old dot; a restart between the commit and the note continues the same
+      author; a merge lacking an accepted number, then a write on a head that holds it, never gives the spent number (the
+      case against (c)). (2) `test_rpc_cluster.cpp`, after `test_history_is_not_truncated_while_two_heads_are_held`
+      (its foreign head is the pattern): a node whose whole directory is put back from a copy, without and with
+      `<state_path>/metadata/author-chain-broken`, first act a merge with a peer's head holding its lost commit: every
+      entry is there, the next write's number is not the lost one, and it outlives a later merge. (3) the lagging-view cases
+      in `test_filesystem_fuse.cpp` 815 to 950: a real merge in the gap. Heads fold lowest hash first, so in the
+      publication guard make two peer heads without this node's latest number (clock one short, the file erased) and
+      draw `previous` at random until both hashes are below this node's head, then call `metadata.read_record()`; see the
+      change by `author_ids().front()`. Print the size found and written, and look for `fuse_writes_retired_unlinked` before
+      the size checks and before `stop()`.
+    - Then build and run on a Pi under a claim, also once with (a) and (b) each taken out; commit; push to both servers.
+      No fuzz target reads a file this changes.
   - *The terms* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
     the checks to run again go to it before the repin; it puts 0.98.0 or later to the maintainer. **Design to it before
     code**, answering: does the chain check still fire for a commit that builds on a head without the node's own (the
