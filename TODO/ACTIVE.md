@@ -30,8 +30,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       libdagda-dev=0.8.2"`. On a new Pi copy `gate.sh` and `macha.bundle` there first.
       **Watch it with `package-watch.sh <address> <host>` and the upgrade test with `upgrade-watch.sh`**, in the
       background: the scheduler gives two minutes' notice to yield to a priority session, and these stop the job and
-      release the claim by themselves. **The sixth upgrade run began at 03:22Z on build-3** (claim `upgrade`, until
-      04:37Z, `logs/upgrade.log`).
+      release the claim by themselves. `refusal-watch.sh` is the same for the refused-store test.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
@@ -85,38 +84,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `/etc/macha/config.yaml` (keep a copy), then restart `macha`. **A `SIGHUP` reload does not change it**:
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
-   8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **The sixth run is on, on build-3
-      since 03:22:47Z**: one core, in `/home/maintainer/gate-098/upgrade`, log `logs/upgrade.log`, ending in
-      `== upgrade exit=`. By 03:33Z: the upgrade one node at a time, the collector and each node read alone all passed on
-      0.98.0, and stage 4 (one node back) had begun. The five before it ended on faults of the script or the gate, none
-      of Macha's. A start whose log has `retention journal recovered` fails the test; the custody file's sha256 is
-      compared at every start; `--new-libs` takes debs that apt does not have yet (for Dagda 0.8.5). The collector is
-      woken by a small file at each look (Open items), so a pass does not show that it finishes by itself. The
-      coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in `../macha-stack` (with its
-      section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`.
-      - Three `debian:trixie` containers (`--device /dev/fuse`, `SYS_ADMIN`), replicas 3, each one's state on a Docker
-        volume, the released `macha` 0.97.2 and `dannan-tools` 0.12.4 from apt, the new libraries installed beside.
-        `collect_garbage: true`, a short `garbage_grace_ms`, small extents. Only stores it makes; volumes removed after.
-      - The expected names and SHA-256s are kept by the script; a missing, extra or different file fails it.
-      - Steps: (1) on 0.97.2 write, overwrite, rename, delete until the collector has removed objects; (2) upgrade one
-        node at a time with changes while mixed; (3) past the grace after the last upgrade, the collector removes again;
-        restart; (4) read every file on each node with its peers stopped and its cache emptied; (5) one node back to
-        0.97.2 with two on 0.98.0, changes both ways, then all three back, and (4) again; (6) with a node gone while
-        debts to it stand, open that store with 0.97.2: a clean refusal, ignored debts, or damage.
-      - Whether dannan-tools 0.14.1 reads custody made by 0.12.4 (`dannan-custody show`) is **still open**: the sixth run
-        printed "does NOT read it", but the cause it gave is `state path ... already in use`, as the script asked while
-        macha ran. Corrected in the script (the node is stopped for it); the run on 0.8.5 answers it.
-      - Found by reading, for (6): Dagda 0.5.0 has no owed-copies journal (it came in 0.6.0), so 0.97.2 should ignore
-        the debts, not refuse them as the CHANGELOG's 0.98.0 downgrade line says. Correct that line to what the test
-        shows, with the cost (owed copies are not pursued until the node is on 0.8 again). Dagda confirmed
-        by reading that a paid debt's frames stay in the journal and 0.7.0 refuses them, whatever the count; 0.8.5
-        rewrites the journal when the last such debt is paid and at open. So the CHANGELOG gives no
-        `control_owed_count` rule for 0.97.2 unless the test shows it matters.
-      - The run on 0.8.2 proves the script and finds faults early. The one that counts runs on Dagda 0.8.5 (item 9).
-      - A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
-      - Macha shows `control_owed_count` nowhere. Only if Dagda keeps that number in a rollback step, show it beside
-        repair in Status; not for 0.98.0 if 0.97.2 does not depend on it.
+   8. **The upgrade test, before the tag.** Passed on Dagda 0.8.2 on 2026-12-11, its sixth run (COMPLETED.md).
+      `tools/upgrade-test.py` is committed on `feature/stack-0.14` (`bff727ed`) with its section in `docs/packaging.md` and
+      its line in `LLMS.yaml`. **The run that counts is on Dagda 0.8.5** (item 9), once. `--new-libs` takes debs that apt
+      does not have yet. Run a copy in a directory named for its commit. Still to learn from that run:
+      - whether dannan-tools 0.14.1 reads custody made by 0.12.4: the sixth run asked while macha ran, so its "does NOT
+        read it" is wrong (corrected in the result file); the script now stops the node first;
+      - writes on a peer while a node is being put back, and new files on the node as soon as it serves;
+      - how the `metadata author chain cannot be continued` warnings compare with 0.97.2's: the sixth run's node logs went
+        with its containers. Read them while that run is on.
+      A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
    9. **0.98.0 goes out on Dagda 0.8.5; the tag waits until it is staged** (the coordinator, 2026-12-11). On 0.8.2 the
       owed-copies journal only grows once it holds 512 frames and nothing is owed, with a warning each time; nothing is
       lost, but the nodes should change Dagda once. Fuzz finishes on 0.8.2. On the coordinator's word: read 0.8.3 to
@@ -144,7 +121,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
         silent cut to answer for 0.5.0 and 0.8.5. Run nothing on the live stores. Macha refuses an extent past 64M
         itself, but does not check the packing threshold, so there Dagda's refusal is what an operator sees.
    10. **The install steps** (for `docs/packaging.md`, written in
-      `../macha-stack`, uncommitted until the test passes; not tried on a node). Before the upgrade, with the
+      `../macha-stack`, `bff727ed`; not tried on a node). Before the upgrade, with the
       service stopped: copy the whole state directory, `retention/` included; say how much space it needs, and prove the copy
       by comparing sizes and sha256s. If 0.98.0 refuses the store: stop the service, keep the directory and the journal,
       **never start 0.97.2 on it** (0.5.0 would cut the journal, and its collector may then delete what those claims
@@ -234,7 +211,7 @@ Its files and history were checked first and four private names folded out; the 
   event, an injected clock), then the cure in `maintenance.cpp`, where an incomplete sweep sets the time of the next one
   itself; not a larger limit, and not a periodic event. The upgrade test wakes the collector, so its pass does not
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
-  Named in 0.98.0's known limits (uncommitted): no bound on how long the space stays used. Reproduced on 0.97.2 only;
+  Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
 - Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
   mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
@@ -256,7 +233,7 @@ Its files and history were checked first and four private names folded out; the 
   - *Not affected*: file ids are random 128-bit (`metadata.cpp:130`); FUSE inode numbers stay on the node and are not in
     the metadata. Not checked: an old copy's unfinished FUSE operations being replayed, and the retention ledgers.
   - *Already half known*: `docs/operations.md` told operators to delete `metadata/author.meta` after a restore. That has the
-    marker's effect and misses the FUSE numbers. The section is rewritten (uncommitted) as "Starting a node from a copy
+    marker's effect and misses the FUSE numbers. The section is rewritten as "Starting a node from a copy
     of its store", linked from `docs/packaging.md` and the changelog: never while other nodes are alive.
   - *Refilling an empty node*: `rpc_cluster/test_replacement_node_recovers_namespace_and_replication` shows one
     directory and one file, two nodes, two copies. Nothing shows accounts, catalogue or artwork, so it is not recommended
@@ -271,7 +248,7 @@ Its files and history were checked first and four private names folded out; the 
     file unchanged.** Macha opens accounts, sessions and rates, joins the cluster and starts the accounts' gossip
     (`service.cpp:605`) before it opens the store on another thread (`service.cpp:554`). On a refusal it logs `server
     service initialization failed` and **goes on running**, still taking account changes, until it is stopped by hand
-    (said in `docs/packaging.md`, uncommitted). Dagda (`node.cpp:227`) refuses (a) early, for locks, a v18 backend or
+    (said in `docs/packaging.md`). Dagda (`node.cpp:227`) refuses (a) early, for locks, a v18 backend or
     the state layout, before any object is touched; (b) late, for a packing limit, the claims journal or an unmarked
     claims ledger, with CONTROL and the cache open and DATA recovering on its own thread: these may cut an incomplete
     pack tail, remove leftover temporary files, rewrite accounting or write a missing marker. The refused journal is
@@ -288,8 +265,9 @@ Its files and history were checked first and four private names folded out; the 
        it under its own identity and count it in votes. Custody is tried in both directions.
     4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
     5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
-    **How to build it** (2026-12-11): `tools/refusal-test.py` in `../macha-stack` is written, uncommitted and
-    has never run; it needs one core after the upgrade run. It stands on
+    **How to build it** (2026-12-11): `tools/refusal-test.py` (`43c57574` on `feature/stack-0.14`). **Its
+    first run began at 03:47Z on build-3** (claim `refusal`, until 05:17Z, `logs/refusal.log` ending in `== refusal
+    exit=`), watched by `refusal-watch.sh`. It stands on
     `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
     - *Compare the store:* `dagda-tools` (apt) on the refusing node, beside 0.97.2's libraries. `dagda-migrate --state
       /data/state --node-state /data/state --cluster-key /data/cluster.key --credential macha-custody --credentials-dir
@@ -315,11 +293,9 @@ Its files and history were checked first and four private names folded out; the 
     (`manifest.cpp:1291`), and the refusal is for a frame that opens and cannot be decoded; it also reads the whole disk.
     `--dry-run` may leave lock files. The coordinator has asked Dagda for one, after
     0.8.5's tag; build none here. The tag does not wait for it, and the install need not if step 2 passes (its decision).
-  - *The sixth upgrade run does not write on a peer while a node is being put back*, nor only new files on the node as
-    soon as it serves. `tools/upgrade-test.py` (uncommitted) now does both (`go_back`); the run on 0.8.5 is the first to.
-    Tried 2026-12-11 on stand-ins (`build/gate-098/standin/go_back.py`): it passes, and fails when one write is lost.
-    The sixth run uses its own copy on build-3 (sha256 `d158c9cb...`, from 02:02Z). From the next run on, the copy on the
-    Pi is named for its commit, and the script is committed first.
+  - *The upgrade test now writes on a peer while a node is being put back*, and new files on the node as soon as it serves
+    (`go_back`). It passes on stand-ins (`build/gate-098/standin/go_back.py`), and fails there when one write is lost;
+    the run on 0.8.5 is the first real one.
   - *The fix* (the coordinator's terms, 2026-12-11): **design to the coordinator before any code.** Red tests: the new
     file that vanishes, the peers' safe file that is deleted, the lost FUSE batch; each with and without the marker
     (`<state>/metadata/author-chain-broken`). A restored node finds out by itself that it is one before it takes any
@@ -367,7 +343,7 @@ Its files and history were checked first and four private names folded out; the 
   answered. If there is no answer when 0.8.5 is staged, ask with the question dialog before the repin; 0.8.2 wins if
   the maintainer wants it, and the coordinator gets the maintainer's words.
 - The upgrade test's pass counts only with the custody file's sha256 unchanged at every start and no cut claims journal
-  (the coordinator, 2026-12-11); its files stay uncommitted in `../macha-stack` until it has passed once.
+  (the coordinator, 2026-12-11).
 - The release package is built in a clean `debian:trixie` container, never on a Pi's own packages (2026-12-11): Raspberry
   Pi's ffmpeg has epoch 8, so a package linked against it cannot be installed on Debian. The upgrade test found it.
 - The collector defect waits for the release after 0.98.0, whose scope is the repin (the coordinator agrees,

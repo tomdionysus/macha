@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
 
+## 2026-12-11 -- 0.98.0: the upgrade and rollback test, on Dagda 0.8.2
+
+Passed on build-3, 03:22Z to 03:46Z, one core: 0.97.2 to `0.98.0+git.gafe8a93` (deb sha256 `3e7c6c29...`) and back, three
+nodes in containers. Up one at a time; one back with two on 0.98.0; all three back; every file right after each stage and
+on each node alone (165 at the end). No start cut its claims journal or changed its custody file. With a node absent,
+0.98.0 left debts; 0.97.2 opened that store, served it and left the record unchanged, and 0.98.0 then still named 28
+objects and 83 CONTROL debts. Not shown: that the collector finishes by itself (it was woken at each look), whether
+dannan-tools 0.14.1 reads 0.12.4's custody (asked while macha ran), and writes during a node's way back. The five runs
+before it ended on faults of the script or the gate. Committed as `bff727ed`, with the CHANGELOG's downgrade item put right.
+
 ## 2026-12-11 -- 0.98.0 gate: package, on Dagda 0.8.2
 
 Passed at `afe8a930` in a clean `debian:trixie` container on build-3, 03:19Z: `0.98.0+git.gafe8a93` arm64, sha256
