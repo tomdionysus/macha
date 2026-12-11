@@ -12,7 +12,7 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand (2026-12-11 14:40Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
+**In hand (2026-12-11 15:00Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
 the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
 `COMPLETED.md`, "0.98.0's last mends".
 - **First, the small rule (the coordinator, 2026-12-11; the last source change of 0.98.0).** While an accepted head is set aside or
@@ -23,6 +23,18 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
     Status if that needs no stored format;
   - forced tests, red first, once each: one per kind of head (the claim stays and the object stays), and one that collection goes
     on once the head is usable or dropped. No stored format changes.
+  **Design, worked out by reading, no line written yet.** One flag on `MetadataReplica` (`collection_held()`, true at construction),
+  settled in `note_heads_locked` (so under `m_`, at each change of the set) and in `mark_recovered`. Held while the set is empty,
+  recovery is required, or an accepted head is unreadable, set aside, or (with more than one head) in the persisted
+  set-aside times, which gives the reason right after a restart. So those times load before the first note, and `set_aside` and
+  `expire_set_aside` note after they change them. The two WARNs go there too.
+  `MachaReachability` asks it through `MetadataServer`: `release_head()` answers none, `known_generation()` answers "behind" (Dagda
+  asks it before each CONTROL delete, and from 0.8.5 before each DATA delete), `release()` answers incomplete,
+  `within_control_epoch()` refuses. `known_collection_generation()` stays as it is. Several usable heads keep today's gate.
+  To check: that a held pass does not make the maintenance loop spin; that `diagnostics()` may read the flag; whether repair's
+  reclaim of surplus copies deletes by claims. Tests: `tests/test_maintenance_trace.cpp`, beside
+  `test_a_node_that_is_behind_deletes_nothing`, with `accept_sibling_head` (`tests/test_support.hpp:76`) and `replica.set_aside`;
+  for the unreadable head `flip_history_frame` as in `tests/test_storage_metadata.cpp:1020`.
 - **Then, on that source, once each:** release build and the ordinary suite; ASan with UBSan; lint; tidy; TSan with `-fsigned-char`
   (`gate.sh`'s `tsan` step needs the flag; a failure is read for which of the two it is). One claim per step. The ASan run on
   `719f2595` was stopped while it built its dependencies, on the coordinator's word: no result. Ship a new `macha.bundle` first.
