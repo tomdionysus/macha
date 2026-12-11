@@ -22,9 +22,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     (and launches it again); the puts behind it outlive the handle and write into a store that is stopping. The mend is
     written in `../macha-stack` (uncommitted): the destructor waits for every running put and launches none; the executor
     counts a put inside its task. **Red is shown** (build-5, the old destructor, `build/gate-098/put-red.sh`): the new case
-    `test_a_failed_writer_leaves_no_put_running` failed 5 of 5, four at `puts.active == 0`, the third run without a
-    `REQUIRE` line (its log `put-red.3` is not explained yet). The green run
-    (`build/gate-098/put-green.sh`, logs `put-green.*` on build-5) started at 12:55Z under the claim `writer`. Then red once
+    `test_a_failed_writer_leaves_no_put_running` failed 5 of 5, four at `puts.active == 0` and the third by the crash
+    itself (signal 11). The green run
+    (`build/gate-098/put-green.sh`, logs `put-green.*` on build-5) started at 12:48Z under the claim `writer`. Then red once
     for the silent-peer case, with the cancel taken out of the destructor, and the whole suite.
     The coordinator takes the mend into 0.98.0 (2026-12-11) on these conditions, with what reading has shown so far:
     1. *The wait must end; name the deadline; hold no lock a put needs; a case with a put that never gets an answer.*
