@@ -26,9 +26,20 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
 - **At the repin to Dagda 0.8.5:** put `test_a_head_accepted_during_a_sweep_keeps_what_it_names` (local,
   `build/gate-098/mid-sweep-case.cpp`) into `tests/test_maintenance_trace.cpp`, before "A viewer arriving while a repair step
   runs". Red on 0.8.2 as expected (build-5, once), since 0.8.2 does not ask again between deletes; it is not passed yet.
-- **Waiting on the coordinator:** whether the clients are to retry a 503 `node_starting` by themselves (none does now), and its
-  announcing the reason to them; whether the gap of a set-aside head's objects (found-issues 31) can wait for the next release.
-- **Owed to the next gate, not this one:** one run with `-fsigned-char` on a Pi, or a hosted x86-64 job whose failures are read.
+- **Waiting on the coordinator (asked 2026-12-11, the tag waits for it):** claims do not cover every object of a head set aside
+  or not readable (found-issues 31, the three cases). Recommended for 0.98.0: while such a head is accepted here, neither a
+  delete nor a claim's release; one forced test each, red first; no stored change. Case 3 with the restore fault, in the next
+  release. No source changes before its answer. If taken: ASan is let finish, lint, tidy and TSan wait for the new source,
+  and only the touched suites run under ASan again.
+- **`-fsigned-char`, once:** the TSan step builds with it (the coordinator, to save a build); a failure is read for which of the two
+  it is. `gate.sh`'s `tsan` step still has to be given the flag and copied to the Pis.
+- **Text for 0.98.0, after that answer:** the "Known limit" lines in `CHANGELOG.md` (the missed notice, and the set-aside head
+  unless the rule is taken), a sentence at `garbage_grace_ms` in `docs/configuration.md`, the reason `node_starting` in the API docs
+  and `LLMS.yaml`; check that `test_an_abandoned_writer_cancels_no_other_publication` names its rule in its comment.
+- **`node_starting` in the clients** (the coordinator's terms): one retry, not a loop, only for that reason, after `Retry-After` with an
+  upper bound, then the present message. First read that the 503 always goes out before anything of the request has begun, and
+  whether `Access-Control-Expose-Headers` names `Retry-After` (if not: a fixed wait). Not a condition of 0.98.0. Write it into the
+  plan of each client Macha looks after and name the others to the coordinator, React Native and Tizen included.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
@@ -451,6 +462,10 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- The three mends are accepted (the coordinator, 2026-12-11). The mid-sweep case runs once on Dagda 0.8.5 after the repin and goes
+  into the tree only when green; red there: stop and tell it. The sanitizers are not run again after the repin.
+- The next release closes found-issues 32 with a digest of the accepted set beside the generation in the heartbeat, a difference
+  counting as behind; to be said there: what an older node does with it. A forced test first, red.
 - **No brute force testing** (the maintainer, 2026-12-11, word for word): "Remind all agents that bullshit brute force 1000 run
   testing is poor engineering and will not be tolerated." A race is proved by one test that forces its order through the
   injected clock, store or scheduling point, red then green, once. If an order cannot be forced, name the missing seam to the

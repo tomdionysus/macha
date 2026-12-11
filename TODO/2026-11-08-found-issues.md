@@ -293,8 +293,24 @@ Ordered by what they cost a user.
     its walk. On Dagda 0.8.2 a mend closes the gate only between steps; its full effect needs 0.8.5.
     **Mend written for 0.98.0** (2026-12-11, `719f2595`, green): the number moves once per change of the set; the inventory and
     the index carry the one read before the walk; a node that is behind answers one more than its own as known.
-    Not covered, and not new: with one usable head the release gate is open while the objects of a head set aside or not
-    readable are protected by their claims and the grace alone.
+    **Not covered, and not new** (read, 2026-12-11, nothing run): with one usable head the collector and the claims' release go on
+    while another head is set aside or not readable, and claims do not protect all that head names.
+    - *Covered:* file DATA, as each write, append and rename claims all the file's extents under its own dot; a claim is released
+      only when the sole usable head lacks the object and its clock covers the dot, and a sweep that sees a claim starts the
+      object's grace again.
+    - *Case 1, CONTROL a head inherits* (tree nodes; catalogue shards by the code): a commit claims only the nodes it changed. A
+      node that the usable head has rewritten at t0 and the other head still names keeps its old dot, which the usable head covers:
+      released, and deleted at t0 + the grace, less than one grace after the other head's acceptance if that came after t0. That
+      head can then no longer be merged from here, and is lost if no other node holds the node (not checked whether its author
+      always does). The missed notice (32) has the same hole.
+    - *Case 2, a claim not delivered:* the peers' claims are owed in memory only (`MetadataManager::owe`), lost if the author stops. A
+      peer may delete its old copy; at least one claimed copy stands.
+    - *Case 3, the author's record is one commit late on disk:* `author_.accepted` is written at the next reservation, so a node
+      restarted after W:n whose newest head cannot be read passes the check in `reserve_mutation_dot` with n-1, writes W:n+1 on a head
+      without W:n, and the unreadable head is dropped as covered: an acknowledged commit lost without a word. To be cured with
+      the restore fault.
+    Set-aside heads are dropped after the grace (`expire_set_aside`); for an unreadable one nothing ends the wait but a repair from a
+    peer or a later head that covers it.
 32. **A missed notice of a second head at the same generation is not put right by maintenance alone** (read, 2026-12-11;
     nothing run). A node announces a generation, not a head, and a peer that already stands at that number sees nothing new.
     The same when the peer cannot be read in the one run the notice caused. The next converging read, membership change or
