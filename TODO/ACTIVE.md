@@ -239,6 +239,8 @@ Its files and history were checked first and four private names folded out; the 
   event, an injected clock), then the cure in `maintenance.cpp`, where an incomplete sweep sets the time of the next one
   itself; not a larger limit, and not a periodic event. The upgrade test wakes the collector, so its pass does not
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
+  Named in 0.98.0's known limits (uncommitted): no bound on how long the space stays used. Reproduced on 0.97.2 only;
+  for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
 - Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
   mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
   Every file was right. Compare with 0.98.0 in the next run.
@@ -274,6 +276,9 @@ Its files and history were checked first and four private names folded out; the 
     0.98.0; otherwise the document ships strict.
   - *The sixth upgrade run does not write on a peer while a node is being put back*, nor only new files on the node as
     soon as it serves. `tools/upgrade-test.py` (uncommitted) now does both (`go_back`); the run on 0.8.5 is the first to.
+    Tried 2026-12-11 on stand-ins (`build/gate-098/standin/go_back.py`): it passes, and fails when one write is lost.
+    The sixth run uses its own copy on build-3 (sha256 `d158c9cb...`, from 02:02Z). From the next run on, the copy on the
+    Pi is named for its commit, and the script is committed first.
   - *The fix* (the coordinator's terms, 2026-12-11): **design to the coordinator before any code.** Red tests: the new
     file that vanishes, the peers' safe file that is deleted, the lost FUSE batch; each with and without the marker
     (`<state>/metadata/author-chain-broken`). A restored node finds out by itself that it is one before it takes any
