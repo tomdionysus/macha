@@ -43,8 +43,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded. Queued 2026-12-11 for two cores (claim name
-      `hosted`, build-1 reserved at 04:35Z): **the author red test uses them first**
-      (`build/gate-098/author-red.sh`), then this; refresh `macha.bundle` and the steps from the branch's head before it runs.
+      `hosted`, build-1 reserved at 04:35Z): the author red test used them first, now this; refresh `macha.bundle` and the steps from the branch's head before it runs.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
@@ -230,8 +229,8 @@ Its files and history were checked first and four private names folded out; the 
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
   Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
-- **The author-chain warning, and the short-file fault it may reopen** (read, not proven until the red test has run; 0.97.2
-  and 0.98.0 alike). 0.97.2 warned `metadata author chain cannot be continued` 7 times in the refused-store run, every file
+- **The author-chain warning, and the short-file fault it may reopen** (**red 2026-12-11**; 0.97.2 by
+  reading only). 0.97.2 warned `metadata author chain cannot be continued` 7 times in the refused-store run, every file
   right. Cause: the background merge takes the two lowest hashes of three standing heads (`metadata_manager.cpp:1132`);
   when neither is the node's own, the number it reserves for its retention claim (`:1248`) fails the chain check and the
   node takes a new author id for nothing. Not the number reuse of a restored node: number, commit and head set are synced
@@ -242,11 +241,15 @@ Its files and history were checked first and four private names folded out; the 
     (`fuse_writes_retired_unlinked`). In the first gap only a merge can do it: writes hold `mutation_mutex_` from one to
     the other. In the second a write can too (its head lacks an accepted mutation, or the marker stands), so a fix in
     the merge alone would not cover it.
-  - *Red test:* branch `test/author-rotation` (`b13d1f3b`, worktree `../macha-author`, both servers, **never run yet**):
+  - *Red test:* branch `test/author-rotation` (`b13d1f3b`, worktree `../macha-author`, both servers, **red on build-1 04:47Z, Dagda 0.8.2**: both cases
+    read back short after write, fsync of the first half, flush and release succeeded; the control passes):
     `test_a_new_author_before_a_commit_...` and `..._after_a_commit_...`, by the publication guard and the
     `publication_committed` hook; they end at the file read back after flush and close. Run: rsync to
     `macha-repin` on build-1 or build-2, incremental `build-0.98`, `macha-tests` with that case.
-  - *After it* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
+  - *Sent to the coordinator 2026-12-11 04:50Z:* result, design, size, checks to repeat (TSan, ASan+UBSan, lint, tidy). **Waiting
+    for its answer on the design, and the maintainer's on 0.98.0 or the next release.** No code before. To check first:
+    whether the last accepted number must be persisted (`author.meta`'s format, and the way back to 0.97.2).
+  - *The terms* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
     the checks to run again go to it before the repin; it puts 0.98.0 or later to the maintainer. **Design to it before
     code**, answering: does the chain check still fire for a commit that builds on a head without the node's own (the
     restored node needs it); can a claim labelled without it be released wrongly, or never.
