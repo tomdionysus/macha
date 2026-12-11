@@ -230,7 +230,9 @@ Its files and history were checked first and four private names folded out; the 
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
 - Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
   mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
-  Every file was right. Compare with 0.98.0 in the next run.
+  Every file was right. In the refused-store run (2026-12-11, 0.97.2 on all nodes each time) it came 7 times, once before
+  any refusal. The six looked at were each followed within the second by `metadata histories reconciled ... conflicts=0`:
+  two nodes had authored at once. Compare with 0.98.0 in the next upgrade run.
 - **First in the release after 0.98.0, ahead of the collector stall (the coordinator, 2026-12-11): a node started from a
   copy of its state can lose acknowledged changes in silence.** By reading, not reproduced; 0.97.2 and 0.98.0 alike
   (`metadata.cpp` is the same file in both). It does not hold 0.98.0, whose known limits name it.
@@ -280,29 +282,14 @@ Its files and history were checked first and four private names folded out; the 
        it under its own identity and count it in votes. Custody is tried in both directions.
     4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
     5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
-    **How to build it** (2026-12-11): `tools/refusal-test.py` (`43c57574` on `feature/stack-0.14`). **First run,
-    2026-12-11, build-3 (`logs/refusal.log`), stopped in its second case on the script's own fault:**
-    - *Early refusal (unknown layout): passed.* Every object, claim and record the same; only `connectivity/inbound.bin`,
-      `membership/known-nodes.bin`, `observation/observations.jsonl` and `users/users.bin` changed. An account made on the
-      refused node reached both peers. 0.97.2 then served under its own id, and wrote with one peer stopped.
-    - *Journal refusal:* 0.98.0 refused the unreadable frame by name and offset, "nothing was changed". The store after it
-      has all 88 complete records the same; only the 60 bytes of the planted torn tail went. The script counted the pack's
-      new size as damage. 
-    - **Second run (`082378fc`, `logs/refusal-run2.log`, node logs in `refusal-082378fc/`): early and journal passed whole**,
-      0.97.2 serving again after both with nothing lost. *kill -9* (80 ms after the start, before DATA had recovered): the
-      store was the same but for the planted tail; stopped by a yield to Dannan before 0.97.2 had started after it.
-    - Its node logs showed two standing conflicts (`/meanwhile-early/001.bin`, `004.bin`): the script's doing. It changed
-      the same old files through two nodes with no wait between, and Macha recorded that rightly. Both scripts now let the
-      nodes agree first (`76e2e4b1` and the commit after it). The passed upgrade run had the same step, its node logs are
-      gone, and its files were right.
-    - `691da1b6` is stricter, on the coordinator's word: it accepts only the planted 60 bytes cut at the pack's own end
-      before they were added, and no change to the claims journal. **The next run uses the branch's head.**
-    - 0.12.4's dannan-tools reads custody made by 0.14.1 (shown). The other direction is the upgrade run's on 0.8.5.
-    - Third run queued (one core, `--any`, `claim-board wait`), whole, with the stricter filter: it is the run that counts
-      for 0.8.2 (the coordinator, 2026-12-11).
+    **How it is built:** `tools/refusal-test.py` on `feature/stack-0.14`, with its section in `docs/packaging.md`.
+    **Passed whole on Dagda 0.8.2, 2026-12-11** (`7be197e8`, all three cases, 0 conflicts after each; COMPLETED.md).
+    Not tested: peers already on 0.98.0. 0.12.4's dannan-tools reads custody made by 0.14.1 (shown); the other
+    direction is the upgrade run's on 0.8.5.
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
-      coordinator, 2026-12-11). To write once 0.8.5's source is read. Until the journal and kill -9 cases have passed, the
-      install document stays strict: 0.97.2 is never started on a refused store, and a refused node is stopped by hand at once.
+      coordinator, 2026-12-11). To write once 0.8.5's source is read. The install document stays strict
+      until the coordinator has answered on the 0.8.2 result: 0.97.2 is never started on a refused store, and a refused
+      node is stopped by hand at once. My proposal to it: stay strict until the 0.8.5 run, whose file is the one released.
 
     It stands on
     `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).

@@ -2,6 +2,18 @@
 
 Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
 
+## 2026-12-11 -- 0.98.0: the refused-store test, on Dagda 0.8.2
+
+Passed on build-2, 03:59Z to 04:06Z, one core (`tools/refusal-test.py` at `7be197e8`; the same deb as the upgrade test,
+sha256 `3e7c6c29...`; `logs/refusal-run3.log`, node logs in `refusal-7be197e8/`). One node of three refused by 0.98.0, both
+peers on 0.97.2, in three cases: unknown layout; unreadable last frame in the claims journal; the same, killed 80 ms after
+the start with DATA not recovered. After each, every complete object and the claims journal were the same, only the
+planted 60-byte torn tail was cut, and 0.97.2 served again under its own id with every file right (187 at the end, read on
+each node alone). Standing conflicts on every node: 0 after each case. Accounts changed on the refused node in the first
+two cases, and on a peer in the last two, signed in afterwards. Errors in the logs: only the refusals, two lines each. The
+first two runs ended on the script's filter and on a yield; the second showed two conflicts the script had made by
+changing one file through two nodes without a wait.
+
 ## 2026-12-11 -- 0.98.0: the upgrade and rollback test, on Dagda 0.8.2
 
 Passed on build-3, 03:22Z to 03:46Z, one core: 0.97.2 to `0.98.0+git.gafe8a93` (deb sha256 `3e7c6c29...`) and back, three
