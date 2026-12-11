@@ -2,6 +2,26 @@
 
 Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
 
+## 0.98.0's last mends (2026-12-11, `719f2595`)
+
+Suites once on build-5, Dannan 0.14.1 and Dagda 0.8.2, 0 warnings: `macha-tests` 621 of 623, `macha-tests-runtime` 32 of 32,
+`macha-tests-torrent` 21 of 21. The two that failed were faults of two new collector tests; corrected, both pass, run alone.
+- **Starting node** (found-issues 25): 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`; a node that cannot
+  ingest keeps its 409. `node_unreachable`, because the published core charges any other 503 to the healthy relaying node.
+  Forced by a `TestGate` at the recovery's `metadata` stage.
+- **Writer** (found-issues 30): the handle's destructor cancels its own puts and waits for them. Both cases forced and red
+  once each: on the former destructor (`puts.active == 0`), and with the cancel and the wait reaching every put
+  (`active == 1`, then "write cancelled").
+- **Sibling head and collector** (found-issues 31): the inventory is dated by the head set's number (S), moved once per real change
+  under the set's lock and read before the walk; `known_generation()` is S, or S + 1 while a peer's higher generation is not
+  accepted here. Red on the old source: the same-generation and revision cases. 40 steady commits make 40 moves and 40
+  inventories. The trace fixtures moved by one in that number alone.
+- The two corrected tests: one now counts `conflict_live` as protected, as the collector does; the other sets a long
+  `dead_after`, since `NodeRuntime::settle_remote_generation` drops a generation that no node present backs.
+- **Control collector case**: its setup waits until no CONTROL claim is owed, up to 60 s (the store retries every 30 s).
+- **Generation announcement**, read: found-issues 32, for the next release.
+- **Signed `char` in Dannan 0.9.0 to 0.14.2**: none of our names is in its agreement; the hold on our amd64 packages is lifted.
+
 ## 2026-12-11 -- The GitHub workflows rehearsed on the build machines, in part
 
 The workflow files' own commands at `1ec7d6c5`, in fresh `debian:trixie` containers on build-1, two cores. Passed: install,

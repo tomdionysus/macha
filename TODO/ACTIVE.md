@@ -12,129 +12,23 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 14:00Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
-- **No proof by repetition** (the maintainer, 2026-12-11; see the Decisions). Each mend has one test that forces its order, red
-  without the mend and green with it, run once. Standing of the three:
-  - *Starting node:* forced (the recovery held at its `metadata` stage by a `TestGate`). Nothing to do.
-  - *Sibling head:* forced (the second head is accepted between two inventories; the mid-sweep case uses the trace's hook). Red
-    seen on the old source. First green run (build-5, 13:58Z, 0 warnings): the revision, same-generation, behind, catalogue
-    (15), unreconstructable (3) and unlink cases passed. Two findings, one cause: a commit moved the number **twice** (40
-    commits, 80 moves, still 40 inventories; seven trace fixtures differed in that number alone, no decision of the collector
-    changed). `accept_commit` dropped the replaced head and added the new one as two steps. Now it finds what is replaced
-    first and changes the set once, so a read that fails halfway changes nothing. The fixtures' 33 inventory lines are N + 1
-    (the number starts at 1 and the first head moves it). Built and green, 14:24Z.
-  - *Writer:* **done** (build-5, 14:27Z). Both cases forced, under their old names, green in the suite and red once each:
-    `test_a_failed_writer_leaves_no_put_running` on the former destructor (`puts.active == 0` fails);
-    `test_an_abandoned_writer_cancels_no_other_publication` with the cancel and the wait reaching every put (`active == 1` fails,
-    then "write cancelled"). The peer keeps no bytes, so nothing is read back.
-  - *Case 2* (a test's setup, no mend): waits on the counts of owed claims, a state and not a time. No repeats.
-- **What the repeats had shown when the order came** (they had ended by themselves; not to be run again, and not evidence):
-  two-handle case 10 of 10, case 2 45 of 45 with the longest wait 91 ms, `test_publication_writer_failure_stays_invisible`
-  40 of 40.
-- **Green on build-5 (13:16Z), on the source with a and the writer's mend:** 618 + 32 + 21, none failed (case 2 with its old
-  setup). With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
-- **The final source's suites, once** (build-5, 14:24Z, 0 warnings): `macha-tests` 621 of 623, `macha-tests-runtime` 32 of 32,
-  `macha-tests-torrent` 21 of 21. The one-step `accept_commit` holds: the steady case and all the trace fixtures pass. The two that
-  failed are faults of the tests, by reading the log and the code; the mend is not touched:
-  - `test_a_head_at_the_same_generation_ends_an_inventory`: the node had merged its two heads by then and recorded the second
-    file as a conflict. Its extent is in the inventory's `conflict_live`, which the collector is given
-    (`macha_reachability.cpp` 37); the test's `holds()` looked at `referenced_extents` alone. It is to look at both.
-  - `test_a_node_that_is_behind_deletes_nothing` (its first run): the peer only announces a generation it does not hold, and
-    `NodeRuntime::settle_remote_generation` drops a generation no node present has backed for `dead_after`. The test is to set
-    a long `dead_after` on the node. To tell the coordinator: "behind" ends that way in the product too, and did before.
-  - Next: these two test edits, then both cases once and the mid-sweep case once on 0.8.2 (expected red), with
-    `build/gate-098/mid/test_maintenance_trace.cpp` made again from the release file. Source copy and build:
-    `/home/maintainer/gate-098/heads-green` on build-5. **No claim is held, nothing is running.**
-- **The coordinator has accepted** (2026-12-11) the two writer cases' shape, under their present names. Nothing is owed for
-  fuzz. Next to send it: the sibling head's green run, the writer's cases red and green, then the ordinary gate once.
-- a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
-  cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
-  published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
-  - **Case 1, the failed writer** (found-issues 30; into 0.98.0 by the coordinator's word). The destructor cancels its own puts
-    and waits for them. Red on the old destructor: 5 of 5 (four at `puts.active == 0`, one by signal 11). The coordinator's
-    conditions are answered, by reading, and accepted or sent: the wait ends (a queued put never starts, a running one stops
-    within 20 ms, the local disk's write of one extent is what is left); no handle outlives the store's stop; no other loop of
-    the kind in `src/`; the cancel touches only the handle's own pending puts, of which a commit leaves none; a cancelled put
-    leaves at most an unclaimed object for the ordinary sweep. Owed: the third case, and the cases under ASan and TSan.
-  - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone): **answered by Dagda** (2026-12-11, by
-    reading). The test's failure is its own setup's: the store pays the claims still owed for live tree nodes, rightly. The
-    setup now waits until neither node owes a CONTROL claim (`store().control_owed_count()`) before it wipes the claims; it
-    deletes no ledger file. The bound is 60 s, as the store
-    retries its debts every 30 s; the case prints both counts and the wait, and fails there if a debt is left. Separately, two nodes **can** hand a swept object
-    back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
-    Dagda mends it in 0.8.6, test first; "Please do not build round it".
-- **The sibling head and the collector (found-issues 31): into 0.98.0** (the coordinator, 2026-12-11), red test first, before
-  step d. **Dagda's answer is in (2026-12-11, by reading): S is sound for both numbers.**
-  The coordinator's conditions:
-  1. The number moves with the accepted set, under the same lock, only on a real change; nobody can read the new set with
-     the old number. The inventory and the index of `maintenance_objects_cached` carry the number read before the walk.
-  2. Keep what the numbers say today: a node that knows of a higher generation it has not accepted deletes nothing.
-  3. A counter that starts again at 1 must never match something stored, nor look older.
-  4. Tests: a second head accepted during a sweep, the object's claim withheld; one that replaces the first at the same
-     generation between two sweeps; a node that is behind deletes nothing; the same head accepted again moves nothing. Say
-     which can be green only on 0.8.5, and do not mark them passed on 0.8.2.
-  5. A busy library must still finish a sweep: a case or a count showing that steady writes do not restart the inventory for
-     ever. If they can, the figure goes to the coordinator before a remedy is chosen.
-  Dagda's answer: deletion compares `inventory >= known` (gates) and stops a sweep at `known > inventory`; the rebuild and the
-  union compare for equality, the union also takes `known > generation()` as behind; nothing is stored. Its conditions: read S
-  before the heads the walk uses; move it at every head added, replaced, merged away or dropped, under the lock that makes
-  the new set visible; `known_generation()` is called between deletes, outside `within_control_epoch()`, so it must be cheap
-  and never hold the epoch's lock while waiting for the head set's if another path takes them the other way; start S at 1.
-  Each move costs one rebuild, and a pass that rebuilds deletes nothing (as each new generation does today). The tombstone gate
-  compares neither number, so `collect_garbage()` must commit against the state as it is then (it does: `mutate_delta`).
-  **On 0.8.2 neither sweep asks again between deletes:** the mid-sweep case is tested on 0.8.5 only. Not covered by S + 1: a
-  peer's head at our generation or lower that we have heard of and not accepted; claims and the grace protect there.
-  **Written in `../macha-stack`, built and run** (see the standing above). S replaces `heads_revision_`'s old bump:
-  - `MetadataReplica::note_heads_locked` moves S under `m_` when a head's hash, its set-aside state or its unreconstructable flag
-    differs from what it last saw. It is called beside every change of those, since a throw between them would leave S behind.
-    The states count because a repaired or taken-up head opens the sole-head gate again.
-  - `generation()` is S. `known_generation()` is S, or S + 1 while a peer's generation is above ours ("behind" is read first).
-  - `maintenance_objects_cached` reads S, then `local()` (`converged()` caches by generation alone), and is used again only at the
-    same S. The catalogue's half takes its root from the same index; `maintenance_head()` is gone.
-  - Both of Dagda's gates want a sole head, so several heads keep them shut; S moves when the set shrinks to one.
-  - Red on the old source (2026-12-11, build-5): a sibling at the same generation leaves the inventory standing and unprotected;
-    the old number moves when the same head is accepted again. Green there, as they guard what exists: a node that is behind,
-    and the steady writes (40 commits, 40 moves, 40 inventories: one each, no restart without end).
-  - `test_a_head_accepted_during_a_sweep_keeps_what_it_names` can be green only on Dagda 0.8.5, since 0.8.2 does not ask again
-    between deletes. It is kept out of the release tree until the repin, in `build/gate-098/mid-sweep-case.cpp` (local).
-  - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
-    claims and the grace protect its objects. It is so today.
-  0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
+**In hand (2026-12-11 14:40Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
+the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
+`COMPLETED.md`, "0.98.0's last mends".
+- **The ordinary gate on the final source, once each.** `macha.bundle` at `719f2595` and the current `gate.sh` are on all four Pis.
+  - ASan with UBSan: running on build-5 since 14:35Z, claim `asan`, log `/home/maintainer/gate-098/logs/asan.log`.
+  - Lint, then tidy, then TSan (build-1 has its dependencies): waiting in line for 2 cores, wait `gate`. One claim per step.
+  - A finding is checked again by the step that made it. No repeats.
+  - Then delete `test/author-rotation` and `fix/author-change` on both servers (the forge once its hold ends) and the author
+    worktree.
 - **Pushes to the forge are held** (the coordinator, 2026-12-11, from 13:18Z, until it says so): push to GitHub only, then
-  bring the forge level. Both were level at `224b642c` (this branch) and `89d7203e` (`feature/stack-0.14`).
-- **Signed `char` in Dannan 0.9.0 to 0.14.2** (the coordinator, 2026-12-11; `caspaxos.cpp` 902): where `char` is signed (x86-64,
-  any Mac), a slot moved between replica sets commits names with a byte of 0x80 or more as absent. arm64 Linux is not affected.
-  - Asked, by reading, after the mends: can our names hold such bytes; does anything of ours run as a node on x86-64 or a Mac;
-    the same mistake in our own code. Answered to the coordinator 2026-12-11.
-  - Found: neither Macha's `src/` nor Dagda (checked at `21b07b62`, not at 0.8.5's tag) names Dannan's agreement. Every node on
-    record is an arm64 Pi (from records, not looked at). Dannan's `node.cpp` builds an `Agreement` in every node, ours with no
-    genesis set and nobody proposing, so no name of ours is in it. The coordinator read Dagda's
-    0.8.5 branch (`a6081514`): it does not use the agreement either, nor do its head spaces. The same mistake was not found in
-    `src/`; `tests/` and `tools/` were not searched.
-  - The hold on our amd64 packages is lifted (the coordinator, 2026-12-11): they wait only for their usual conditions.
-  - Owed to the gate from now on: one run with `-fsigned-char` on a Pi, or a hosted x86-64 job whose failures are read.
-    0.98.0's sanitizer round is not repeated for it.
-- **The generation announcement, read, nothing run** (asked by the coordinator, 2026-12-11; report it with the mends, change
-  nothing first):
-  - It never comes before its state: `MetadataServer::accept_commit` announces after the replica has changed and written its
-    heads under its lock, and a peer reads them under the same lock (`metadata_server.cpp` 94, `metadata.cpp` 3857).
-  - Put right with no further write, for a higher generation: every heartbeat advertises it, reads refuse an older cache, and the
-    collector counts as behind, so it deletes nothing.
-  - Not put right by the maintenance pass alone, for a sibling at the same generation: the notice is sent once, to the peers
-    connected then, and the advert does not differ. Also when the notice arrives and the peer cannot be read in that run:
-    `discover_accepted_heads` logs the failure, the run counts as complete and its demand is spent. The next converging read
-    (the cache lasts 250 ms), membership change or commit asks every peer again; a node nobody reads from waits for one.
-  - Can it lose data: not by itself, by this reading. Until then the sibling's objects stand on claims and the grace alone,
-    which is the gap already known for a head heard of and not accepted. So not for 0.98.0; a defect for the next release.
-- The head set's number moves at most twice for a membership change (set-aside heads cleared, then set aside again), and not
-  when a head that cannot be rebuilt is found so again: it compares states (`metadata.cpp` 3000). Read, not counted.
-- b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
-  dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
-- c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log and the refused-store
-  test's `unread` case with `docs/packaging.md`; case 2), push to both. File list and counts to the coordinator, with a (why
-  `node_unreachable`; ask it to announce the reason to the clients) and b. Name the added mend to the maintainer again.
-- d. New `macha.bundle` and `gate.sh` to all four Pis, then once each on the final source, a claim per step: tidy, lint, ASan
-  and UBSan, TSan. Then delete `test/author-rotation` and `fix/author-change` on both servers, and the author worktree.
+  bring the forge level. It stands at `224b642c` (this branch) and `89d7203e` (`feature/stack-0.14`).
+- **At the repin to Dagda 0.8.5:** put `test_a_head_accepted_during_a_sweep_keeps_what_it_names` (local,
+  `build/gate-098/mid-sweep-case.cpp`) into `tests/test_maintenance_trace.cpp`, before "A viewer arriving while a repair step
+  runs". Red on 0.8.2 as expected (build-5, once), since 0.8.2 does not ask again between deletes; it is not passed yet.
+- **Waiting on the coordinator:** whether the clients are to retry a 503 `node_starting` by themselves (none does now), and its
+  announcing the reason to them; whether the gap of a set-aside head's objects (found-issues 31) can wait for the next release.
+- **Owed to the next gate, not this one:** one run with `-fsigned-char` on a Pi, or a hosted x86-64 job whose failures are read.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
