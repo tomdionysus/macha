@@ -221,7 +221,9 @@ Its files and history were checked first and four private names folded out; the 
   temporary file and renaming it over an old one, as rsync does, therefore commits an empty file at the final name
   first; another node reads it empty until the contents' commit. The website's session saw 1 to 6 s of it on live-b and
   live-c after writing through live-a. Same code in 0.97.2 and 0.98.0. `fsync` before the rename avoids it (it waits for
-  the contents' commit); that session tests `rsync --fsync` at its next build and reports. Not in 0.98.0 (repin only):
+  the contents' commit); one copy with
+  `rsync --fsync --checksum` (two files, about 150 KB, 2026-12-11) read whole on all three nodes from the first round,
+  where the same copy without it had shown empty files for about 6 s; one sample, and that session goes on reporting. Not in 0.98.0 (repin only):
   the maintainer was told 2026-12-11. For the next minor, the failing test first: a file replaced by a temporary one and
   a rename on one node, read in a loop on another, shows the old contents or the new, never empty or short. The cure is
   in Macha, in what the rename makes visible to other nodes, not in telling writers to fsync. Beside found-issue 29.
