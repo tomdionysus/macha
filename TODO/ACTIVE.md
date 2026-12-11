@@ -236,12 +236,15 @@ Its files and history were checked first and four private names folded out; the 
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
   Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
-- **The author-change fix is done, green, and waits for a release** (`fix/author-change` at `06b22b8d`, both servers,
-  worktree `../macha-author`; COMPLETED.md). The coordinator asks the maintainer which release takes it: **nothing on
-  `feature/stack-0.14` before that answer comes.** Reported to the coordinator 2026-12-11 with part (c) left out, which
-  it had accepted; its word on that is awaited. If it goes into 0.98.0: merge it, and TSan, ASan and UBSan suites, lint
-  and tidy run again on it (none has; no fuzz target reads a changed file; not coverage). If not, move its two
-  changelog lines from 0.98.0 to the next release. The merge still takes a new author for nothing, with its warning.
+- **The author-change fix is in 0.98.0**: squashed onto `feature/stack-0.14` at `89d7203e` (2026-12-11, both servers).
+  **Owed on it, once each, a claim per step, on Dagda 0.8.2:** `gate.sh tidy` (any Pi), `gate.sh lint`, `gate.sh asan`
+  (build-2 or build-5, which hold `deps-asan`), `gate.sh tsan` (build-1, `deps-tsan`). `macha.bundle` and `gate.sh` are
+  on all four Pis. Not fuzz (no target reads a changed file), not coverage. Then delete `fix/author-change` and
+  `test/author-rotation` from both servers and the worktree `../macha-author`.
+- **A starting node taken for an old one** (found-issues 25): the coordinator agrees with `503 node_starting`, red test
+  first, and asks the maintainer which release; nothing on the release line before that answer.
+- **To confirm in the upgrade run on 0.8.5:** no node takes a new author at its first open. Dagda 0.8.5 gives one, once,
+  to a tree space written under the node's id; heads are off here, so none is expected.
 - Small, after 0.98.0: a build tree configured before the repin keeps `LibtorrentRasterbar_DIR` at Debian's libtorrent,
   and the torrent cases then crash (signal 11, Boost 1.83 beside 1.92). `CMakeLists.txt` could refuse a system path from
   the cache. Until then: `cmake -U LibtorrentRasterbar_DIR -U CMAKE_PREFIX_PATH <tree>`. Done on build-2's
@@ -387,11 +390,13 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- The author-change fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator), with TSan, ASan and
+  UBSan, lint and tidy repeated once. A change to a stored format would go back to the maintainer first; there is none.
 - The CI job stays one job with its 180 minute limit (2026-12-11, mine). On two Pi cores its parts would pass the
   limit, but on GitHub's own runner the whole job took 65 minutes (run 47725516141, develop `1edc4fd7`, 2026-12-07;
   clang-tidy 17 minutes there, 64 here). New since then is only Dannan and Dagda built with sanitizers, some 45 minutes on the
   Pi, so perhaps 12 there by the same ratio.
-- The author-change fix leaves the merge's own chain check as it is (2026-12-11, mine, reported to the coordinator):
+- The author-change fix leaves the merge's own chain check as it is (2026-12-11, mine, accepted by the coordinator):
   without it a restored node without the marker could reuse a number its peers have seen. Cost: a needless new author
   and its warning. Its two parts, the commit's own number and the last accepted number kept in memory, each cure the
   mount alone; both stay, as one also guards the served view.
