@@ -329,13 +329,15 @@ Its files and history were checked first and four private names folded out; the 
   installs from apt gets the 0.14.2 library. Accepted by the coordinator (2026-12-11), **to do with the 0.8.5 run**:
   - the upgrade and rollback test installs everything but Macha's own package from the live apt index (not `--new-libs`),
     and logs `libdannan0.14` and `libdagda` on each node at each stage; its result says which library 0.97.2 ran with
-    after the rollback;
+    after the rollback. **The log is written (2026-12-11, uncommitted):** `Node.libraries` names the packages of the
+    files the running process has mapped, at each change of release and each stage's end; tried on build-5 against a
+    process with both loaded;
   - the release suite runs once more against the 0.14.2 library with the binary built on 0.14.1, if no rebuild is needed
     (`LD_LIBRARY_PATH` over the unpacked deb); the sanitizers stay on 0.14.1;
   - install document: no pin; if apt has a Dannan newer than 0.14.2 on the day, stop and ask; and **before the first node
     is stopped** check the free space of each state disk and that its log has no "no space left"; if it has, stop and ask
     (Dagda from 0.5.0 can lose a claim recorded after a full state disk, at the next restart). Do not look at the live
-    nodes for it now.
+    nodes for it now. **Written in `docs/packaging.md` (uncommitted).**
 - Dagda 0.8.5 is later than planned: that mend goes in first and its gate starts again (the coordinator, 2026-12-11).
 - **To confirm in the upgrade run on 0.8.5:** no node takes a new author at its first open. Dagda 0.8.5 gives one, once,
   to a tree space written under the node's id; heads are off here, so none is expected.
