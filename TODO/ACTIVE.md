@@ -288,10 +288,32 @@ Its files and history were checked first and four private names folded out; the 
        it under its own identity and count it in votes. Custody is tried in both directions.
     4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
     5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
+    **How to build it** (read 2026-12-11; the script is not written): `tools/refusal-test.py` in `../macha-stack`, on
+    `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
+    - *Compare the store:* `dagda-tools` (apt) on the refusing node, beside 0.97.2's libraries. `dagda-migrate --state
+      /data/state --node-state /data/state --cluster-key /data/cluster.key --credential macha-custody --credentials-dir
+      /data/credentials --backend /data/data --control /data/control --cache /data/cache --write-manifest FILE` with the
+      node stopped, before and after; then `--compare-before A --compare-after B --expect-before 19 --expect-after 19`. It
+      opens every object and checks it against its id, and names each lost object, claim and torn tail. Sizes and
+      sha256s of every other file beside it.
+    - *Early refusal:* change `/data/state/storage-layout` (text, `dagda-state-layout-v19 <hex>`), put it back after.
+    - *Journal refusal:* a small C++ helper built on the node against `libdagda-dev` (CMake package `dagda`):
+      `KeyCustody::open`, `StorageKey::derive_node_local(custody)`, `SealedJournal(<state>/retention/claims.log, key,
+      retention_format::journal_aad, ...)`, and `append` of one frame with an unknown operation. Remove it after by cutting
+      the file to its old length, so what is judged is what the refused start did, not the planted frame.
+    - *DATA's recovery has ended* when the log says `node data storage ready`; it is joined, so it comes after a refusal
+      too. For kill -9 during it, kill before that line and fail if it was never caught. For a cut pack tail, add part
+      of a record to the newest `/data/data/packs/*.pack` first.
+    - *Accounts:* root's password is a line in the founding node's `/data/state/initial-root-password` (never print it);
+      `POST /api/v1/session` with `{credentials:{username,password}}` gives `token`; `POST /api/v1/users`
+      `{username,password,roles}`; make one on the refused node, see it on the peers before the stop, and one on a peer.
+    - *Identity and votes:* `/data/state/node-id` unchanged; the peers' `/api/v1/status` shows that id online; then, with
+      one peer stopped, `metadata_write_copies: 2` needs the returned node: files written then must be right on both.
     **No way to learn of a refusal before the upgrade** (by reading, Dagda 0.8.4). `dagda-migrate --write-manifest` (package
     `dagda-tools`) opens a stopped node's store read-only, but copies each claims frame without decoding it
     (`manifest.cpp:1291`), and the refusal is for a frame that opens and cannot be decoded; it also reads the whole disk.
-    `--dry-run` may leave lock files. The coordinator asks Dagda for one; build none here.
+    `--dry-run` may leave lock files. The coordinator has asked Dagda for one, after
+    0.8.5's tag; build none here. The tag does not wait for it, and the install need not if step 2 passes (its decision).
   - *The sixth upgrade run does not write on a peer while a node is being put back*, nor only new files on the node as
     soon as it serves. `tools/upgrade-test.py` (uncommitted) now does both (`go_back`); the run on 0.8.5 is the first to.
     Tried 2026-12-11 on stand-ins (`build/gate-098/standin/go_back.py`): it passes, and fails when one write is lost.
