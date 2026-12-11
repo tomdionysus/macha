@@ -82,10 +82,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Running on build-2 since 01:18:41Z**
-      (its fourth run; claim `upgrade`, one core, until 02:18Z; `/home/maintainer/gate-098/upgrade`, `logs/upgrade.log`
-      ends in `== upgrade exit=`; on a failure each node's log is left there). The third was stopped on 0.97.2, all files
-      right, to yield its core. Not committed until it passes: `tools/upgrade-test.py` in
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **On build-2**
+      (claim `upgrade`, one core, until 02:18Z; `/home/maintainer/gate-098/upgrade`, `logs/upgrade.log` ends in
+      `== upgrade exit=`; on a failure each node's log is left there). The fourth run (01:18:41Z) is still on 0.97.2 and
+      will fail its first collection check about 01:31Z, on the collector defect under Open items, not on the upgrade. I also
+      wrote and removed one file in it by hand at 01:28:36Z to prove that defect, so it counts for nothing. Next: in
+      `collects`, write and remove a small file at each look while waiting for the collector, say in a comment why, copy
+      the script to build-2 and start the fifth run. Send the coordinator the result either way (it has been told why
+      the first three stopped). Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
       `no_progress_backoff_ms`, five minutes by default, now 5 s in the test) and say nothing about Macha.
@@ -184,6 +188,17 @@ Its files and history were checked first and four private names folded out; the 
   the maintainer was told 2026-12-11. For the next minor, the failing test first: a file replaced by a temporary one and
   a rename on one node, read in a loop on another, shows the old contents or the new, never empty or short. The cure is
   in Macha, in what the rename makes visible to other nodes, not in telling writers to fsync. Beside found-issue 29.
+- **Found 2026-12-11 and reproduced on the upgrade test's 0.97.2 nodes: the collector stops after 64 objects on a quiet
+  cluster.** A DATA sweep takes 64 objects; `Maintenance`'s loop sets the next GC time only when the sweep is complete,
+  and gives a pass that was due and is not complete no deadline (`src/service/maintenance.cpp`, after `data_step` and at
+  the deadline for `gc_quiescent_until`), so it sleeps until some other event. All three nodes stopped at 01:22:20Z with
+  `complete=0` and swept nothing for six minutes at `no_progress_backoff_ms` 5000; one file written and removed made each
+  sweep 64 more within 3 s, and stop again. The file is the same in 0.97.2 and 0.98.0. Nothing is lost: deleted media's
+  space comes back late, 64 objects an event; how late on the live nodes is not measured. Not in 0.98.0 unless the
+  maintainer says so: tell the maintainer and the coordinator. The fix starts from a failing test of the loop.
+- Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
+  mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
+  Every file was right. Compare with 0.98.0 in the next run.
 - **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
   the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
   `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
