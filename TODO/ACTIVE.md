@@ -20,12 +20,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    1. Done: coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
-   2. **Running on build-2, at `42364814`:** package with lintian (claim `main`, two cores, `logs/package.log`) and fuzz
-      (claim `fuzz`, one core, `logs/fuzz.log`; after the build, six targets of 600 s each). Package's first run failed on
-      the gate script's fault, not Macha's: it called `dpkg-buildpackage` without `tools/build-deb.sh`, which writes
-      `debian/changelog`; corrected in `gate.sh` on the three Pis. `watch.sh <address> <host> <step> <log> [claim]` ends
-      when the step ends or its claim is gone: a job without a claim is stopped at once, and resumes from its built
-      objects on the same machine. A finding is checked again by its own configuration only.
+   2. **Fuzz runs on build-2** (claim `fuzz`, one core, until 02:21Z; `logs/fuzz.log`; six targets of 600 s each, begun
+      about 00:54Z). `watch.sh <address> <host> <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is
+      gone; it does not know the upgrade test. A finding is checked again by its own configuration only.
+      **Package must run once more:** at `42364814` it built, and lintian refused one thing, the torrent plugin's
+      RUNPATH into `/opt/dannan`. That is dannan-libtorrent's design, so `afe8a930` allows it by name
+      (`debian/macha.lintian-overrides`); a repacked copy showed the error gone. Run `package` at the final commit: new
+      `macha.bundle` from `feature/stack-0.14`, two cores. The deb under test is
+      `w-package/build-deb/macha_0.98.0+git.g4236481_arm64.deb`.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
@@ -82,9 +84,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? Written, not yet run or committed: `tools/upgrade-test.py` in
-      `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. One core on a build Pi
-      under its own claim (`upgrade`; none was free at 00:55Z), run once the package step has made the 0.98.0 deb.
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Running on build-2 since 01:11:55Z**
+      (claim `upgrade`, one core, until 01:58Z; `/home/maintainer/gate-098/upgrade`, `logs/upgrade.log`, ends with
+      `== upgrade exit=`; on a failure each node's log is left there). Not committed until it passes: `tools/upgrade-test.py` in
+      `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
+      runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
+      `no_progress_backoff_ms`, five minutes by default, now 5 s in the test) and say nothing about Macha.
       - Three `debian:trixie` containers (`--device /dev/fuse`, `SYS_ADMIN`), replicas 3, each one's state on a Docker
         volume, the released `macha` 0.97.2 and `dannan-tools` 0.12.4 from apt, the new libraries installed beside.
         `collect_garbage: true`, a short `garbage_grace_ms`, small extents. Only stores it makes; volumes removed after.
@@ -154,6 +159,14 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Open items
 
+- **Found 2026-12-11, by reading, not reproduced: a rename reaches other nodes before the file's contents.** The mount
+  publishes names and contents through separate queues: contents wait for the renames before them
+  (`required_namespace_sequence`, `src/fuse/fuse_frontend.cpp`), a rename does not wait for contents. Writing a
+  temporary file and renaming it over an old one, as rsync does, therefore commits an empty file at the final name
+  first; another node reads it empty until the contents' commit. The website's session saw 1 to 6 s of it on live-b and
+  live-c after writing through live-a. Same code in 0.97.2 and 0.98.0. `fsync` before the rename avoids it (it waits for
+  the contents' commit); that session tests `rsync --fsync` at its next build and reports. Not in 0.98.0 (repin only):
+  tell the maintainer, reproduce it in a test, then fix it with found-issue 29, which is the same promise.
 - **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
   the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
   `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
