@@ -4,3 +4,5 @@ macha: no-manual-page [usr/bin/macha-metadata-dump]
 macha: no-manual-page [usr/bin/macha-metadata-repair]
 macha: no-manual-page [usr/bin/macha-recover]
 macha: no-manual-page [usr/bin/macha-users]
+# dannan-libtorrent installs outside the linker's search path, so that it never shadows Debian's libtorrent.
+macha: custom-library-search-path RUNPATH /opt/dannan/libtorrent-* [usr/lib/macha/plugins/libmacha-torrent.so]
