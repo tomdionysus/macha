@@ -20,12 +20,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    1. Done: coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
-   2. **Running: fuzz** on build-2 (claim `fuzz`, one core, `J=1`, `logs/fuzz.log`, then 600 s for each target).
-      **Running: package** with lintian, at `42364814` on build-2 (its own claim of two cores, `logs/package.log`). The sources at
-      `42364814` are `macha-42364814.bundle` on build-1 and build-2 (move it to `macha.bundle` first; on build-2 only
-      once fuzz ends) and `macha.bundle` on build-5. Every long job is watched with
-      `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim is stopped at once, and
-      resumes from its built objects on the same machine. A finding is checked again by its own configuration only.
+   2. **Running on build-2, at `42364814`:** package with lintian (claim `main`, two cores, `logs/package.log`) and fuzz
+      (claim `fuzz`, one core, `logs/fuzz.log`; after the build, six targets of 600 s each). Package's first run failed on
+      the gate script's fault, not Macha's: it called `dpkg-buildpackage` without `tools/build-deb.sh`, which writes
+      `debian/changelog`; corrected in `gate.sh` on the three Pis. `watch.sh <address> <host> <step> <log> [claim]` ends
+      when the step ends or its claim is gone: a job without a claim is stopped at once, and resumes from its built
+      objects on the same machine. A finding is checked again by its own configuration only.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
@@ -65,6 +65,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       again, then the four release pages checked on their moved tags.
    6. `LLMS.yaml` as in 4, committed; the release report says so. Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
       coordinator their sha256s.
+   7. **Deployment is held: Dagda's collector fault** (the coordinator, 2026-12-11; order:
+      `build/dagda-collector-order.md` in its tree). Dagda 0.8.1 and later can release another space's claims where a
+      register space shares its author, on a store 0.5.0 wrote; the fix is Dagda 0.8.5. Answered from the code, the
+      records and the files of live-b and live-c, not by a test: Macha is not exposed. It opens Dagda with `heads = false`,
+      so no register or other Dagda space exists, and 0.8.2's union of providers is then Macha's provider alone. Macha
+      registers one always, and `collect_garbage` is true. The stores were migrated or made under Dagda 0.3.2
+      (live-a, live-b) and 0.3.3 or 0.4.0 (live-c), and written by 0.5.0 since 2026-12-02. Until the coordinator says so:
+      no upgrade of Macha or its Dagda on the live nodes, and no restart for this. Once 0.98.0 is on apt, an `apt upgrade`
+      by hand there would take it: no hold is set. **Whether the tag waits for 0.8.5 is the coordinator's decision, awaited**;
+      if it does, 0.98.0 is repinned and its gate's reach decided then.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
@@ -126,7 +136,7 @@ Its files and history were checked first and four private names folded out; the 
   (`../macha-envelope`, uncommitted, ships after web, Android TV and phone are told); Dannan and Dagda versions in
   Status (an API change, announced first); Dagda's caught-up signal (read `peers_compared`); GoogleTest on its own
   branch; the stack audits and deferred API intents (on his word); found-issues in order (22 waits: "revisit
-  later"; 26 left to Ath); coverage (82.8% at 0.95.5) measured at 0.98.0's gate.
+  later"; 26 left to Ath).
 - **Owed:** the 0.97.0 notice to the web and phone clients (`CLIENT-CONTRACTS.md`); where the Dagda 0.3.3 debs go;
   unchecked carry-overs: the media-kind import hint, truncated pack records, `*.pre-migration.*` archives, the
   replica journal reader with no writer, the metadata `journal.log` reader with no writer (legacy to drop).
