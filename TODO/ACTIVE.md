@@ -124,7 +124,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       sanitizers and fuzz again only if the repin changes Macha's own code. Then the rewrite, the tag, the staging.
       - 0.8.5 also fixes a repair stall in 0.5.0 to 0.8.4 (the coordinator, 2026-12-11): the only holder of a full extent
         with two owners to serve needs credit for both, and below 1.6 MiB/s measured it never saves enough, so the rest of
-        that node's repair waits. Nothing is lost. Our nodes set no cap (`max_bandwidth: 0B`, from the configuration copies
+        that node's repair waits. Nothing is lost. Dagda's correction (read, not run): the stall
+        outlasts the copies arriving by another route, since repair's list is not refreshed, and the log says nothing;
+        whether a new commit clears it is being run there. Our nodes set no cap (`max_bandwidth: 0B`, from the configuration copies
         of November); the speed they measure has not been looked at. Nothing to do on them.
       - Dagda's reading of 0.5.0 to 0.8.2, from the diffs, not tested: the store opens unchanged and only
         `ledger/owed-copies.bin` is new; nothing is released or pruned that 0.5.0 would keep; 0.5.0 can open it again
