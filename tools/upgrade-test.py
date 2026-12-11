@@ -406,8 +406,8 @@ class UpgradeTest:
         self.stage(f"4. one node back to {old}, two on {new}")
         self.go_back(third, first, old)
         self.files.change(third, "back-old", 14)
-        self.files.change(first, "back-new", 14)
         self.agree()
+        self.files.change(first, "back-new", 14)
         self.agree()
         self.collects(second, "back")
 
