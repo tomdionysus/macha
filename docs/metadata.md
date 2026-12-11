@@ -47,6 +47,8 @@ A node keeps its author id, the sequences it has reserved and the highest it has
 - its head set was replaced by a recovery from the cache seed;
 - its author record is gone while a head shows that it authored before.
 
+A new author id leaves this node's last accepted dot in force: a view of the metadata that lacks it is still older than what this node has committed, and neither the served view nor the mount goes back to it. The mount keeps, for each open file, the dot of the commit that last published it. Both are held in memory only. A restart loses neither the commit nor the chain: the head is durable before the dot is noted, and nothing is left to compare with.
+
 Each head carries a clock, the highest sequence it has incorporated per author, and a legacy clock, the clock as it stood when the head's lineage first recorded provenance.
 
 Each namespace entry carries a provenance:
@@ -90,6 +92,7 @@ The commit-store/acceptance model is implemented directly:
 - non-destructive DATA repair can continue from an accepted local branch while reconciliation is pending;
 - accepted metadata references install durable causal retention claims: before acceptance on the committing node (and, for an object it does not hold, on a node present), and on the other holders after it; retention claims themselves drive bounded repair if a claimed copy is missing or corrupt;
 - GC remains active during partitions. Each node releases only locally-held claims for objects absent from its sole accepted head, and only claim dots dominated by that head's causal mutation clock. An unseen/concurrent branch which touched the object carries a newer/incomparable claim dot and therefore remains protected without any global branch survey. An object's bytes go only once this node has itself seen it unreferenced and unclaimed for `maintenance.garbage_grace_ms`.
+- known limit: a claim made for a mutation that was never accepted is released once a later mutation of the same author is. If the node takes a new author id before that, nothing ever dominates the claim's dot, and the object stays claimed, its space used, for good. No wanted object is affected.
 
 Validated historical materializations are shared and bounded. An uncached
 delta chain is reconstructed once outside the replica-state critical section,

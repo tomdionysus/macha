@@ -26,6 +26,14 @@
   store; a disk or virtual machine snapshot put back counts as a copy. Files can vanish from every node, including ones
   that were safe on the others, with nothing in the log. An ordinary restart or upgrade is not affected.
   `docs/operations.md`, "Starting a node from a copy of its store", says what to do instead and what is untested.
+- FUSE: a file being written keeps all its data when the node takes a new author id around one of the file's commits.
+  Merging two peers' heads that both lack this node's last commit does that. The mount then mistook an older view for
+  a removal of the file, and the writes made after it were dropped although `close` had answered success. The node
+  now keeps its last accepted mutation in force across a change of author, and each commit tells the mount its own
+  number. No stored format changes. The node still takes the new author id there and logs the warning `metadata author
+  chain cannot be continued`; on a node running on its own store that warning now means no loss.
+- Known limit, in 0.97 as well: a claim on an object, made for a write that was never accepted, stays for good if the
+  node takes a new author id before its next accepted write. The object's space stays used; no wanted file is affected.
 - Known limit, in 0.97 as well: the collector removes at most 64 DATA objects at a time, and on an idle cluster starts
   the next 64 only when something else happens, such as a write. Space from deleted files can stay used for as long as
   the cluster is idle, with no fixed limit. No wanted file is affected.

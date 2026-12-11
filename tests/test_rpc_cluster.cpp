@@ -3621,6 +3621,144 @@ MACHA_TEST("rpc_cluster", test_history_is_not_truncated_while_two_heads_are_held
     node.stop();
 }
 
+namespace {
+// A node is put back from a copy of its whole directory, taken before its last
+// commit, and first merges two peers' heads, one of which holds that commit.
+// Nothing is lost, and its next write does not spend the lost commit's number.
+void restored_node_merges_first(bool marked) {
+    TestCluster cluster(ConfigProfile::isolated);
+    auto config = cluster.node_config("restored");
+    config.metadata_cache = std::chrono::milliseconds(0);
+    const auto directory = [] {
+        FsEntry entry;
+        entry.type = EntryType::directory;
+        entry.mode = 0755;
+        entry.uid = getuid();
+        entry.gid = getgid();
+        return entry;
+    };
+    const auto entry_at = [](BareNode& node, const MetadataSnapshot& snapshot,
+                             std::string_view path) {
+        const auto nodes = ControlNamespaceNodeStore::for_reading(node.store_context());
+        return namespace_entry(snapshot, &nodes, path);
+    };
+    const auto run = [&](const std::function<void(BareNode&, MetadataManager&)>& act) {
+        BareNode node(config, cluster.keys());
+        node.start();
+        REQUIRE(node.wait_local_state_ready(10s));
+        {
+            MetadataManager metadata(
+                node, node.local_state(), node.metadata_server(), node.store_context(),
+                MetadataPublicationRetention{
+                    [](const MetadataPublicationContext&) { return MetadataPublicationClaims{}; },
+                    [](const NodeId&, uint64_t, const MetadataPublicationClaims&) {}});
+            act(node, metadata);
+        }
+        node.stop();
+    };
+    const auto make = [&](MetadataManager& metadata, const std::string& path) {
+        metadata.mutate_delta([&](MetadataSnapshot&, MetadataDelta& delta) {
+            delta.upsert_entries[path] = directory();
+        });
+    };
+    const auto copy_all = [](const std::filesystem::path& from, const std::filesystem::path& to) {
+        std::filesystem::create_directories(to);
+        for (const auto* name : {"restored", "restored.state"})
+            std::filesystem::copy(from / name, to / name,
+                                  std::filesystem::copy_options::recursive);
+    };
+
+    run([&](BareNode&, MetadataManager& metadata) { make(metadata, "/one"); });
+    copy_all(cluster.path(), cluster.path() / "copy");
+    std::optional<FsEntry> two;
+    run([&](BareNode& node, MetadataManager& metadata) {
+        make(metadata, "/two");
+        two = entry_at(node, metadata.snapshot(), "/two");
+    });
+    REQUIRE(two.has_value());
+    const auto lost = two->provenance.name;
+    REQUIRE(lost);
+    for (const auto* name : {"restored", "restored.state"})
+        std::filesystem::remove_all(cluster.path() / name);
+    copy_all(cluster.path() / "copy", cluster.path());
+    if (marked)
+        std::ofstream(config.state_path / "metadata" / "author-chain-broken") << "";
+
+    run([&](BareNode& node, MetadataManager& metadata) {
+        auto& replica = node.metadata_replica();
+        const auto parent = replica.committed();
+        uint8_t ancestry = 200;
+        const auto offer = [&](const MetadataSnapshot& snapshot, uint64_t generation) {
+            MetadataRecord head;
+            head.generation = generation;
+            head.previous = sha256(pattern(64, ++ancestry));
+            head.payload = encode_snapshot_v14(snapshot);
+            head.hash = metadata_hash(head.generation, head.previous, head.payload);
+            REQUIRE(replica.store_commit(head));
+            MetadataAcceptance acceptance;
+            acceptance.generation = head.generation;
+            acceptance.hash = head.hash;
+            acceptance.required = 1;
+            acceptance.replicas = {random_node_id()};
+            REQUIRE(node.metadata_server().accept_commit(acceptance));
+        };
+        // `base` with a directory of `author`'s own, and the lost commit's entry.
+        const auto branch = [&](const MetadataSnapshot& base, const NodeId& author,
+                                const std::string& path, bool holds_lost) {
+            auto snapshot = base;
+            snapshot.merge_parents.clear();
+            const MetadataDot dot{author, ++snapshot.mutation_sequences[author]};
+            MetadataDelta delta;
+            auto entry = directory();
+            stamp_entry_provenance(entry, path, nullptr, dot);
+            delta.upsert_entries[path] = entry;
+            if (holds_lost) {
+                delta.upsert_entries["/two"] = *two;
+                snapshot.mutation_sequences[lost.author] = lost.sequence;
+            }
+            return macha::test_support::with_namespace_delta(std::move(snapshot),
+                                                             node.store_context(), delta);
+        };
+        const auto before = decode_snapshot(parent.payload);
+        REQUIRE(!entry_at(node, before, "/two"));
+        const auto peer = random_node_id();
+        const auto holder = branch(before, peer, "/holder", true);
+        offer(holder, parent.generation + 2);
+        offer(branch(before, random_node_id(), "/other", false), parent.generation + 2);
+        REQUIRE(replica.accepted_heads().size() == 2);
+
+        const auto merged = metadata.snapshot();
+        REQUIRE(replica.accepted_heads().size() == 1);
+        for (const auto* path : {"/one", "/two", "/holder", "/other"})
+            CHECK(entry_at(node, merged, path).has_value());
+
+        make(metadata, "/three");
+        const auto three = entry_at(node, metadata.snapshot(), "/three");
+        REQUIRE(three.has_value());
+        const auto next = three->provenance.name;
+        if (marked)
+            CHECK(next.author != lost.author);
+        else
+            CHECK((next.author == lost.author && next.sequence > lost.sequence));
+
+        // The peer that holds the lost commit writes on, without this one.
+        offer(branch(holder, peer, "/later", false), replica.committed().generation + 2);
+        REQUIRE(replica.accepted_heads().size() == 2);
+        const auto after = metadata.snapshot();
+        for (const auto* path : {"/one", "/two", "/three", "/holder", "/other", "/later"})
+            CHECK(entry_at(node, after, path).has_value());
+    });
+}
+} // namespace
+
+MACHA_TEST("rpc_cluster", test_a_restored_node_that_merges_first_loses_nothing) {
+    restored_node_merges_first(false);
+}
+
+MACHA_TEST("rpc_cluster", test_a_marked_restored_node_that_merges_first_loses_nothing) {
+    restored_node_merges_first(true);
+}
+
 MACHA_TEST("rpc_cluster", test_unreconstructable_accepted_head_is_repaired_live_from_a_peer) {
     // A head the local replica cannot replay is repaired from a peer while the
     // node runs: repair_unreconstructable_heads() -> the peer's

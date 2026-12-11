@@ -609,6 +609,10 @@ used twice. It logs `metadata author chain cannot be continued (...); authoring 
 by itself when the head it is about to extend lacks a mutation it had accepted, or when its head set was replaced by a
 recovery from the cache seed; it cannot yet tell by itself that its whole state is an older copy.
 
+The warning reports the change of author, not a loss. On a node running on its own store, where merging its peers' heads
+can bring it about, nothing is lost and nothing needs doing. On a node started from a copy of its store, follow the
+steps above: the warning does not say whether the copy has cost any files.
+
 ## Inspecting a replica's heads offline
 
 `macha-metadata-repair STATE_PATH KEY_FILE` reads a stopped node's metadata

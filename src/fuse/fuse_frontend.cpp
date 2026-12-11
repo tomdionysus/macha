@@ -3967,12 +3967,10 @@ struct FuseFrontend::State {
         // Journaled before the in-memory watermark moves; a crash before it
         // replays idempotently.
         journal_data_published(inode->id, snapshot.target_sequence, committed);
-        // Read after the commit returns: this commit's mutation or a later one.
-        const auto published_dot = fs.own_latest_mutation();
         {
             Lock lock(inode->mutex);
-            if (published_dot)
-                inode->published_dot = *published_dot;
+            if (committed.provenance.content)
+                inode->published_dot = committed.provenance.content;
             set_base_locked(*inode, committed);
             inode->published_data_sequence =
                 std::max(inode->published_data_sequence, snapshot.target_sequence);

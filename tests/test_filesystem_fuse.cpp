@@ -809,9 +809,13 @@ MACHA_TEST("filesystem_fuse", test_publication_writer_failure_stays_invisible) {
 // A peer's longer branch accepted while this node commits a file's data
 // leaves the decoded view on the peer's head, which lacks that commit. The
 // file still being written keeps its path through that lagging view, and
-// every byte written to it is published.
-MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
-    FilesystemNode node("lagging-view-writer", [](Config& config) {
+// every byte written to it is published. The node's author id may change around
+// that commit, as it does when two heads without this node's latest mutation
+// are merged.
+enum class AuthorChange { none, before_the_commit, by_a_merge, after_the_commit };
+
+void lagging_view_keeps_a_writing_inode(const std::string& name, AuthorChange change) {
+    FilesystemNode node(name, [](Config& config) {
         config.metadata_cache = std::chrono::milliseconds(0);
     });
     auto& fs = node.fs();
@@ -819,14 +823,95 @@ MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
     auto& bare = node.node().node();
     const auto extent = node.config().extent_size;
 
+    auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+    Log::set_logger(logger);
+
+    // What the merge does: reserves a number against a clock one mutation short
+    // of what this node has accepted.
+    std::atomic_bool changed{false};
+    const auto change_author = [&] {
+        auto& replica = bare.metadata_replica();
+        const auto accepted = replica.author_accepted();
+        if (!accepted)
+            return;
+        const auto next = replica.reserve_mutation_dot(
+            bare.node_id(), {{accepted->author, accepted->sequence - 1}});
+        changed = next.author != accepted->author;
+    };
+
     // At the armed commit, a peer's branch three commits long grows from the
     // same parent and becomes the decoded view before the commit is accepted.
     std::atomic_bool armed{false};
     std::atomic_bool injected{false};
     std::optional<MetadataRecord> peer_head;
+
+    // Two peers' heads that know nothing of the file, and the merge of the
+    // three heads then held, all while the commit waits. Heads merge lowest
+    // hash first, so these two, which lack what this node has accepted, merge
+    // before this node's own head does.
+    const auto merge_in_the_gap = [&](const MetadataPublicationContext& context) {
+        const auto before = decode_snapshot(context.parent.payload);
+        std::optional<FsEntry> file;
+        {
+            const auto nodes = ControlNamespaceNodeStore::for_reading(bare.store_context());
+            file = namespace_entry(before, &nodes, "/short.bin");
+        }
+        REQUIRE(file.has_value());
+        const auto created = file->provenance.name;
+        REQUIRE(created);
+        for (const auto* path : {"/peer-1", "/peer-2"}) {
+            auto snapshot = before;
+            snapshot.merge_parents.clear();
+            if (created.sequence > 1)
+                snapshot.mutation_sequences[created.author] = created.sequence - 1;
+            else
+                snapshot.mutation_sequences.erase(created.author);
+            const MetadataDot dot{random_node_id(), 1};
+            snapshot.mutation_sequences[dot.author] = dot.sequence;
+            FsEntry entry;
+            entry.type = EntryType::directory;
+            entry.mode = 0755;
+            entry.uid = getuid();
+            entry.gid = getgid();
+            stamp_entry_provenance(entry, path, nullptr, dot);
+            MetadataDelta delta;
+            delta.erase_entries.push_back("/short.bin");
+            delta.upsert_entries[path] = entry;
+            snapshot = with_namespace_delta(std::move(snapshot), bare.store_context(), delta);
+            MetadataRecord head;
+            head.generation = context.parent.generation + 1;
+            head.payload = encode_snapshot_v14(snapshot);
+            uint32_t drawn = 0;
+            do {
+                REQUIRE(drawn < 1'000'000);
+                for (size_t i = 0; i < sizeof(drawn); ++i)
+                    head.previous.bytes[i] = static_cast<uint8_t>(drawn >> (8 * i));
+                ++drawn;
+                head.hash = metadata_hash(head.generation, head.previous, head.payload);
+            } while (!(head.hash < context.parent.hash));
+            REQUIRE(bare.metadata_replica().store_commit(head));
+            MetadataAcceptance acceptance;
+            acceptance.generation = head.generation;
+            acceptance.hash = head.hash;
+            acceptance.required = 1;
+            acceptance.replicas = {dot.author};
+            REQUIRE(bare.metadata_server().accept_commit(acceptance));
+        }
+        auto& replica = bare.metadata_replica();
+        REQUIRE(replica.accepted_heads().size() == 3);
+        const auto author = replica.author_ids(bare.node_id(), {}).front();
+        peer_head = metadata.read_record();
+        REQUIRE(replica.accepted_heads().size() == 1);
+        changed = replica.author_ids(bare.node_id(), {}).front() != author;
+        injected = true;
+    };
     node.node().set_publication_guard([&](const MetadataPublicationContext& context) {
         if (!armed.exchange(false))
             return;
+        if (change == AuthorChange::by_a_merge) {
+            merge_in_the_gap(context);
+            return;
+        }
         const auto peer = random_node_id();
         auto head = context.parent;
         for (int step = 0; step < 3; ++step) {
@@ -863,10 +948,12 @@ MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
         }
         (void)metadata.local();
         peer_head = head;
+        if (change == AuthorChange::before_the_commit)
+            change_author();
         injected = true;
     });
 
-    auto frontend = node.frontend(node.fuse("lagging-view"));
+    auto frontend = node.frontend(node.fuse(name));
     (void)frontend->getattr("/");
     auto handle = frontend->create("/short.bin", 0644, getuid(), getgid(), true, true, false);
     const auto input = pattern(4 * extent, 0x5c);
@@ -874,10 +961,17 @@ MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
     REQUIRE(frontend->write(handle.inode, 0, bytes.first(2 * extent)) == 2 * extent);
     REQUIRE(wait_until([&] { return !frontend->status().pending_namespace; }, 10s));
 
+    if (change == AuthorChange::after_the_commit)
+        frontend->set_publication_committed([&](uint64_t inode) {
+            if (inode == handle.inode && !changed)
+                change_author();
+        });
+
     // G1: the first two extents, committed while the peer's branch arrives.
     armed = true;
     frontend->fsync(handle.inode);
     REQUIRE(injected.load());
+    REQUIRE(changed.load() == (change != AuthorChange::none));
     const auto view = metadata.available_snapshot_view();
     REQUIRE(view.has_value());
     REQUIRE(view->hash == peer_head->hash);
@@ -887,6 +981,8 @@ MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
     (void)frontend->readdir("/");
     CHECK(frontend->inode_for_path("/short.bin") == handle.inode);
 
+    // close(2): the writer is told that it succeeded.
+    frontend->flush(handle.inode);
     frontend->release(handle.inode, true);
     // The two heads merge on the next read; the frontend confirms on a request.
     (void)metadata.read_record();
@@ -896,11 +992,37 @@ MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
             return frontend->wait_for_idle(100ms);
         },
         20s));
+    // Before anything that stops the test at a file that is gone.
+    for (const auto& [level, message] : logger->records()) {
+        const bool retired = message.find("fuse_writes_retired_unlinked") != std::string::npos;
+        if (retired)
+            std::cerr << name << ": " << message << '\n';
+        CHECK(!retired);
+    }
+    const auto found = fs.getattr("/short.bin").size;
+    std::cerr << name << ": size found=" << found << " written=" << input.size() << '\n';
     CHECK(fs.getattr("/peer-2").type == EntryType::directory);
     CHECK(frontend->inode_for_path("/peer-2").has_value());
-    CHECK(fs.getattr("/short.bin").size == input.size());
+    CHECK(found == input.size());
     CHECK(read_back(fs, "/short.bin", input.size()) == input);
     frontend->stop();
+    Log::set_logger(std::make_shared<ConsoleLogger>());
+}
+
+MACHA_TEST("filesystem_fuse", test_lagging_view_keeps_a_writing_inode) {
+    lagging_view_keeps_a_writing_inode("lagging-view-writer", AuthorChange::none);
+}
+
+MACHA_TEST("filesystem_fuse", test_a_new_author_before_a_commit_keeps_the_writing_inode) {
+    lagging_view_keeps_a_writing_inode("author-before-commit", AuthorChange::before_the_commit);
+}
+
+MACHA_TEST("filesystem_fuse", test_a_merge_during_a_commit_keeps_the_writing_inode) {
+    lagging_view_keeps_a_writing_inode("merge-during-commit", AuthorChange::by_a_merge);
+}
+
+MACHA_TEST("filesystem_fuse", test_a_new_author_after_a_commit_keeps_the_writing_inode) {
+    lagging_view_keeps_a_writing_inode("author-after-commit", AuthorChange::after_the_commit);
 }
 
 // One node and no peer: a namespace refresh takes its view, the open file's
