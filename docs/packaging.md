@@ -156,3 +156,11 @@ Each stage also ends with the metadata conflicts every node lists. Before the fi
 purpose: two parts of the cluster write the same two files without seeing each other. Every node must go on listing
 them unchanged, under both releases, and must list no other. One is settled on the new release and one on the old,
 each to the version that was not being served, which must then read back whole.
+
+### The refused-store test
+
+`tools/refusal-test.py` takes the same arguments and runs beside the upgrade test. One node of three is stopped for its
+upgrade and the new release refuses its store, in three ways: the layout marker is unknown, the claims journal ends in a
+frame that cannot be read, and the same again with the process killed while it starts. After each the store is compared
+with a copy taken before, object by object, and the old release is started on it while both peers, still on the old
+release, take writes. It does not test a refusal with peers already on the new release.
