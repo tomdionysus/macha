@@ -31,7 +31,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone): **answered by Dagda** (2026-12-11, by
     reading). The test's failure is its own setup's: the store pays the claims still owed for live tree nodes, rightly. The
     setup now waits until neither node owes a CONTROL claim (`store().control_owed_count()`) before it wipes the claims; it
-    deletes no ledger file. Proof owed: the same 45 runs, then whole runs. Separately, two nodes **can** hand a swept object
+    deletes no ledger file. The bound is 60 s, as the store
+    retries its debts every 30 s; the case prints both counts and the wait, and fails there if a debt is left. Proof owed: 45
+    whole runs (`beside.sh`), with the longest wait seen; one near 30 s is a finding (the
+    coordinator's terms, 2026-12-11). Separately, two nodes **can** hand a swept object
     back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
     Dagda mends it in 0.8.6, test first; "Please do not build round it".
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
