@@ -242,11 +242,18 @@ Its files and history were checked first and four private names folded out; the 
 - Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
   mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
   Every file was right. Compare with 0.98.0 in the next run.
-- **A Dagda limit, for when Macha first opens a register space** (the coordinator, 2026-12-11, by reading): a node started
-  on state older than a space's tombstone window (30 days by default), from a backup or after that long off, can bring
-  removed entries back, with no warning; Dagda plans the fix for 0.8.6. 0.98.0 opens no register space (`out.heads = false`,
-  nothing of `dagda/heads` used), so its notes do not name it. Never empty a node's store without asking the
-  coordinator: until Dagda 0.8.6 an empty node is not refilled with everything.
+- **Found 2026-12-11, by reading, not reproduced: a node restored from a backup can lose acknowledged writes in silence.**
+  Dagda 0.5.0 to 0.8.5 has it in its heads (the coordinator); Macha opens none (`out.heads = false`), but its own metadata
+  has the same rule. `MetadataReplica::reserve_mutation_dot` (`src/metadata/metadata.cpp:2207`) takes a new author only
+  when the marker is there or the head lacks a mutation the node had accepted. In an old copy the author record and the
+  head agree, so a write made before the peers' head arrives reuses sequence numbers they have already seen. Not checked:
+  whether anything holds writes back until then, and exactly what the merge drops. An ordinary restart is not affected. Way round,
+  untested: an empty `<state>/metadata/author-chain-broken` before the first start; it is in `docs/packaging.md`
+  (uncommitted, marked untested). It does not hold 0.98.0. Next: the failing test, for the release after 0.98.0.
+  **No live store is restored from a copy, and no node's store emptied, without asking the coordinator first** (until
+  Dagda 0.8.6 an empty node is not refilled with everything).
+- **A Dagda limit, for when Macha first opens a register space** (the coordinator, 2026-12-11, by reading): removed keys
+  come back when an old node holds commits its peers never saw; Dagda plans the fix for 0.8.6.
 - **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
   the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
   `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
