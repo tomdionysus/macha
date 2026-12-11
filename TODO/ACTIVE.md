@@ -167,7 +167,9 @@ Its files and history were checked first and four private names folded out; the 
   first; another node reads it empty until the contents' commit. The website's session saw 1 to 6 s of it on live-b and
   live-c after writing through live-a. Same code in 0.97.2 and 0.98.0. `fsync` before the rename avoids it (it waits for
   the contents' commit); that session tests `rsync --fsync` at its next build and reports. Not in 0.98.0 (repin only):
-  tell the maintainer, reproduce it in a test, then fix it with found-issue 29, which is the same promise.
+  the maintainer was told 2026-12-11. For the next minor, the failing test first: a file replaced by a temporary one and
+  a rename on one node, read in a loop on another, shows the old contents or the new, never empty or short. The cure is
+  in Macha, in what the rename makes visible to other nodes, not in telling writers to fsync. Beside found-issue 29.
 - **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
   the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
   `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
