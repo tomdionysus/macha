@@ -26,16 +26,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       The package must be built again, in a clean Debian container: the one of `42364814` was built on the Pi against
       Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
       container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
-      otherwise; **not yet built to the end**: stopped
-      four times to give its core to others, the last at 02:57Z on build-3, 75% in. It keeps what it has compiled in
-      `$G/ccache` (`CCACHE=off` builds without; use that for the file that is staged), copied to `build/gate-098/ccache`
-      here: put both that and `gate.sh` on the machine it goes on at. Run it at `afe8a930`, which allows lintian's
-      RUNPATH finding by name. A queue place for one core on any machine is held (claim `package`).
-      **Watch it with `package-watch.sh <address> <host>`**, in the background: the scheduler gives two minutes' notice
-      to yield to a priority session, and this stops the build and releases the claim by itself. The upgrade test needs
-      the same. `STACK="libdannan-dev=0.14.1 libdagda-dev=0.8.2"` names the versions where the
-      Pi has older ones (build-3).
-      On a Pi other than build-2 copy `gate.sh` and `macha.bundle` there first.
+      otherwise; **passed at `afe8a930`** (2026-12-11 03:19Z, build-3,
+      `0.98.0+git.gafe8a93`, sha256 `3e7c6c29...`, lintian ok, every ffmpeg dependency at Debian's epoch 7). The step
+      itself ended with 1 on a last `chmod` of files the container does not own, since corrected; the package was
+      complete before it. The deb is in `build/gate-098/debs` here. It is built again on 0.8.5, from nothing
+      (`CCACHE=off`), and that one is tested and staged. On a Pi with older stack packages name the versions:
+      `STACK="libdannan-dev=0.14.1 libdagda-dev=0.8.2"`; on a new Pi copy `gate.sh` and `macha.bundle` there first.
+      **Watch it with `package-watch.sh <address> <host>` and the upgrade test with `upgrade-watch.sh`**, in the
+      background: the scheduler gives two minutes' notice to yield to a priority session, and these stop the job and
+      release the claim by themselves. **The sixth upgrade run began at 03:22Z on build-3** (claim `upgrade`, until
+      04:37Z, `logs/upgrade.log`).
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
@@ -92,12 +92,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
       store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Five runs, none past
       0.97.2.** The fifth (01:29:41Z to 01:34:43Z) passed all of stage 1 on three 0.97.2 nodes, then 0.98.0's package
-      would not install (item 2's fault, the gate's and not Macha's). **The sixth waits for the new package**, on the
-      machine that has it (copy the deb if it is another): one core,
+      would not install (item 2's fault, the gate's and not Macha's). **The sixth runs on build-3 since
+      03:22:47Z**: one core,
       in `/home/maintainer/gate-098/upgrade` with that deb, log `logs/upgrade.log`, ending in `== upgrade exit=`; copy the
       script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. It also
       compares the custody file's sha256 at every start, prints the deb's sha256, and takes debs that apt does not have yet
-      (`--new-libs`, for Dagda 0.8.5). The new script is in `upgrade/` on build-2 and build-3, not run yet. While it waits for the collector it writes and removes a small file
+      (`--new-libs`, for Dagda 0.8.5). The new script is in `upgrade/` on build-2 and build-3. While it waits for the collector it writes and removes a small file
       (Open items), so a pass does not show that the collector finishes by itself. The coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
@@ -242,6 +242,11 @@ Its files and history were checked first and four private names folded out; the 
 - Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
   mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
   Every file was right. Compare with 0.98.0 in the next run.
+- **A Dagda limit, for when Macha first opens a register space** (the coordinator, 2026-12-11, by reading): a node started
+  on state older than a space's tombstone window (30 days by default), from a backup or after that long off, can bring
+  removed entries back, with no warning; Dagda plans the fix for 0.8.6. 0.98.0 opens no register space (`out.heads = false`,
+  nothing of `dagda/heads` used), so its notes do not name it. Never empty a node's store without asking the
+  coordinator: until Dagda 0.8.6 an empty node is not refilled with everything.
 - **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
   the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
   `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
