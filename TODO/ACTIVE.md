@@ -12,13 +12,13 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 13:35Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+**In hand, in this order (2026-12-11 13:30Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
 - **Green on build-5 (13:16Z), on the source with a and the writer's mend:** 618 + 32 + 21, none failed (case 2 with its old
   setup). The silent-peer case 5 of 5, the failed-writer case 5 of 5, `test_publication_writer_failure_stays_invisible`
   **40 of 40**. With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
 - **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `beside.sh` (logs `/home/maintainer/gate-098/logs/beside.*`):
   `test_an_abandoned_writer_cancels_no_other_publication` x10, then case 2's new setup x45, with the five longest waits.
-  The first ended 10 of 10 files written (results not read yet); case 2's first three waited 0 ms.
+  Case 2 at 13:22Z: 8 whole runs of 8 passed, longest wait 10 ms. The first case's ten results are not read yet.
   Then the sibling head's red tests under the same claim; release it after the last whole run.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
@@ -59,34 +59,18 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   compares neither number, so `collect_garbage()` must commit against the state as it is then (it does: `mutate_delta`).
   **On 0.8.2 neither sweep asks again between deletes:** the mid-sweep case is tested on 0.8.5 only. Not covered by S + 1: a
   peer's head at our generation or lower that we have heard of and not accepted; claims and the grace protect there.
-  Design (settled against the code 2026-12-11; being written). **S replaces `heads_revision_`**, which has one reader
-  (`MetadataManager::local()`) and the fault that it moves after `m_` is released and on calls that change nothing:
-  - S moves under `m_`, in one function (`note_heads_locked`) that compares, for each accepted head, its hash, whether it is set
-    aside and whether it is flagged unreconstructable, with what it last saw. The flag counts because a repaired head opens the
-    sole-head gate again: an inventory taken without it must not pass then. It is called **beside every change of those three
-    maps, not once in `persist_heads_locked`**, since a read or a write that throws between them would leave the number behind.
-    Sites in `metadata.cpp`: `load_heads` (end), `prune_accepted_heads_locked`, `adopt_committed_head_locked` (both),
-    `refresh_materialized_head_in_memory_locked` (after `note_set_aside_locked`, after the flag's erase), `set_aside` (after the
-    emplace), `expire_set_aside`, `clear_set_aside`, `flag_unreconstructable_locked`, `reanchor_history` (two flag erases, the
-    certificate's erase), `accept_commit` (ancestor's erase, the loop's erase, the emplace), `accepted_heads()` (flag's erase).
-    A certificate that only gains witnesses, or a retry that fails again, moves nothing.
-  - `generation()` is S; `known_generation()` is S, or S + 1 while `MetadataServer::remote_generation()` is above the replica's.
-    "Behind" is read before S, so an acceptance between the two cannot give the old number.
-  - The filesystem's index is stamped with S, read before the view, and is used again only at the same S. The view is
-    `local()`, not `converged()`, whose cache is checked by generation alone and can give the old head after a sibling.
-  - The catalogue's half takes its root and roots from the same index, not from `current()`; `maintenance_head()` goes.
-  - `local()` asks no peer, as `converged()` and `record()` do today: a node that is behind is told so by S + 1 and deletes
-    nothing until its convergence loop has caught up.
-  - With several heads S is stamped as well: both of Dagda's gates want the sole head (`release_view`), so they are shut then, and S moves when the set shrinks to one.
-  - Condition 5, by reading: each commit already costs one rebuild today; S moves once per commit too, and once more for each
-    sibling or merge. A case counts it.
-  - Red tests, written and not run yet (kept as they stood in `build/gate-098/red-tests/`, to run on the old source once
-    `beside.sh` ends): in `test_storage_metadata.cpp` (a sibling at the same generation moves it; a head replaced while
-    the highest generation stands; the same head again, and one with more witnesses, move nothing; a flag set and lifted moves
-    it, a repeated failure does not); in `test_rpc_cluster.cpp` or `test_namespace_service.cpp`, with a `MachaReachability` of
-    the test's own over a `Service`: number and inventory move with a sibling, a node that is behind is told so, and the count
-    of inventories over steady commits. To check with the count: the reconciler clears and sets heads aside again when the
-    membership moves (`metadata_manager.cpp` 992 and 1037), which moves S twice each time.
+  **Written whole in `../macha-stack` (2026-12-11); nothing compiled or run yet.** S replaces `heads_revision_`'s old bump:
+  - `MetadataReplica::note_heads_locked` moves S under `m_` when a head's hash, its set-aside state or its unreconstructable flag
+    differs from what it last saw. It is called beside every change of those, since a throw between them would leave S behind.
+    The states count because a repaired or taken-up head opens the sole-head gate again.
+  - `generation()` is S. `known_generation()` is S, or S + 1 while a peer's generation is above ours ("behind" is read first).
+  - `maintenance_objects_cached` reads S, then `local()` (`converged()` caches by generation alone), and is used again only at the
+    same S. The catalogue's half takes its root from the same index; `maintenance_head()` is gone.
+  - Both of Dagda's gates want a sole head, so several heads keep them shut; S moves when the set shrinks to one.
+  - Next: the red tests on the old source (`build/gate-098/red-tests/`, `tests/` only), then green on the mended tree, then the
+    three suites. Still to write: a sibling accepted during a sweep, driven through the collector (0.8.5 only), and "a node
+    that is behind deletes nothing" through the collector. To count: the reconciler clears and sets heads aside again when the
+    membership moves (`metadata_manager.cpp` 992, 1037), which moves S twice each time.
   - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
     claims and the grace protect its objects. It is so today.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
