@@ -169,9 +169,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    `../macha-fsync`, green on build-5); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
    the config reader on `feature/stack-config` (its uncommitted 0.6.1 repin edits are superseded by 0.98.0's and
    are held untouched); `ci/stack-packages` is taken up by item 0.3.
+3. **CORS** (the maintainer, 2026-12-11: "Every API needs to do CORS"), after 0.98.0: Macha answers it itself today
+   (`src/http/http.cpp`, any origin, preflight included). Take Dannan's, in its HTTP core from 0.16.0, and drop ours with
+   that repin; write nothing new here. Each API is to require its own scope in the token: plan it with the same work.
 
 **apt serves the amd64 packages of Dagda 0.8.2, Dannan 0.14.1 and dannan-libtorrent 2.0.11-1** (checked 2026-12-11 00:40Z),
-so nothing outside Macha holds its amd64 run. dannan-libtorrent's published `LLMS.yaml` still says arm64 only: add amd64
+so nothing outside Macha holds its amd64 run. **Dagda 0.8.4 is there too, amd64 only, by accident: never use it.** `deb.yml`
+cannot pick it, as `debian/control` caps Dagda in every tag (0.98.0 below 0.8.3, 0.97.x below 0.5.1); the repin to 0.8.5
+must make the lower bound 0.8.5. A job that installs `libdagda-dev` by hand names the version. dannan-libtorrent's published `LLMS.yaml` still says arm64 only: add amd64
 in three places (requirements, both packages) once the maintainer approves another push to its `develop`.
 
 **amd64 packages** (the maintainer, 2026-12-10: every package, every version, on GitHub's runners). Macha's are 0.97.0,
