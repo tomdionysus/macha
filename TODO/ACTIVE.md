@@ -15,30 +15,35 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 **In hand (2026-12-11 14:40Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
 the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
 `COMPLETED.md`, "0.98.0's last mends".
-- **The ordinary gate on the final source, once each.** `macha.bundle` at `719f2595` and the current `gate.sh` are on all four Pis.
-  - ASan with UBSan: running on build-5 since 14:35Z, claim `asan`, log `/home/maintainer/gate-098/logs/asan.log`.
-  - Lint, then tidy, then TSan (build-1 has its dependencies): waiting in line for 2 cores, wait `gate`. One claim per step.
-  - A finding is checked again by the step that made it. No repeats.
-  - Then delete `test/author-rotation` and `fix/author-change` on both servers (the forge once its hold ends) and the author
-    worktree.
+- **First, the small rule (the coordinator, 2026-12-11; the last source change of 0.98.0).** While an accepted head is set aside or
+  cannot be read, no DATA or CONTROL is deleted and no claim is released (found-issues 31, case 1). Its terms:
+  - one place decides; the sweep and the release both ask it at the moment they act, not only when the pass starts;
+  - it holds from the first pass after a restart, before the heads are read: "not known yet" counts as "stands";
+  - no time limit; a WARN when it begins and when it ends, with the head's hash and the reason, not once a pass; the state in
+    Status if that needs no stored format;
+  - forced tests, red first, once each: one per kind of head (the claim stays and the object stays), and one that collection goes
+    on once the head is usable or dropped. No stored format changes.
+- **Then, on that source, once each:** release build and the ordinary suite; ASan with UBSan; lint; tidy; TSan with `-fsigned-char`
+  (`gate.sh`'s `tsan` step needs the flag; a failure is read for which of the two it is). One claim per step. The ASan run on
+  `719f2595` was stopped while it built its dependencies, on the coordinator's word: no result. Ship a new `macha.bundle` first.
+  Then delete `test/author-rotation` and `fix/author-change` on both servers (the forge once its hold ends) and the author worktree.
 - **Pushes to the forge are held** (the coordinator, 2026-12-11, from 13:18Z, until it says so): push to GitHub only, then
   bring the forge level. It stands at `224b642c` (this branch) and `89d7203e` (`feature/stack-0.14`).
 - **At the repin to Dagda 0.8.5:** put `test_a_head_accepted_during_a_sweep_keeps_what_it_names` (local,
   `build/gate-098/mid-sweep-case.cpp`) into `tests/test_maintenance_trace.cpp`, before "A viewer arriving while a repair step
   runs". Red on 0.8.2 as expected (build-5, once), since 0.8.2 does not ask again between deletes; it is not passed yet.
-- **Waiting on the coordinator (asked 2026-12-11, the tag waits for it):** claims do not cover every object of a head set aside
-  or not readable (found-issues 31, the three cases). Recommended for 0.98.0: while such a head is accepted here, neither a
-  delete nor a claim's release; one forced test each, red first; no stored change. Case 3 with the restore fault, in the next
-  release. No source changes before its answer. If taken: ASan is let finish, lint, tidy and TSan wait for the new source,
-  and only the touched suites run under ASan again.
-- **`-fsigned-char`, once:** the TSan step builds with it (the coordinator, to save a build); a failure is read for which of the two
-  it is. `gate.sh`'s `tsan` step still has to be given the flag and copied to the Pis.
-- **Text for 0.98.0, after that answer:** the "Known limit" lines in `CHANGELOG.md` (the missed notice, and the set-aside head
-  unless the rule is taken), a sentence at `garbage_grace_ms` in `docs/configuration.md`, the reason `node_starting` in the API docs
-  and `LLMS.yaml`; check that `test_an_abandoned_writer_cancels_no_other_publication` names its rule in its comment.
+- **Text for 0.98.0:** "Known limit" lines in `CHANGELOG.md`: the missed notice; claims owed to a peer lost with their author (case 2,
+  for a peer that does not know the head); collection stops while a damaged head stands; case 3. A sentence at `garbage_grace_ms` in
+  `docs/configuration.md`, the rule in `docs/operations.md`, the reason `node_starting` in `docs/api.md` and `LLMS.yaml`; check that
+  `test_an_abandoned_writer_cancels_no_other_publication` names its rule in its comment.
+- **A condition of the live install** (the coordinator; nothing on the live nodes now): before each stop write down the node's accepted
+  head and its clock; after the start the head in use must cover them before any write is let in; unreadable head: stop the node,
+  write nothing. Find which existing command or log line shows them and whether writes can be kept out until then; tell the
+  coordinator and put it in `docs/packaging.md`.
 - **`node_starting` in the clients** (the coordinator's terms): one retry, not a loop, only for that reason, after `Retry-After` with an
-  upper bound, then the present message. First read that the 503 always goes out before anything of the request has begun, and
-  whether `Access-Control-Expose-Headers` names `Retry-After` (if not: a fixed wait). Not a condition of 0.98.0. Write it into the
+  upper bound, then the present message. Read: safe for a mutation, since the
+  reply is sent only when the peer has no handler for the request, so nothing has begun; and `Access-Control-Expose-Headers` names
+  `Retry-After` already (`src/http/http.cpp:1493`). Not a condition of 0.98.0. Write it into the
   plan of each client Macha looks after and name the others to the coordinator, React Native and Tizen included.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
@@ -462,6 +467,9 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **The small rule goes into 0.98.0** (the coordinator, 2026-12-11), because case 1 loses acknowledged changes. Case 3 goes to the next
+  release with the restore fault, in one design: it needs a damaged newest record, and its cure touches when the author's record is
+  written. After this the source is closed, unless something loses acknowledged data and 0.98.0 makes it worse.
 - The three mends are accepted (the coordinator, 2026-12-11). The mid-sweep case runs once on Dagda 0.8.5 after the repin and goes
   into the tree only when green; red there: stop and tell it. The sanitizers are not run again after the repin.
 - The next release closes found-issues 32 with a digest of the accepted set beside the generation in the heartbeat, a difference
