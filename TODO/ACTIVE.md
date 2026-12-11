@@ -46,8 +46,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       2026-12-11 06:35Z, all at `1ec7d6c5`:** `ci` passed install, checkout, format, SPDX, the release build and all tests
       on build-1 (605 + 32 + 21), then my watcher stopped it in clang-tidy when the claim ran out (exit 137, not a
       fault). The rest runs in three parts, each a cut-down `tools/ci.sh` in a fresh container: `ci-tidy` on build-1
-      (claim `hosted` to 08:16Z) and `ci-asan` on build-2 (claim `hosted`, about 170 minutes) are running, then
-      `ci-cov`, `codeql`, `deb`. Logs `logs/hosted-<name>.log`. Watch with
+      (claim `hosted` to 08:16Z) and `ci-asan` on build-3 (claim `hosted` to 10:39Z) are running, then `ci-cov`,
+      `codeql`, `deb`. `ci-asan` yielded build-2 at 07:19Z after 50 minutes, nearly all spent on building Dannan and Dagda
+      with sanitizers: count that against the job's 180 minutes. Logs `logs/hosted-<name>.log`. Watch with
       `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>"`, which tells two claims apart.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
@@ -269,7 +270,11 @@ Its files and history were checked first and four private names folded out; the 
     **a single operation too**, as `identity_batch` starts true for every batch (the comments at `:3339` and `:3360` say
     otherwise). Waiting for peers at start is no cure: an absent node may never return. Raising the number when a later
     view shows a higher clock must also renumber what is journalled and unpublished, or such a node takes a new origin.
-    Dagda 0.8.6 may tell the host that its node was restored (planned, not accepted).
+    Dagda's draft for 0.8.6 (2026-12-11, not accepted, **do not build on it**): the node's state directory carries a
+    "restored" mark, kept until the host clears it by id; "no peer compared yet" and "cannot tell" are answers of their own.
+    A disk or VM snapshot shows only when a peer's head arrives, so the design must take a late "restored". It does not
+    see a journal or spool kept outside `state_path` (`fuse.operation_journal_path`, `fuse.spool_path`): neither one
+    restored alone, nor a newer one left beside restored metadata. Both are ours to handle.
   - *User records* count versions (`auth/users.cpp:432`): an edit made before the sync loses to a higher version (`:110`).
   - *Not affected*: file ids are random 128-bit (`metadata.cpp:130`); FUSE inode numbers stay on the node and are not in
     the metadata. Not checked: an old copy's unfinished FUSE operations being replayed, and the retention ledgers.
