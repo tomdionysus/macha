@@ -215,7 +215,7 @@ class PublicationWriter {
     static constexpr ThreadSafety commit_safety = ThreadSafety::thread_safe;
     virtual void commit() = 0;
 
-    // The entry the last commit published.
+    // The entry the last commit published; its content dot is that commit's.
     static constexpr Waits committed_entry_waits = Waits::locks;
     static constexpr ThreadSafety committed_entry_safety = ThreadSafety::thread_safe;
     virtual FsEntry committed_entry() const = 0;
@@ -613,11 +613,6 @@ class FileSystem final : public PublicationTarget {
     std::pair<uint64_t, uint64_t> logical_capacity() const;
     MetadataSnapshotView local_snapshot_view();
     std::optional<MetadataSnapshotView> available_snapshot_view() const;
-    // The latest mutation this node authored and accepted: a view lacking it
-    // is behind this node's own writes.
-    std::optional<MetadataDot> own_latest_mutation() const {
-        return local_.replica().author_accepted();
-    }
     // Whether this node holds several heads to read, so a fold is coming.
     bool metadata_fold_pending() const {
         return local_.replica().usable_head_identities().size() > 1;

@@ -2388,6 +2388,8 @@ void FileSystem::commit_file(const std::string& p, const FsEntry& expected, uint
         record_entry_change(delta, q, &previous, committed);
         if (!working.tree_backed())
             s.entries[q] = committed;
+        // As the commit stamps the stored entry.
+        committed.provenance.content = delta.mutation;
     });
     if (out)
         *out = std::move(committed);

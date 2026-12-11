@@ -1685,6 +1685,7 @@ MetadataManager::mutate_delta(const std::function<void(MetadataSnapshot&, Metada
             throw std::logic_error("metadata head carries no namespace tree");
         snapshot.merge_parents.clear();
         MetadataDelta supplied_delta;
+        supplied_delta.mutation = *dot;
         const auto data_replication = snapshot.data_replication;
         const auto extent_size = snapshot.extent_size;
         const auto metadata_write_replicas_required = snapshot.metadata_write_replicas_required;

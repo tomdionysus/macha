@@ -2157,6 +2157,8 @@ void MetadataReplica::load_author_locked(const NodeId& node_id,
             for (uint32_t i = 0; i < past; ++i)
                 author_.past.push_back(NodeId{plain.fixed<16>()});
             plain.finish();
+            if (author_.accepted)
+                latest_accepted_ = {author_.id, author_.accepted};
         } catch (const std::exception& error) {
             throw std::runtime_error("metadata author file " + author_p_.string() + ": " +
                                      error.what());
@@ -2232,15 +2234,16 @@ MetadataDot MetadataReplica::reserve_mutation_dot(const NodeId& node_id,
 
 void MetadataReplica::note_author_accepted(const MetadataDot& dot) {
     Lock lock(m_);
+    latest_accepted_ = dot;
     if (author_loaded_ && dot.author == author_.id)
         author_.accepted = std::max(author_.accepted, dot.sequence);
 }
 
 std::optional<MetadataDot> MetadataReplica::author_accepted() const {
     Lock lock(m_);
-    if (!author_loaded_ || !author_.accepted)
+    if (!latest_accepted_)
         return {};
-    return MetadataDot{author_.id, author_.accepted};
+    return latest_accepted_;
 }
 
 std::vector<NodeId> MetadataReplica::author_ids(const NodeId& node_id,

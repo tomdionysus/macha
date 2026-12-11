@@ -1884,6 +1884,98 @@ MACHA_FAST_TEST("storage_metadata", test_a_broken_author_chain_starts_a_new_auth
     CHECK((reopened.reserve_mutation_dot(node, {{second, 2}}) == MetadataDot{second, 3}));
 }
 
+// The latest accepted dot outlives the author id it was made under.
+MACHA_FAST_TEST("storage_metadata", test_a_new_author_keeps_the_latest_accepted_dot) {
+    TempDir t;
+    auto keyfile = t.path() / "key";
+    write_key(keyfile);
+    const auto keys = load_cluster_keys(keyfile);
+    const auto path = t.path() / "author";
+    const auto node = random_node_id();
+    MetadataDot written;
+    {
+        TestReplica replica(path, keys.storage);
+        CHECK(!replica.author_accepted().has_value());
+        const auto first = replica.reserve_mutation_dot(node, {});
+        CHECK(!replica.author_accepted().has_value());
+        replica.note_author_accepted(first);
+        CHECK(replica.author_accepted() == first);
+
+        // A commit is under way when the author changes: its dot is noted
+        // under the author id it was reserved with.
+        const auto second = replica.reserve_mutation_dot(node, {{node, 1}});
+        const auto fresh = replica.reserve_mutation_dot(node, {});
+        REQUIRE(fresh.author != node);
+        CHECK(replica.author_accepted() == first);
+        replica.note_author_accepted(second);
+        CHECK(replica.author_accepted() == second);
+
+        // That does not count for the new author's own chain.
+        written = replica.reserve_mutation_dot(node, {{node, 2}});
+        CHECK((written == MetadataDot{fresh.author, 2}));
+        replica.note_author_accepted(written);
+        CHECK(replica.author_accepted() == written);
+        CHECK((replica.reserve_mutation_dot(node, {{node, 2}, {written.author, 2}}) ==
+               MetadataDot{written.author, 3}));
+    }
+    TestReplica reopened(path, keys.storage);
+    CHECK((reopened.author_ids(node, {}) == std::vector<NodeId>{written.author, node}));
+    CHECK(reopened.author_accepted() == written);
+}
+
+// A restart between a commit and the note of its dot: the head holds the
+// commit, so the author goes on after it.
+MACHA_FAST_TEST("storage_metadata", test_a_restart_before_the_note_continues_the_author) {
+    TempDir t;
+    auto keyfile = t.path() / "key";
+    write_key(keyfile);
+    const auto keys = load_cluster_keys(keyfile);
+    const auto path = t.path() / "author";
+    const auto node = random_node_id();
+    {
+        TestReplica replica(path, keys.storage);
+        replica.note_author_accepted(replica.reserve_mutation_dot(node, {}));
+        CHECK((replica.reserve_mutation_dot(node, {{node, 1}}) == MetadataDot{node, 2}));
+    }
+    {
+        TestReplica reopened(path, keys.storage);
+        CHECK((reopened.author_ids(node, {{node, 2}}) == std::vector<NodeId>{node}));
+        CHECK((reopened.author_accepted() == MetadataDot{node, 1}));
+        CHECK((reopened.reserve_mutation_dot(node, {{node, 2}}) == MetadataDot{node, 3}));
+    }
+    // The same after the author changed: the commit is the old author's.
+    NodeId second{};
+    {
+        TestReplica replica(path, keys.storage);
+        replica.note_author_accepted(replica.reserve_mutation_dot(node, {{node, 3}}));
+        second = replica.reserve_mutation_dot(node, {{node, 3}}).author;
+        REQUIRE(second != node);
+    }
+    TestReplica reopened(path, keys.storage);
+    CHECK((reopened.author_ids(node, {{node, 4}}) == std::vector<NodeId>{second, node}));
+    CHECK(!reopened.author_accepted().has_value());
+    CHECK((reopened.reserve_mutation_dot(node, {{node, 4}}) == MetadataDot{second, 2}));
+}
+
+// A node put back from a copy of its state does not know that it spent number
+// 2, which its peers hold. A merge of two heads that lack its number 1 ends the
+// chain, so the next write, on a head that holds 1, cannot spend 2 again.
+MACHA_FAST_TEST("storage_metadata", test_a_merge_lacking_an_accepted_dot_ends_the_chain) {
+    TempDir t;
+    auto keyfile = t.path() / "key";
+    write_key(keyfile);
+    const auto keys = load_cluster_keys(keyfile);
+    const auto node = random_node_id();
+    const auto peer = random_node_id();
+    TestReplica replica(t.path() / "author", keys.storage);
+    replica.note_author_accepted(replica.reserve_mutation_dot(node, {}));
+    const auto claim = replica.reserve_mutation_dot(node, {{peer, 4}});
+    CHECK(claim.author != node);
+    const auto next = replica.reserve_mutation_dot(node, {{node, 1}});
+    CHECK(next.author == claim.author);
+    CHECK(next.sequence > claim.sequence);
+}
+
 // A node whose author record is gone while a head shows it has authored
 // before may not continue the old sequence.
 MACHA_FAST_TEST("storage_metadata", test_a_lost_author_record_starts_a_new_author) {

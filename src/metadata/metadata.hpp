@@ -371,6 +371,9 @@ struct MetadataDelta {
         std::vector<ObjectId> ids;
     };
     std::vector<PendingTombstones> pending_tombstones;
+    // Never encoded: the mutation being made, set before its edit runs, so the
+    // edit can say which mutation its result is from.
+    MetadataDot mutation;
 };
 // Applies one append to the entry at `path`, as both namespace forms do.
 // Throws DecodeError when the entry is not the file the append was made for.
@@ -623,6 +626,9 @@ class MetadataReplica {
     };
     bool author_loaded_ MACHA_GUARDED_BY(m_){};
     Author author_ MACHA_GUARDED_BY(m_);
+    // The latest accepted dot, which a new author id leaves in place. In memory
+    // only: what is compared with it, the decoded view, starts empty too.
+    MetadataDot latest_accepted_ MACHA_GUARDED_BY(m_);
     void load_author_locked(const NodeId& node_id, const std::map<NodeId, uint64_t>& head_clock)
         MACHA_REQUIRES(m_);
     void persist_author_locked() MACHA_REQUIRES(m_);
@@ -714,7 +720,8 @@ class MetadataReplica {
                                      const std::map<NodeId, uint64_t>& head_clock);
     // A commit carrying this dot was accepted here.
     void note_author_accepted(const MetadataDot&);
-    // The latest dot this node authored and accepted; none before its first.
+    // The latest dot this node authored and accepted, whichever of its author
+    // ids it carries; none before its first.
     std::optional<MetadataDot> author_accepted() const;
     // This node's author ids, the current one first.
     std::vector<NodeId> author_ids(const NodeId& node_id,
