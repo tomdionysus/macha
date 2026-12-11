@@ -92,8 +92,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       - whether dannan-tools 0.14.1 reads custody made by 0.12.4: the sixth run asked while macha ran, so its "does NOT
         read it" is wrong (corrected in the result file); the script now stops the node first;
       - writes on a peer while a node is being put back, and new files on the node as soon as it serves;
-      - *standing conflicts* (the coordinator, 2026-12-11; a live node may already hold one made by 0.97.2). **In work, in
-        both scripts:** (1) after each stage list them at every node (`GET /api/v1/manage/metadata/conflicts`, signed in as
+      - *standing conflicts* (the coordinator, 2026-12-11; a live node may already hold one made by 0.97.2). **Written at
+        `7be197e8` (scripts) and `306d27c4` (install document); the upgrade test has not run with it yet:** (1) after each stage list them at every node (`GET /api/v1/manage/metadata/conflicts`, signed in as
         root); any but the planted ones fails the run. (2) In the upgrade test, before the first upgrade, make two on files
         no other step touches: nodes 2 and 3 write a file with node 1 stopped, then node 1 alone writes it with them
         stopped, then all start. The record (id, installed, left, right) and the file served must be the same on 0.98.0 and
