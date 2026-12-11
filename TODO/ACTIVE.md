@@ -34,9 +34,9 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
   with the new one, then the ordinary suite once. Found by reading: the
   CONTROL sweep asks the flag before every removal; the DATA sweep asks it before every delete only from Dagda 0.8.5 on (in 0.8.2
   once, as a sweep starts). `gate.sh`'s TSan step has `-fsigned-char`.
-  **Open in the rule:** the direct removal of copies when a file is deleted (`dagda/store/remove.cpp`, message `remove_objects`)
-  goes round the collector: does Macha use it, and may it delete while a head is not counted? Also open: that a held pass does not
-  spin the maintenance loop; repair's removal of surplus copies (`distributed_store.cpp` near 3880) leaves the wanted number of copies.
+  Macha never calls Dagda's direct removal (`Objects::remove`), so nothing goes round the collector; the sentence in
+  `configuration.md` and `config.hpp` that said a file's delete removes copies at once was wrong and is corrected. A held pass does
+  not spin the maintenance loop: a shut gate sets no deadline. Repair's removal of surplus copies leaves the wanted number of copies.
 - **Then, on that source, once each:** release build and the ordinary suite; ASan with UBSan; lint; tidy; TSan with `-fsigned-char`
   (`gate.sh`'s `tsan` step needs the flag; a failure is read for which of the two it is). One claim per step. The ASan run on
   `719f2595` was stopped while it built its dependencies, on the coordinator's word: no result. Ship a new `macha.bundle` first.
