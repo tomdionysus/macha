@@ -12,6 +12,16 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
+**In hand, in this order (2026-12-11 12:00Z):**
+- a. **The starting-node fix** (Open items, found-issues 25): nothing written yet, the code is read. Red test, fix,
+  callers checked, docs and CHANGELOG, report to the coordinator.
+- b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2 since today, and a job that
+  names only `libdannan-dev=0.14.1` fails, because apt takes `libdannan0.14` 0.14.2 beside it and the `-dev` package needs
+  its own exact version. `ci.yml`, `codeql.yml` and `deb.yml` all do this, and so does `gate.sh package` with `STACK`.
+  Pin the runtime packages too (Dannan's, Dagda's, libtorrent's), then prove it with a simulated install in a
+  trixie container. To go in before Dagda 0.8.5 reaches apt.
+- c. Then the owed checks once each on the final source: tidy, lint, ASan and UBSan, TSan. No cores are claimed now.
+
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
@@ -46,7 +56,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       2026-12-11 08:25Z, all at `1ec7d6c5`:** passed are install, checkout, format, SPDX, release build and tests (605 +
       32 + 21), clang-tidy, coverage, and CodeQL's build; the counts are in COMPLETED.md. **`ci-asan` ended 09:14Z with one
       case of 605 failed** (32 and 21 passed, no sanitizer report): a defect of Macha's since 0.91.1, found-issues 25,
-      not caused by the repin or the workflow. Which release takes its fix is the maintainer's to say; after it, only this
+      not caused by the repin or the workflow. Its fix goes into 0.98.0 (Open items); after it, only this
       configuration is run again. `deb` passed at 09:49Z. Nothing of the
       rehearsal is running. Logs `logs/hosted-<name>.log`. To run one again:
       `hosted/run.sh <name>` on the Pi, then `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>" [claim]`.
@@ -237,12 +247,25 @@ Its files and history were checked first and four private names folded out; the 
   Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
 - **The author-change fix is in 0.98.0**: squashed onto `feature/stack-0.14` at `89d7203e` (2026-12-11, both servers).
-  **Owed on it, once each, a claim per step, on Dagda 0.8.2:** `gate.sh tidy` (any Pi), `gate.sh lint`, `gate.sh asan`
+  **Owed, once each, a claim per step, on Dagda 0.8.2, after the starting-node fix is in (not before):** `gate.sh tidy` (any Pi), `gate.sh lint`, `gate.sh asan`
   (build-2 or build-5, which hold `deps-asan`), `gate.sh tsan` (build-1, `deps-tsan`). `macha.bundle` and `gate.sh` are
   on all four Pis. Not fuzz (no target reads a changed file), not coverage. Then delete `fix/author-change` and
   `test/author-rotation` from both servers and the worktree `../macha-author`.
-- **A starting node taken for an old one** (found-issues 25): the coordinator agrees with `503 node_starting`, red test
-  first, and asks the maintainer which release; nothing on the release line before that answer.
+- **A starting node taken for an old one** (found-issues 25): **goes into 0.98.0** (the maintainer, 2026-12-11, relayed).
+  - Cause: a node is an active member before `NodeServices` binds its ingest routes, and `MessageRoutes::dispatch`
+    (`src/cluster/message_routes.hpp`) answers an unbound type 501, which `submit_ingest` (`cluster_jobs.cpp:482`) turns
+    into 409 `node_not_ingest_capable`.
+  - Fix: until the node has started, an unbound type is answered `503 node_starting`; after it, 501 as now. "Started" is after
+    `services->start()` (`service.cpp:585`), since the torrent plugin binds its routes there. Decide what a failed start
+    answers. `Retry-After` on the API's answer, as other "try later" answers have.
+  - Tests: node 1 held in recovery by the stage hook, submit through node 2 gives 503, then 202 once it has started; a
+    peer that really cannot ingest (`tests/stand_in_peer.hpp`) keeps the 409.
+  - Callers to check: macha-core, the command line, peers that forward an ingest, the torrent coordinator and the job list.
+    They must try again on 503, within a bound. Tell the coordinator if a published client treats 503 worse than 409.
+  - No stored format may change; if one must, stop and tell the coordinator.
+- **Dannan 0.14.2** mends `http::Server`. Macha does not use it: its own server is `src/http/http.cpp`, and no file includes
+  a Dannan HTTP header. So 0.98.0 stays on 0.14.1. But the package admits any 0.14 from 0.14.1, so a node that
+  installs from apt gets the 0.14.2 library: the upgrade test should run with the library the nodes will get.
 - **To confirm in the upgrade run on 0.8.5:** no node takes a new author at its first open. Dagda 0.8.5 gives one, once,
   to a tree space written under the node's id; heads are off here, so none is expected.
 - Small, after 0.98.0: a build tree configured before the repin keeps `LibtorrentRasterbar_DIR` at Debian's libtorrent,
@@ -390,6 +413,8 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- The starting-node fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator). The sanitizer, lint and
+  tidy runs wait for it, so that they run once, on the final source.
 - The author-change fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator), with TSan, ASan and
   UBSan, lint and tidy repeated once. A change to a stored format would go back to the maintainer first; there is none.
 - The CI job stays one job with its 180 minute limit (2026-12-11, mine). On two Pi cores its parts would pass the
