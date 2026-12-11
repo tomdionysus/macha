@@ -262,31 +262,36 @@ Its files and history were checked first and four private names folded out; the 
     directory and one file, two nodes, two copies. Nothing shows accounts, catalogue or artwork, so it is not recommended
     yet as a complete restore. Wanted: a test that does.
   - *A refused store, to check after the upgrade run and before the install, not before the tag* (the coordinator,
-    2026-12-11; one core). Without it a refusal in the live install leaves a node with no tested way on. (1) By reading:
-    what 0.98.0 writes before each place it can refuse a store. (2) A test in containers: make 0.98.0 refuse a stopped node's store
-    in each way that can be produced, compare every file before and after; if nothing changed, start 0.97.2 on it while
-    the peers run and take writes, and check nothing is lost. If both hold, the document may allow exactly that case:
-    stopped for the upgrade, refused, nothing else ran on the store. Until then 0.97.2 is never started on a refused
-    store. If it does not hold, tell the coordinator before Tom is asked about the install. A pass before the tag goes in
-    0.98.0; otherwise the document ships strict.
-    **Step 1 done, by reading** (Macha `afe8a930`, Dagda 0.8.4; nothing run): **a refusal does not leave every file
-    unchanged**, so the test cannot ask for that. Order at a start: Macha opens its accounts, sessions and transcode
-    rates, begins its observation log, joins the cluster and starts the accounts' gossip (`service.cpp:605`), and only
-    then opens the store on another thread (`open_store`, `service.cpp:554`). On a refusal it logs `server service
-    initialization failed`, sets `startup_failed` and **goes on running**: its status, sessions and accounts still answer and change. So an
-    account or password may change on a refused node until it is stopped; the operator must stop it by hand.
-    In Dagda's open (`node.cpp:227`), by the place it refuses: (a) locks, a v18 backend, the state layout: before any
-    object is touched; (b) a packing limit, the claims journal, an unmarked claims ledger: DATA recovers on its own
-    thread at the same time, and CONTROL and the cache are open before the claims are read. Either can
-    cut an incomplete pack tail, remove leftover temporary files and rewrite accounting; a missing or
-    half-made marker is also written. The refused claims journal itself is closed unchanged (`sealed_journal.cpp:156`), but frames
-    before the bad one are already applied to the claims tries in memory; whether any of that reaches the disk without
-    a checkpoint is not read. (c) Macha's own metadata, after the store is open (`local_state.cpp:10`).
-    Macha's side of this is the same code in 0.97.2 (users, sessions, rates, local state, metadata, service: same
-    blobs), so those files stay ones 0.97.2 writes itself; Dannan's own state files (0.12.4 and 0.14.1) were not read.
-    **So the test must ask:** the claims journal, the claims tries' roots and every stored object the same; each other
-    changed file named and one that 0.97.2 also writes at a start; then 0.97.2 starts on it, with an account
-    changed on the refused node and on a peer meanwhile, and nothing lost.
+    2026-12-11; one core). Without it a refusal in the live install leaves a node with no tested way on. If it passes,
+    the document may allow 0.97.2 on a refused store in exactly this case: stopped for the upgrade, refused, nothing else
+    ran on the store. Until then 0.97.2 is never started on a refused store. If it fails, tell the coordinator before the
+    maintainer is asked about the install. A pass before the tag goes in 0.98.0; otherwise the document ships strict.
+    **Step 1 done, by reading** (Macha `afe8a930`, Dagda 0.8.4; nothing run; read again on 0.8.5, which adds a refusal
+    for a read error in any of the three journals: say where it falls in this order). **A refusal does not leave every
+    file unchanged.** Macha opens accounts, sessions and rates, joins the cluster and starts the accounts' gossip
+    (`service.cpp:605`) before it opens the store on another thread (`service.cpp:554`). On a refusal it logs `server
+    service initialization failed` and **goes on running**, still taking account changes, until it is stopped by hand
+    (said in `docs/packaging.md`, uncommitted). Dagda (`node.cpp:227`) refuses (a) early, for locks, a v18 backend or
+    the state layout, before any object is touched; (b) late, for a packing limit, the claims journal or an unmarked
+    claims ledger, with CONTROL and the cache open and DATA recovering on its own thread: these may cut an incomplete
+    pack tail, remove leftover temporary files, rewrite accounting or write a missing marker. The refused journal is
+    closed unchanged (`sealed_journal.cpp:156`); the frames before the bad one are in memory, and whether any reaches the
+    disk is not read. (c) Macha's own metadata comes after. Macha's own code for all this is the same in 0.97.2.
+    **Step 2, the test, to the coordinator's terms:** one node refuses, both peers on 0.97.2 (what the install has);
+    peers on 0.98.0 are named as not tested.
+    1. Keep the store as it was before the refused start. Claims journal, claims tries and every stored object the same
+       by id and by content, read back, not counted. Where a pack tail was cut, show the bytes held no complete record.
+       Every other changed file named, and one 0.97.2 also writes at a start.
+    2. Two refusals at least: one early, and the claims journal. For the journal, stop the node only after DATA's
+       recovery has ended; and once more with kill -9 during it.
+    3. Dannan's state (custody, roster, keys, clock), which 0.14.1 has written by then: 0.97.2 starts, its peers accept
+       it under its own identity and count it in votes. Custody is tried in both directions.
+    4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
+    5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
+    **No way to learn of a refusal before the upgrade** (by reading, Dagda 0.8.4). `dagda-migrate --write-manifest` (package
+    `dagda-tools`) opens a stopped node's store read-only, but copies each claims frame without decoding it
+    (`manifest.cpp:1291`), and the refusal is for a frame that opens and cannot be decoded; it also reads the whole disk.
+    `--dry-run` may leave lock files. The coordinator asks Dagda for one; build none here.
   - *The sixth upgrade run does not write on a peer while a node is being put back*, nor only new files on the node as
     soon as it serves. `tools/upgrade-test.py` (uncommitted) now does both (`go_back`); the run on 0.8.5 is the first to.
     Tried 2026-12-11 on stand-ins (`build/gate-098/standin/go_back.py`): it passes, and fails when one write is lost.
@@ -297,6 +302,8 @@ Its files and history were checked first and four private names folded out; the 
     (`<state>/metadata/author-chain-broken`). A restored node finds out by itself that it is one before it takes any
     write. Every entry the merge drops as removed is traceable in the log. Cover unfinished FUSE operations and the
     retention ledgers.
+  - *After 0.98.0: a node whose store is refused must not look alive in the cluster* (the coordinator, 2026-12-11). It
+    stops, or says in its status and readiness that it has no store, before it joins.
   - **No live store is restored from a copy, and none emptied, without asking the coordinator first** (until Dagda 0.8.6
     an empty node is not refilled with everything).
 - **A Dagda limit, for when Macha first opens a register space** (the coordinator, 2026-12-11, by reading): removed keys
