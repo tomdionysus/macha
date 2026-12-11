@@ -264,6 +264,16 @@ Its files and history were checked first and four private names folded out; the 
   - *Refilling an empty node*: `rpc_cluster/test_replacement_node_recovers_namespace_and_replication` shows one
     directory and one file, two nodes, two copies. Nothing shows accounts, catalogue or artwork, so it is not recommended
     yet as a complete restore. Wanted: a test that does.
+  - *A refused store, to check after the upgrade run and before the install, not before the tag* (the coordinator,
+    2026-12-11; one core). Without it a refusal in the live install leaves a node with no tested way on. (1) By reading:
+    what 0.98.0 writes before each place it can refuse a store. (2) A test in containers: make 0.98.0 refuse a stopped node's store
+    in each way that can be produced, compare every file before and after; if nothing changed, start 0.97.2 on it while
+    the peers run and take writes, and check nothing is lost. If both hold, the document may allow exactly that case:
+    stopped for the upgrade, refused, nothing else ran on the store. Until then 0.97.2 is never started on a refused
+    store. If it does not hold, tell the coordinator before Tom is asked about the install. A pass before the tag goes in
+    0.98.0; otherwise the document ships strict.
+  - *The sixth upgrade run does not write on a peer while a node is being put back*, nor only new files on the node as
+    soon as it serves. `tools/upgrade-test.py` (uncommitted) now does both (`go_back`); the run on 0.8.5 is the first to.
   - *The fix* (the coordinator's terms, 2026-12-11): **design to the coordinator before any code.** Red tests: the new
     file that vanishes, the peers' safe file that is deleted, the lost FUSE batch; each with and without the marker
     (`<state>/metadata/author-chain-broken`). A restored node finds out by itself that it is one before it takes any
