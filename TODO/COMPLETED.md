@@ -9,8 +9,8 @@ sha256 `3e7c6c29...`; `logs/refusal-run3.log`, node logs in `refusal-7be197e8/`)
 peers on 0.97.2, in three cases: unknown layout; unreadable last frame in the claims journal; the same, killed 80 ms after
 the start with DATA not recovered. After each, every complete object and the claims journal were the same, only the
 planted 60-byte torn tail was cut, and 0.97.2 served again under its own id with every file right (187 at the end, read on
-each node alone). Standing conflicts on every node: 0 after each case. Accounts changed on the refused node in the first
-two cases, and on a peer in the last two, signed in afterwards. Errors in the logs: only the refusals, two lines each. The
+each node alone). Standing conflicts on every node: 0 after each case. Accounts made on the refused node in the first
+two cases, and on a peer in all three, signed in on both peers. Errors in the logs: only the refusals, two lines each. The
 first two runs ended on the script's filter and on a yield; the second showed two conflicts the script had made by
 changing one file through two nodes without a wait.
 
