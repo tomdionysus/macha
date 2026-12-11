@@ -26,12 +26,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       The package must be built again, in a clean Debian container: the one of `42364814` was built on the Pi against
       Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
       container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
-      otherwise; **not yet built to the end**: stopped three times
-      to give its core to others (twice on build-2, once on build-3 at 02:13Z, 38% in). It now keeps what it has compiled in
-      `$G/ccache` (`CCACHE=off` builds without; use that for the file that is staged), so the next stop costs little on
-      the same machine. Run it at `afe8a930`, which allows lintian's RUNPATH finding by name. **Running since 02:27Z on
-      build-3** (claim `package`, one core, until 03:17Z; `logs/package.log`). Check the board itself during the run: a claim can
-      be cleared while the build goes on. `STACK="libdannan-dev=0.14.1 libdagda-dev=0.8.2"` names the versions where the
+      otherwise; **not yet built to the end**: stopped
+      four times to give its core to others, the last at 02:57Z on build-3, 75% in. It keeps what it has compiled in
+      `$G/ccache` (`CCACHE=off` builds without; use that for the file that is staged), copied to `build/gate-098/ccache`
+      here: put both that and `gate.sh` on the machine it goes on at. Run it at `afe8a930`, which allows lintian's
+      RUNPATH finding by name. A queue place for one core on any machine is held (claim `package`).
+      **Watch it with `package-watch.sh <address> <host>`**, in the background: the scheduler gives two minutes' notice
+      to yield to a priority session, and this stops the build and releases the claim by itself. The upgrade test needs
+      the same. `STACK="libdannan-dev=0.14.1 libdagda-dev=0.8.2"` names the versions where the
       Pi has older ones (build-3).
       On a Pi other than build-2 copy `gate.sh` and `macha.bundle` there first.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
