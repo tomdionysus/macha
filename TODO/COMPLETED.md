@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
 
+## 2026-12-11 -- 0.98.0 gate: clang-tidy; LLMS.yaml on the default branches
+
+- clang-tidy 19 at `6c29da6c` on build-5: 109 of 109 files, no findings.
+- `LLMS.yaml` published on the default branches with the maintainer's approval, one commit each, both servers: macha
+  `main` `55f3f673` (describes 0.97.2), dannan-libtorrent `develop` `386f5a5`. Both pass the format's checker.
+
 ## 2026-12-10 -- 0.98.0 gate: ASan+UBSan
 
 - In full at `6c29da6c` on build-2: 604 of 605, runtime 32 of 32, torrent 21 of 21; no report about Macha.

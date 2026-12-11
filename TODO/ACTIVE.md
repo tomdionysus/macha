@@ -17,12 +17,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. Done: TSan at `e1790057`, lint at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
-      `56c36dfc` (COMPLETED.md). The branch is at `ae839144`: after `6c29da6c` only the sanitizer build option, documents
+   1. Done: TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
+      `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
-   2. **Running: tidy** on build-5 (claim `tidy`, `logs/tidy.log`) and **fuzz** on build-2 (claim `fuzz`, one core,
-      `J=1`, `logs/fuzz.log`, then 600 s for each target). Then coverage (82.8% at 0.95.5) and package with lintian, one
-      claim each, from `macha.bundle` as refreshed at `ae839144`. Every long job is watched with
+   2. **Running: fuzz** on build-2 (claim `fuzz`, one core, `J=1`, `logs/fuzz.log`, then 600 s for each target).
+      **Queued: coverage** (82.8% at 0.95.5), two cores on any of the three; then package with lintian, one claim each,
+      from `macha.bundle` as refreshed at `42364814`: copy it to the Pi first. Every long job is watched with
       `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim is stopped at once, and
       resumes from its built objects on the same machine. A finding is checked again by its own configuration only.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
@@ -42,6 +42,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       look again for the linked projects' own files (none published on 2026-12-10), for `manifest` and Dannan's interface
       name in `provided_by`. **amd64** is not claimed: `architectures`, the environment and the package route gain it when
       an amd64 package of 0.98.0 has been built and passes. The tag does not wait for it (the coordinator, 2026-12-10).
+      `main` has held the 0.97.2 version of the file since 2026-12-11 (`55f3f673`, one commit, `[skip ci]` because
+      main's CI still fails on its old formatting), merged into the release branch, which keeps the 0.98.0 text.
    5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
       names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
       files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
