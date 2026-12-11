@@ -20,9 +20,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    1. Done: coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
-   2. **Fuzz: four of six targets done** at `6c29da6c`, no findings (auth_records, catalogue_snapshot, epub, http; 600 s
-      each). The last two, `fuzz_json` and `fuzz_mobi`, run **on build-2** since 01:40Z (claim `fuzz`, `fuzz-rest.sh`, with
-      the programs built at `6c29da6c`: no file in `src/` changed since; `logs/fuzz.log` ends in `== fuzz exit=`).
+   2. Fuzz is done: six targets, no findings (COMPLETED.md).
       A finding is checked again by its own configuration only. `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
       **Package must be built again, in a clean Debian container.** The one of `42364814` was built on the Pi against

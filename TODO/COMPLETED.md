@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
 
+## 2026-12-11 -- 0.98.0 gate: fuzz
+
+Six targets of 600 s each at `6c29da6c` on build-2 (Dagda 0.8.2, one core), no findings: auth_records 1,457,821 runs,
+catalogue_snapshot 3,901,853, epub 2,349,341, http 8,394,840, json 1,827,806, mobi 4,993,392. The run was stopped after
+the fourth target to yield the core; json was begun again and ran its whole time. No file in `src/` has changed since.
+
 ## 2026-12-11 -- 0.98.0 gate: clang-tidy and coverage; LLMS.yaml on the default branches
 
 - clang-tidy 19 at `6c29da6c` on build-5: 109 of 109 files, no findings.
