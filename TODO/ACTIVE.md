@@ -23,29 +23,25 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     changed). `accept_commit` dropped the replaced head and added the new one as two steps. Now it finds what is replaced
     first and changes the set once, so a read that fails halfway changes nothing. The fixtures' 33 inventory lines are N + 1
     (the number starts at 1 and the first head moves it). **Written, not yet built.**
-  - *Writer:* **to rewrite in `tests/test_filesystem_fuse.cpp`**, no new seam needed:
-    - `test_a_failed_writer_leaves_no_put_running` (now 100 rounds): this node's storage full, 2 commit workers, a
-      `StandInPeer` whose put handler knows each put by the extent's id in its payload. The first extent's put is refused
-      once its gate opens, the second is held at another gate. When one put is left active, the handle is let go: the old
-      destructor stopped draining at the first failure and left that put running; the mended one leaves none.
-    - `test_an_abandoned_writer_cancels_no_other_publication` (now 20 rounds and a race): the same peer, one extent in each of
-      two handles with the same bytes, both held; the first handle let go, the second still has its put active; the gate opens
-      with a put taken, and the second drains without an error. The reply's form is in `../dagda/dagda/store/messages.h` (from
-      line 106) and `storage_server.cpp` (369 to 394, 492). One plain round without a thread keeps the read back.
-    - Red runs, once each, in a private copy: the first case with the old destructor (`build/gate-098/put-red.py` must replace
-      **both** loops, the cancel and the wait, by the old drain); the second with the destructor's cancel reaching every put
-      (asked by the coordinator, 2026-12-11; or say why the old code cannot fail it).
-    - The peer's answer to a put it takes is `MessageType::ok` with an encoded ticket; a handler that throws answers 500. Its
-      host has 8 data workers, so a held put does not stop the next.
+  - *Writer:* both cases rewritten in `tests/test_filesystem_fuse.cpp` under their old names, no new seam; **not yet
+    compiled**. This node's storage is full and a `StandInPeer` answers its puts:
+    - `test_a_failed_writer_leaves_no_put_running`: the peer refuses the first extent and holds the second; the handle is let go
+      with one put active, and none may be left.
+    - `test_an_abandoned_writer_cancels_no_other_publication`: the same bytes in two handles, both puts held; the first handle is
+      let go, the other's put is still active, is taken when the gate opens, and its handle drains without an error. Nothing is
+      read back, as the peer keeps no bytes.
+    - Red once each, in a private copy (`build/gate-098/writer-red.py`): `old`, the former destructor; `every`, the cancel
+      reaching every put of the mount (asked by the coordinator, 2026-12-11).
   - *Case 2* (a test's setup, no mend): waits on the counts of owed claims, a state and not a time. No repeats.
 - **What the repeats had shown when the order came** (they had ended by themselves; not to be run again, and not evidence):
   two-handle case 10 of 10, case 2 45 of 45 with the longest wait 91 ms, `test_publication_writer_failure_stays_invisible`
   40 of 40.
 - **Green on build-5 (13:16Z), on the source with a and the writer's mend:** 618 + 32 + 21, none failed (case 2 with its old
   setup). With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
-- **Nothing is running and no claim is held** (14:10Z). Next build: the writer's cases and the one-step head change, in
-  `/home/maintainer/gate-098/heads-green` on build-5 or any free Pi; then the concerned cases once, the two collector cases
-  included. The case both cases' files differ in is `build/gate-098/mid/test_maintenance_trace.cpp`.
+- **Waiting in line for 2 cores on build-5**, claim name `writer` (14:01Z). The source is there, in
+  `/home/maintainer/gate-098/heads-green/src`. Then, detached: `J=2 sh /home/maintainer/gate-098/writer-forced.sh`, which builds in
+  a private copy, runs the three suites once and each writer case red once (logs `logs/forced.*`). Then, apart from it, the
+  mid-sweep case once on 0.8.2, expected red (`build/gate-098/mid/test_maintenance_trace.cpp` over the staged copy).
 - **The coordinator has accepted** (2026-12-11) the two writer cases' shape, under their present names. Nothing is owed for
   fuzz. Next to send it: the sibling head's green run, the writer's cases red and green, then the ordinary gate once.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
@@ -65,7 +61,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
     Dagda mends it in 0.8.6, test first; "Please do not build round it".
 - **The sibling head and the collector (found-issues 31): into 0.98.0** (the coordinator, 2026-12-11), red test first, before
-  step d. **Dagda's answer is in (2026-12-11, by reading): S is sound for both numbers.** Next: the red tests, then the mend.
+  step d. **Dagda's answer is in (2026-12-11, by reading): S is sound for both numbers.**
   The coordinator's conditions:
   1. The number moves with the accepted set, under the same lock, only on a real change; nobody can read the new set with
      the old number. The inventory and the index of `maintenance_objects_cached` carry the number read before the walk.
@@ -85,7 +81,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   compares neither number, so `collect_garbage()` must commit against the state as it is then (it does: `mutate_delta`).
   **On 0.8.2 neither sweep asks again between deletes:** the mid-sweep case is tested on 0.8.5 only. Not covered by S + 1: a
   peer's head at our generation or lower that we have heard of and not accepted; claims and the grace protect there.
-  **Written whole in `../macha-stack` (2026-12-11); nothing compiled or run yet.** S replaces `heads_revision_`'s old bump:
+  **Written in `../macha-stack`; built once, before the one-step change of `accept_commit`.** S replaces `heads_revision_`'s old bump:
   - `MetadataReplica::note_heads_locked` moves S under `m_` when a head's hash, its set-aside state or its unreconstructable flag
     differs from what it last saw. It is called beside every change of those, since a throw between them would leave S behind.
     The states count because a repaired or taken-up head opens the sole-head gate again.
