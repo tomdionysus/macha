@@ -100,7 +100,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
         after the way back. One is resolved to its other side on 0.98.0, one on 0.97.2 at the end, and the file then read:
         that shows neither version was lost. Say which version wins (by `docs/metadata.md`, the later modification time).
         (3) `docs/packaging.md`, "Upgrading a node": a read-only way to list them, before the first node is stopped.
-        (4) Two lines to the coordinator: what a person sees and how it is cleared. Already in `docs/management.md`,
+        It says: if any is listed, stop and ask; a new one after a node's upgrade always stops the next node. **Once the run
+        on 0.8.5 has carried both through,** and only then, write instead that a conflict already standing is no reason to
+        stop and need not be settled first (the coordinator, 2026-12-11).
+        (4) Done. Two lines to the coordinator: what a person sees and how it is cleared. Already in `docs/management.md`,
         "Metadata conflicts", and `docs/metadata.md`; so 0.98.0's notes need nothing more.
       - the warnings and errors of each node by stage, with `metadata author chain cannot be continued` apart (the
         coordinator's condition, 2026-12-11): both scripts print them and keep every node's log in the current directory,
