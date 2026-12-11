@@ -92,6 +92,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       - whether dannan-tools 0.14.1 reads custody made by 0.12.4: the sixth run asked while macha ran, so its "does NOT
         read it" is wrong (corrected in the result file); the script now stops the node first;
       - writes on a peer while a node is being put back, and new files on the node as soon as it serves;
+      - *standing conflicts* (the coordinator, 2026-12-11; a live node may already hold one made by 0.97.2). **In work, in
+        both scripts:** (1) after each stage list them at every node (`GET /api/v1/manage/metadata/conflicts`, signed in as
+        root); any but the planted ones fails the run. (2) In the upgrade test, before the first upgrade, make two on files
+        no other step touches: nodes 2 and 3 write a file with node 1 stopped, then node 1 alone writes it with them
+        stopped, then all start. The record (id, installed, left, right) and the file served must be the same on 0.98.0 and
+        after the way back. One is resolved to its other side on 0.98.0, one on 0.97.2 at the end, and the file then read:
+        that shows neither version was lost. Say which version wins (by `docs/metadata.md`, the later modification time).
+        (3) `docs/packaging.md`, "Upgrading a node": a read-only way to list them, before the first node is stopped.
+        (4) Two lines to the coordinator: what a person sees and how it is cleared. Already in `docs/management.md`,
+        "Metadata conflicts", and `docs/metadata.md`; so 0.98.0's notes need nothing more.
       - the warnings and errors of each node by stage, with `metadata author chain cannot be continued` apart (the
         coordinator's condition, 2026-12-11): both scripts print them and keep every node's log in the current directory,
         pass or fail (`94b9a2e7`). A count that differs between stages is explained in the result sent to it.
@@ -285,6 +295,8 @@ Its files and history were checked first and four private names folded out; the 
     - `691da1b6` is stricter, on the coordinator's word: it accepts only the planted 60 bytes cut at the pack's own end
       before they were added, and no change to the claims journal. **The next run uses the branch's head.**
     - 0.12.4's dannan-tools reads custody made by 0.14.1 (shown). The other direction is the upgrade run's on 0.8.5.
+    - Third run queued (one core, `--any`, `claim-board wait`), whole, with the stricter filter: it is the run that counts
+      for 0.8.2 (the coordinator, 2026-12-11).
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). To write once 0.8.5's source is read. Until the journal and kill -9 cases have passed, the
       install document stays strict: 0.97.2 is never started on a refused store, and a refused node is stopped by hand at once.
