@@ -251,11 +251,12 @@ Its files and history were checked first and four private names folded out; the 
     restored node needs it); can a claim labelled without it be released wrongly, or never.
   - *Design so far:* the commit hands its own number to the publication, and the latest accepted number is kept apart from
     the current author, so a change of author erases neither; the check itself stays as it is for writes.
-- **Owed for 0.98.0's install document** (the coordinator, 2026-12-11): no writes through the mounts on any node from before
-  the first node is stopped until every node is upgraded and one head stands; how the operator reads that; and what
-  writes by itself and must be paused (downloads, ingest, the apt upload). A precaution for the install, not a cure.
-- **Owed in both container tests before the 0.8.5 runs:** count `fuse_writes_retired_unlinked` per node and stage, and
-  fail on it.
+- Done at `1ec7d6c5` on `feature/stack-0.14`, **not run yet** (they run with the 0.8.5 gate): the install document asks for
+  no writes on any node until every node is upgraded and the nodes agree on one head, and says how that is read (same
+  `generation`, `head_holders` = `head_holders_present` = the number of nodes, `heads_set_aside` 0, twice); both container
+  tests count `fuse_writes_retired_unlinked` and fail on it (the wake file is synced before it is removed); the
+  refused-store test has the case `second` (first node upgraded, second refused). The live cluster's own writers to pause:
+  torrents, ingest, and the website session's apt upload through the mount.
 - **First in the release after 0.98.0, ahead of the collector stall (the coordinator, 2026-12-11): a node started from a
   copy of its state can lose acknowledged changes in silence.** By reading, not reproduced; 0.97.2 and 0.98.0 alike
   (`metadata.cpp` is the same file in both). It does not hold 0.98.0, whose known limits name it.
@@ -309,12 +310,10 @@ Its files and history were checked first and four private names folded out; the 
     **Passed whole on Dagda 0.8.2, 2026-12-11** (`7be197e8`, all three cases, 0 conflicts after each; COMPLETED.md).
     Not tested: peers already on 0.98.0. 0.12.4's dannan-tools reads custody made by 0.14.1 (shown); the other
     direction is the upgrade run's on 0.8.5.
-    - **To add for that run, a refusal on the second node** (the coordinator, 2026-12-11): the first already on 0.98.0, the
-      third on 0.97.2; 0.97.2 starts again between them; the same checks, conflicts included. The third node may be left to
-      reading if I can say why it differs in nothing.
-      *Design:* after the three cases n1 is upgraded for good, then case `second` is the journal case on n2 with peers n1
-      (0.98.0) and n3 (0.97.2). The third node adds nothing: in every case n3 is stopped for the `pair` rounds, so n2 on
-      0.97.2 already runs and takes writes with 0.98.0 as its only peer, which is all a refusal on n3 would be.
+    - **A refusal on the second node**, for that run (the coordinator, 2026-12-11): written at `1ec7d6c5`, not run. n1 is
+      upgraded for good, then case `second` is the journal case on n2 with peers n1 (0.98.0) and n3 (0.97.2). The third
+      node adds nothing: in every case n3 is stopped for the `pair` rounds, so n2 on 0.97.2 runs and takes writes with
+      0.98.0 as its only peer, which is all a refusal on n3 would be.
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). To write once 0.8.5's source is read. The install document stays strict
       until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
