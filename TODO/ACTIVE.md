@@ -84,9 +84,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Running on build-2 since 01:11:55Z**
-      (claim `upgrade`, one core, until 01:58Z; `/home/maintainer/gate-098/upgrade`, `logs/upgrade.log`, ends with
-      `== upgrade exit=`; on a failure each node's log is left there). Not committed until it passes: `tools/upgrade-test.py` in
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **In the queue for a core since 01:14Z**
+      (claim `upgrade`; its core on build-2 was yielded, and it starts again from the beginning; there, run it in
+      `/home/maintainer/gate-098/upgrade`, with `logs/upgrade.log` ending in `== upgrade exit=`; on a failure each
+      node's log is left there). Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
       `no_progress_backoff_ms`, five minutes by default, now 5 s in the test) and say nothing about Macha.
@@ -246,6 +247,12 @@ Its files and history were checked first and four private names folded out; the 
 - Mirror macha and dannan-libtorrent to the forge with every push, all branches and tags, no force, no
   `--mirror` (the maintainer): a copy off GitHub.
 - No GitHub purge of the commits the 2026-12-06 rewrite replaced (the maintainer): they go when GitHub collects them.
+- **No Dagda register space (Heads) is opened beside Macha's owner before Dagda 0.8.6** (the coordinator, 2026-12-11,
+  from Dagda by reading). Macha's media is claimed under the node's id: on 0.8.1 to 0.8.4 an open register space can
+  lead the collector to delete claimed DATA; on 0.8.5 it keeps everything claimed under that id, so deleted media never
+  frees its space; 0.8.6 narrows the rule, and nothing need be claimed again. The move to Ath therefore needs Dagda
+  0.8.6 or later, and the change that first opens one refuses an older Dagda. Today `out.heads = false` in
+  `src/cluster/store_node.cpp` is the only place that sets it: no setting, tool or test turns it on.
 - The Ath map's work comes after the P0 steps (the maintainer); Ath's cutover migrates Macha's formats once, with no
   permanent old-format reader (no legacy before public release). Found-issues 26 is left to it: its code goes there.
 - Media ids are kept across the Ath cutover (the maintainer): Ath names each piece by plain SHA-256 of its bytes and
