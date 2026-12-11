@@ -27,7 +27,17 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     the test wipes `retention` but not Dagda's record of claims still owed to a peer (`ledger/owed-copies.bin`), which is
     paid after the restart. The setup now removes that record too; proof is the same 45 short runs without a failure
     (`timeout 2.2`; a failure shows within a second, a pass takes 50 s), then whole runs.
-  - Not committed and not yet told to the coordinator: the first is one more change to 0.98.0's product code.
+  - **The coordinator's word (2026-12-11): the first mend goes into 0.98.0**, on conditions. The wait must end: name the
+    deadline every running put has, and what a stop does when the store answers none; the destructor takes no longer than
+    that and holds no lock a put needs; one case with a put that never gets an answer. Show from the composition root
+    that no handle is alive when the store stops. Search once for the same pattern (a loop over futures or running calls
+    that leaves at the first failure: read-ahead, ingest, HTTP) and send it what is found before mending. Then 40 runs
+    alone, and the new case under ASan and TSan with the rest. Tell the maintainer of the added mend in the next summary;
+    send the coordinator the file list and the counts when the suite is green.
+  - **The second: no change to the setup yet** (the edit in `../macha-stack` is not to be committed). First: when a claim is
+    released in the ordinary way while it is still owed to a peer, is the debt dropped, or paid later, so that the peer
+    keeps it for ever? Dropped: the test's wipe is artificial, and the setup's edit is right, with a sentence saying why.
+    Paid: a fault, to Dagda and the coordinator with the run. No retries and no longer waits.
   Then: commit, push to both, report to the coordinator (what core does with the 503, why the code stays `node_unreachable`).
 - b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2, and a job that named only
   `libdannan-dev=0.14.1` failed. Written in `../macha-stack`, not committed: an apt preferences file in `ci.yml`,
