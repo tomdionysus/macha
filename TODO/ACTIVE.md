@@ -40,8 +40,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
     Dagda mends it in 0.8.6, test first; "Please do not build round it".
 - **The sibling head and the collector (found-issues 31): into 0.98.0** (the coordinator, 2026-12-11), red test first, before
-  step d. Nothing is written; **Dagda's answer comes first** (asked 2026-12-11: equality or order, is either number stored,
-  the union of providers). Conditions:
+  step d. **Dagda's answer is in (2026-12-11, by reading): S is sound for both numbers.** Next: the red tests, then the mend.
+  The coordinator's conditions:
   1. The number moves with the accepted set, under the same lock, only on a real change; nobody can read the new set with
      the old number. The inventory and the index of `maintenance_objects_cached` carry the number read before the walk.
   2. Keep what the numbers say today: a node that knows of a higher generation it has not accepted deletes nothing.
@@ -51,6 +51,15 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
      which can be green only on 0.8.5, and do not mark them passed on 0.8.2.
   5. A busy library must still finish a sweep: a case or a count showing that steady writes do not restart the inventory for
      ever. If they can, the figure goes to the coordinator before a remedy is chosen.
+  Dagda's answer: deletion compares `inventory >= known` (gates) and stops a sweep at `known > inventory`; the rebuild and the
+  union compare for equality, the union also takes `known > generation()` as behind; nothing is stored. Its conditions: read S
+  before the heads the walk uses; move it at every head added, replaced, merged away or dropped, under the lock that makes
+  the new set visible; `known_generation()` is called between deletes, outside `within_control_epoch()`, so it must be cheap
+  and never hold the epoch's lock while waiting for the head set's if another path takes them the other way; start S at 1.
+  Each move costs one rebuild, and a pass that rebuilds deletes nothing (as each new generation does today). The tombstone gate
+  compares neither number, so `collect_garbage()` must commit against the state as it is then (it does: `mutate_delta`).
+  **On 0.8.2 neither sweep asks again between deletes:** the mid-sweep case is tested on 0.8.5 only. Not covered by S + 1: a
+  peer's head at our generation or lower that we have heard of and not accepted; claims and the grace protect there.
   Design (read against the code 2026-12-11; not written): a counter S in memory, beside `heads_revision_`, which cannot serve:
   it moves after `m_` is released, so a reader can see the new set with the old number, and it moves on calls that change nothing.
   - S moves under `m_`, in one function that compares the accepted hashes and the set-aside ones with those it last saw. Called
