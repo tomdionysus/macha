@@ -120,7 +120,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       - Opening is newly refused for a journal frame that decrypts but cannot be read (0.5.0 cut the journal there
         silently), and for settings past a limit. Read on live-b and live-c 2026-12-11: packing threshold 1M for DATA
         and metadata (limit 128M), extent 4M (128M); Macha never sets the claim batch, whose default is the limit. live-a
-        is not read: its extent is 4M by REFERENCE.md, its packing is unchecked. Macha refuses an extent past 64M
+        is not read and stays so: both its values are unconfirmed (REFERENCE.md gives a 4M extent), and the coordinator
+        puts it to the maintainer as a check before that node is upgraded. The limits were read at Dagda `21b07b62`, not
+        a release: read them again at the 0.8.5 tag when repinning. Whether the live journals hold an unreadable frame is
+        also settled before the install: the coordinator asks Dagda for a read-only check. Run nothing on the live
+        journals until it passes on the answer and the maintainer has agreed to the install. Macha refuses an extent past 64M
         itself, but does not check the packing threshold, so there Dagda's refusal is what an operator sees.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
@@ -211,7 +215,10 @@ Its files and history were checked first and four private names folded out; the 
   engine defines it and replaces Macha's merge at the cutover. Macha adds only a merge test documenting today's result.
 - Found-issue 29: `fsync` is fixed to make a handle's create or rename durable (the maintainer, 2026-12-07), on its
   own branch, for the minor after 0.98.0 (repin only); the 25 ms write-acknowledgement batching stays, as fsync is the durability promise.
-- 0.98.0 moves from Dagda 0.8.2 to 0.8.5 before its tag (the coordinator, 2026-12-11; item 0.9 has the reason).
+- 0.98.0 moves from Dagda 0.8.2 to 0.8.5 before its tag: **the coordinator's decision (2026-12-11), not the
+  maintainer's, and it departs from the scope the maintainer recorded.** The maintainer has been told and has not
+  answered. If there is no answer when 0.8.5 is staged, ask with the question dialog before the repin; 0.8.2 wins if
+  the maintainer wants it, and the coordinator gets the maintainer's words.
 - 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.2 with the dannan-libtorrent swap (the maintainer, 2026-12-07 and -08).
   Dagda 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
