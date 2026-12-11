@@ -63,7 +63,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       fresh `clone-2` from the final tips, trial, verify, a local bundle of the old history (never pushed), both
       workflows switched off (`gh workflow disable`), the push, every ref compared on both servers, workflows on
       again, then the four release pages checked on their moved tags.
-   6. `LLMS.yaml` as in 4, committed; the release report says so. Then tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
+   6. `LLMS.yaml` as in 4, committed; the release report says so. Then, with item 8 passed, tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
       coordinator their sha256s.
    7. **Deployment is held: Dagda's collector fault** (the coordinator, 2026-12-11; order:
       `build/dagda-collector-order.md` in its tree). Dagda 0.8.1 and later can release another space's claims where a
@@ -75,11 +75,33 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       no upgrade of Macha or its Dagda on the live nodes, and no restart for this. Once 0.98.0 is on apt, an `apt upgrade`
       by hand there would take it: no hold is set. The coordinator's answer
       (2026-12-11): **the tag does not wait for 0.8.5**; stage the debs and send their sha256s, and it holds their
-      publication until Dagda confirms this reading. The install on the nodes is the maintainer's decision.
-      Ready, not applied, should Dagda refute it: on one node at a time, `collect_garbage: false` in
+      publication. Dagda has confirmed this reading (0.5.0, 0.8.2, 0.8.4, 0.8.5); the publication now waits on its
+      reading of what 0.5.0 to 0.8.2 does to a store 0.5.0 wrote. `collect_garbage` stays on. The install on the nodes is the maintainer's decision.
+      To turn collection off, should it ever be needed: on one node at a time, `collect_garbage: false` in
       `/etc/macha/config.yaml` (keep a copy), then restart `macha`. **A `SIGHUP` reload does not change it**:
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
+   8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? Being written: `tools/upgrade-test.py` in
+      `../macha-stack`, kept in the tree for every release, named in `docs/` and `LLMS.yaml`. One core on a build Pi
+      under its own claim (`upgrade`; none was free at 00:55Z), run once the package step has made the 0.98.0 deb.
+      - Three `debian:trixie` containers (`--device /dev/fuse`, `SYS_ADMIN`), replicas 3, each one's state on a Docker
+        volume, the released `macha` 0.97.2 and `dannan-tools` 0.12.4 from apt, the new libraries installed beside.
+        `collect_garbage: true`, a short `garbage_grace_ms`, small extents. Only stores it makes; volumes removed after.
+      - The expected names and SHA-256s are kept by the script; a missing, extra or different file fails it.
+      - Steps: (1) on 0.97.2 write, overwrite, rename, delete until the collector has removed objects; (2) upgrade one
+        node at a time with changes while mixed; (3) past the grace after the last upgrade, the collector removes again;
+        restart; (4) read every file on each node with its peers stopped and its cache emptied; (5) one node back to
+        0.97.2 with two on 0.98.0, changes both ways, then all three back, and (4) again; (6) with a node gone while
+        debts to it stand, open that store with 0.97.2: a clean refusal, ignored debts, or damage.
+      - It also settles whether dannan-tools 0.14.1 reads custody made by 0.12.4 (`dannan-custody show`).
+      - Found by reading, for (6): Dagda 0.5.0 has no owed-copies journal (it came in 0.6.0), so 0.97.2 should ignore
+        the debts, not refuse them as the CHANGELOG's 0.98.0 downgrade line says. Correct that line to what the test
+        shows, with the cost (owed copies are not pursued until the node is on 0.8 again). Sent to Dagda: a paid debt's
+        frames stay in the journal until compaction past 1024, so a count of 0 does not prove 0.6 or 0.7 can open it.
+      - A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
+      - Macha shows `control_owed_count` nowhere. Only if Dagda keeps that number in a rollback step, show it beside
+        repair in Status; not for 0.98.0 if 0.97.2 does not depend on it.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
