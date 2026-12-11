@@ -269,6 +269,24 @@ Its files and history were checked first and four private names folded out; the 
     stopped for the upgrade, refused, nothing else ran on the store. Until then 0.97.2 is never started on a refused
     store. If it does not hold, tell the coordinator before Tom is asked about the install. A pass before the tag goes in
     0.98.0; otherwise the document ships strict.
+    **Step 1 done, by reading** (Macha `afe8a930`, Dagda 0.8.4; nothing run): **a refusal does not leave every file
+    unchanged**, so the test cannot ask for that. Order at a start: Macha opens its accounts, sessions and transcode
+    rates, begins its observation log, joins the cluster and starts the accounts' gossip (`service.cpp:605`), and only
+    then opens the store on another thread (`open_store`, `service.cpp:554`). On a refusal it logs `server service
+    initialization failed`, sets `startup_failed` and **goes on running**: its status, sessions and accounts still answer and change. So an
+    account or password may change on a refused node until it is stopped; the operator must stop it by hand.
+    In Dagda's open (`node.cpp:227`), by the place it refuses: (a) locks, a v18 backend, the state layout: before any
+    object is touched; (b) a packing limit, the claims journal, an unmarked claims ledger: DATA recovers on its own
+    thread at the same time, and CONTROL and the cache are open before the claims are read. Either can
+    cut an incomplete pack tail, remove leftover temporary files and rewrite accounting; a missing or
+    half-made marker is also written. The refused claims journal itself is closed unchanged (`sealed_journal.cpp:156`), but frames
+    before the bad one are already applied to the claims tries in memory; whether any of that reaches the disk without
+    a checkpoint is not read. (c) Macha's own metadata, after the store is open (`local_state.cpp:10`).
+    Macha's side of this is the same code in 0.97.2 (users, sessions, rates, local state, metadata, service: same
+    blobs), so those files stay ones 0.97.2 writes itself; Dannan's own state files (0.12.4 and 0.14.1) were not read.
+    **So the test must ask:** the claims journal, the claims tries' roots and every stored object the same; each other
+    changed file named and one that 0.97.2 also writes at a start; then 0.97.2 starts on it, with an account
+    changed on the refused node and on a peer meanwhile, and nothing lost.
   - *The sixth upgrade run does not write on a peer while a node is being put back*, nor only new files on the node as
     soon as it serves. `tools/upgrade-test.py` (uncommitted) now does both (`go_back`); the run on 0.8.5 is the first to.
     Tried 2026-12-11 on stand-ins (`build/gate-098/standin/go_back.py`): it passes, and fails when one write is lost.
