@@ -12,7 +12,7 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 13:10Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+**In hand, in this order (2026-12-11 13:20Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
 - **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `silent-red.sh` (the destructor without its cancel: the
   silent-peer case must fail twice; then the source is restored, built again, and the three suites run). Logs
   `/home/maintainer/gate-098/logs/silent-red.*`. Case 2 runs there with its old setup, so it may fail as before.
@@ -73,7 +73,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     compares generations. Both halves must come from the one view.
   - `maintenance_index_generation_` becomes S. With several heads S is stamped as well: the sole-head gate is shut then, and S
     moves when the set shrinks to one.
-  - `MaintenanceObjects::metadata_generation` has other readers: check each before its meaning changes.
+  - `MaintenanceObjects::metadata_generation` is read only by the filesystem and the reachability adapter (checked).
+  - Besides `persist_heads_locked`'s callers, `reanchor_history` drops a certificate (`metadata.cpp` 3626, persisted at once) and
+    `flag_unreconstructable_locked` excludes a head from reads without changing the accepted set: S stays there.
+  - Condition 5, by reading: each commit already moves the generation and costs one rebuild today; S moves once per commit too,
+    and once more for each sibling or merge. The case counts it.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
