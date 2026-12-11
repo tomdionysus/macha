@@ -258,7 +258,17 @@ Its files and history were checked first and four private names folded out; the 
   - *User records* count versions (`auth/users.cpp:432`): an edit made before the sync loses to a higher version (`:110`).
   - *Not affected*: file ids are random 128-bit (`metadata.cpp:130`); FUSE inode numbers stay on the node and are not in
     the metadata. Not checked: an old copy's unfinished FUSE operations being replayed, and the retention ledgers.
-  - Order: red test first, with and without the marker (`<state>/metadata/author-chain-broken`), and the FUSE batch case.
+  - *Already half known*: `docs/operations.md` told operators to delete `metadata/author.meta` after a restore. That has the
+    marker's effect and misses the FUSE numbers. The section is rewritten (uncommitted) as "Starting a node from a copy
+    of its store", linked from `docs/packaging.md` and the changelog: never while other nodes are alive.
+  - *Refilling an empty node*: `rpc_cluster/test_replacement_node_recovers_namespace_and_replication` shows one
+    directory and one file, two nodes, two copies. Nothing shows accounts, catalogue or artwork, so it is not recommended
+    yet as a complete restore. Wanted: a test that does.
+  - *The fix* (the coordinator's terms, 2026-12-11): **design to the coordinator before any code.** Red tests: the new
+    file that vanishes, the peers' safe file that is deleted, the lost FUSE batch; each with and without the marker
+    (`<state>/metadata/author-chain-broken`). A restored node finds out by itself that it is one before it takes any
+    write. Every entry the merge drops as removed is traceable in the log. Cover unfinished FUSE operations and the
+    retention ledgers.
   - **No live store is restored from a copy, and none emptied, without asking the coordinator first** (until Dagda 0.8.6
     an empty node is not refilled with everything).
 - **A Dagda limit, for when Macha first opens a register space** (the coordinator, 2026-12-11, by reading): removed keys
