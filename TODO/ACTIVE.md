@@ -229,23 +229,33 @@ Its files and history were checked first and four private names folded out; the 
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
   Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
-- Seen in the same logs, not looked into: 0.97.2 warns `metadata author chain cannot be continued (the head lacks a
-  mutation this node had accepted); authoring as a new author` several times a node while three nodes write in turn.
-  Every file was right. In the refused-store run (2026-12-11, 0.97.2 on all nodes each time) it came 7 times, once before
-  any refusal. The six looked at were each followed within the second by `metadata histories reconciled ... conflicts=0`:
-  two nodes had authored at once. Compare with 0.98.0 in the next upgrade run.
-  **Cause found by reading, reported to the coordinator 2026-12-11.** All 7 came from the background merge with three heads
-  standing: it merges the two lowest hashes (`metadata_manager.cpp:1132`), and when neither is the node's own, the number it
-  reserves for its retention claim (`:1248`) fails the chain check and the node takes a new author id for nothing. No
-  restart or refusal is needed. Not the number reuse of a restored node: number, commit and head set are synced before the
-  writer is answered.
-  **It can reopen the short-file fault, by reading, not reproduced, in 0.97.2 and 0.98.0 alike:** a rotation between a
-  write's reservation (`:1680`) and `note_author_accepted` (`:1833`) leaves that commit unnoted, so `cache_record` (`:297`)
-  and `published_dot` (`fuse_frontend.cpp:3971`) guard nothing, and a file still being written can lose its tail
-  (`fuse_writes_retired_unlinked`). *Next:* (1) a red test on a branch, not in 0.98.0: `test_lagging_view_keeps_a_writing_inode`
-  with the merge's reservation made inside the guard; (2) both scripts count `fuse_writes_retired_unlinked` and fail on it.
-  *Likely fix:* the merge's claim number without the chain check. I proposed the release after 0.98.0, and no writes through
-  the mounts during the live install; the coordinator has not answered yet.
+- **The author-chain warning, and the short-file fault it may reopen** (read, not proven until the red test has run; 0.97.2
+  and 0.98.0 alike). 0.97.2 warned `metadata author chain cannot be continued` 7 times in the refused-store run, every file
+  right. Cause: the background merge takes the two lowest hashes of three standing heads (`metadata_manager.cpp:1132`);
+  when neither is the node's own, the number it reserves for its retention claim (`:1248`) fails the chain check and the
+  node takes a new author id for nothing. Not the number reuse of a restored node: number, commit and head set are synced
+  before the writer is answered.
+  - *The opening:* a change of author between a write's reservation (`:1680`) and `note_author_accepted` (`:1833`), or
+    between that and `fs.own_latest_mutation()` (`fuse_frontend.cpp:3971`), leaves no accepted number, so `cache_record`
+    (`:297`) and `published_dot` guard nothing, and a file still being written can lose its tail
+    (`fuse_writes_retired_unlinked`). In the first gap only a merge can do it: writes hold `mutation_mutex_` from one to
+    the other. In the second a write can too (its head lacks an accepted mutation, or the marker stands), so a fix in
+    the merge alone would not cover it.
+  - *Red test:* branch `test/author-rotation` (`b13d1f3b`, worktree `../macha-author`, both servers, **never run yet**):
+    `test_a_new_author_before_a_commit_...` and `..._after_a_commit_...`, by the publication guard and the
+    `publication_committed` hook; they end at the file read back after flush and close. Run: rsync to
+    `macha-repin` on build-1 or build-2, incremental `build-0.98`, `macha-tests` with that case.
+  - *After it* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
+    the checks to run again go to it before the repin; it puts 0.98.0 or later to the maintainer. **Design to it before
+    code**, answering: does the chain check still fire for a commit that builds on a head without the node's own (the
+    restored node needs it); can a claim labelled without it be released wrongly, or never.
+  - *Design so far:* the commit hands its own number to the publication, and the latest accepted number is kept apart from
+    the current author, so a change of author erases neither; the check itself stays as it is for writes.
+- **Owed for 0.98.0's install document** (the coordinator, 2026-12-11): no writes through the mounts on any node from before
+  the first node is stopped until every node is upgraded and one head stands; how the operator reads that; and what
+  writes by itself and must be paused (downloads, ingest, the apt upload). A precaution for the install, not a cure.
+- **Owed in both container tests before the 0.8.5 runs:** count `fuse_writes_retired_unlinked` per node and stage, and
+  fail on it.
 - **First in the release after 0.98.0, ahead of the collector stall (the coordinator, 2026-12-11): a node started from a
   copy of its state can lose acknowledged changes in silence.** By reading, not reproduced; 0.97.2 and 0.98.0 alike
   (`metadata.cpp` is the same file in both). It does not hold 0.98.0, whose known limits name it.
