@@ -42,8 +42,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1,
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
-      and report both to the coordinator. `ci/stack-packages` is superseded. Queued 2026-12-11 for two cores (claim name
-      `hosted`, build-1 reserved at 04:35Z): the author red test used them first, now this; refresh `macha.bundle` and the steps from the branch's head before it runs.
+      and report both to the coordinator. `ci/stack-packages` is superseded. **Running since
+      2026-12-11 04:55Z:** `ci` at `1ec7d6c5` on build-1 (claim `hosted`, two cores; log `logs/hosted-ci.log`;
+      `hosted-watch.sh` ends with it and releases the claim). Then `codeql`, then `deb`, one claim each; `macha.bundle`
+      and the steps are at that head.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
@@ -255,6 +257,28 @@ Its files and history were checked first and four private names folded out; the 
     by a hook. (4) The test prints the size found and written, and looks for `fuse_writes_retired_unlinked` before it
     stops. (5) The claim kept for ever goes into the notes as a known limit. Checks to repeat if it goes into 0.98.0:
     TSan, ASan and UBSan suites, lint, tidy; fuzz only if a target reads a changed file. Not coverage.
+  - *Read 2026-12-11 for the fix (worktree `../macha-author`, branch `fix/author-change`, local, no code yet):*
+    - **Condition 1: memory is enough, by reading.** `note_author_accepted` changes memory only today; `accepted` reaches
+      `author.meta` with the next reservation. A restart empties the decoded cache and every inode's `published_dot`, the
+      head itself is durable, and an author that was replaced is never continued. So no format change. A test must show it.
+    - **(a)** `FileSystem::commit_file` (`filesystem.cpp:2331`) hands back an entry without its new number: the manager
+      stamps it after the callback (`metadata_manager.cpp:1721`). Set `supplied_delta.mutation_sequences[origin]` before
+      `mutate()` (`:1694`, today `:1728`), have `commit_file` put that number in the returned copy's
+      `provenance.content` after `record_entry_change`, and have the mount take `published_dot` from
+      `committed.provenance.content` (`fuse_frontend.cpp:3971`). `own_latest_mutation` then has no user: remove it.
+      Check first: who compares `committed` with its provenance (`confirm_data_from_snapshot`, `same_base_content_locked`,
+      `journal_data_published`), and that no callback replaces the whole delta.
+    - **(b)** a memory-only `MetadataDot latest_accepted_` in `MetadataReplica`, set by every `note_author_accepted`,
+      filled from `author.meta` on load, returned by `author_accepted()`; `author_.accepted` keeps its check for writes.
+    - (b) alone is not enough: a write that changes the author builds on a head lacking the last commit, so a view holding
+      that write may lack the file's commit.
+    - **(c) may lose more than today in one case, by reading:** a restored node, no marker, three heads: the two merged
+      lack its last accepted number and the third holds it. Today the merge changes the author, which by chance keeps the
+      next write from reusing a number the peers have seen; with (c) it would reuse it. (a) and (b) should turn both red
+      cases green without (c). **Recommend leaving (c) out; tell the coordinator, with the test that shows it.** The
+      needless author change and its warning then stay, as today.
+    - No fuzz target reads a file this changes (auth records, catalogue snapshot, epub, http, json and mobi seen; the list
+      was cut short, look again).
   - *The terms* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
     the checks to run again go to it before the repin; it puts 0.98.0 or later to the maintainer. **Design to it before
     code**, answering: does the chain check still fire for a commit that builds on a head without the node's own (the
