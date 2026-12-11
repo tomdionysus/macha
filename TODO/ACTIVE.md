@@ -17,12 +17,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
    `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
    in `logs/` there). Not on build-3 until its Dagda is 0.8.2. In order:
-   1. Done: TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
+   1. Done: coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
    2. **Running: fuzz** on build-2 (claim `fuzz`, one core, `J=1`, `logs/fuzz.log`, then 600 s for each target).
-      **Running: coverage** on build-5 (claim `Macha`'s two cores there, `logs/coverage.log`, pinned to two CPUs with
-      `taskset`), at `42364814`; compare with 82.8% at 0.95.5. **Left: package** with lintian, one claim. The sources at
+      **Queued: package** with lintian, two cores on any of the three (claim `main`, `logs/package.log`). The sources at
       `42364814` are `macha-42364814.bundle` on build-1 and build-2 (move it to `macha.bundle` first; on build-2 only
       once fuzz ends) and `macha.bundle` on build-5. Every long job is watched with
       `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim is stopped at once, and
