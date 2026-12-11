@@ -425,6 +425,7 @@ Its files and history were checked first and four private names folded out; the 
       system's error, the file is unchanged, and the next open finds everything. **Written 2026-12-11, not committed, not run:** case `unread` of `tools/refusal-test.py`, stage 5. One start
       is made with a library loaded before the C library that fails `pread` on the claims journal from its middle on (the
       library itself tried on build-5: it fails those reads and no other file's). It fails on 0.8.2 by design, which cuts.
+      The install document stays strict
       until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
       node is stopped by hand at once.
 
