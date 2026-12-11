@@ -12,67 +12,36 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 12:00Z):**
-- a. **The starting-node fix** (Open items, found-issues 25): written in `../macha-stack`, not committed, with docs and
-  CHANGELOG. Its case was red on the old source (build-5, 11:57Z) and is green with the fix, with the 409 case and both
-  route cases; the suites gave 32 and 21 passed, and **2 of 616 failed** in `macha-tests`. It is not committed before
-  both are explained:
-  - **Case 1, `filesystem_fuse/test_publication_writer_failure_stays_invisible`** (segfault, 1 in 13 alone): a fault of the
-    product, older than the fix. `~WriteHandle` drained through `drain_staging_locked`, which stops at the first failed put
-    (and launches it again); the puts behind it outlive the handle and write into a store that is stopping. The mend is
-    written in `../macha-stack` (uncommitted): the destructor waits for every running put and launches none; the executor
-    counts a put inside its task. **Red is shown** (build-5, the old destructor, `build/gate-098/put-red.sh`): the new case
-    `test_a_failed_writer_leaves_no_put_running` failed 5 of 5, four at `puts.active == 0` and the third by the crash
-    itself (signal 11). The green run
-    (`build/gate-098/put-green.sh`, logs `put-green.*` on build-5) started at 12:48Z under the claim `writer`. Then red once
-    for the silent-peer case, with the cancel taken out of the destructor, and the whole suite.
-    The coordinator takes the mend into 0.98.0 (2026-12-11) on these conditions, with what reading has shown so far:
-    1. *The wait must end; name the deadline; hold no lock a put needs; a case with a put that never gets an answer.*
-       **Written 2026-12-11.** Waiting alone had no fixed bound: `fuse.publication_no_progress_deadline` is re-armed by the
-       whole file system's counter. So each background put now has a cancel of its own (`PendingExtent::cancelled`), which
-       the destructor sets before it waits: a queued put never starts, a running one stops waiting for peers within 20 ms
-       (Dagda's poll) and for admission, and what is left is the local disk's write of one extent. The mount's cancel sets
-       each running put's flag too (`put_cancels_`), and a remount's reset still lets the same handles go on. The puts need
-       neither `m_` nor `open_writes_mutex_`. New case: `test_an_abandoned_writer_does_not_wait_for_a_silent_peer`.
-       Accepted by the coordinator (2026-12-11), with two things to show. *The cancel touches only a failed or abandoned
-       publication:* a commit drains every put before it publishes, under the lock the destructor takes, so nothing is left
-       to cancel after it; case `test_an_abandoned_writer_cancels_no_other_publication` (`build/gate-098/beside.sh`; run it
-       after the chain). *What a cancelled put leaves:* an unclaimed object at the most, here or on a peer, since claims are
-       made only at the metadata commit (`node_services.cpp` 522-565); the ordinary DATA sweep lets go of it after the grace.
-    2. *No handle alive when the store stops.* **Met, by reading, no change:** `SubsystemSupervisor::stop` joins the
-       subsystem's thread, which stops **and destroys** the frontend, its inodes and their `data_publication` first
-       (`subsystem_supervisor.cpp` 245-259); ingest is stopped in `NodeServices::stop` too. `Service::stop` calls
-       `store_node_->stop()` only after that.
-    3. *The same pattern elsewhere, by search (every future, async call and detached thread in `src/`).* Clean: hydration
-       (waits for all), ingest, `commit_call`, `metadata_manager.cpp` 691 and 1350 (an abandoned RPC owns its promise and
-       its payload). Playback's two
-       detached threads are counted and waited for at its stop. Nothing found.
-    Then 40 runs alone without a failure, and the new cases under ASan and TSan with the rest.
-  - **Case 2, `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **The setup's
-    edit in `../macha-stack` is not to be committed before the coordinator's question is answered:** when a claim is
-    released in the ordinary way while it is still owed to a peer, is the debt dropped or paid later, and is the claim then
-    kept for ever? By reading Dagda's checkout (`dagda/store` and `dagda/ledger` there are the same as at 0.8.2; nothing was run):
-    - A release does not drop the debt. `settle_control_owed` forgets it only when every node took the claim, or when this
-      node neither holds the object **nor can fetch it from a peer** (`ensure_control_local`).
-    - A late claim is refused where the release's record stands (`apply_add_locked`). It is taken where the peer never had
-      the claim (a release touches only claimed records) or the record was pruned (`prune_unclaimed`).
-    - Such a claim is not kept for ever by itself: the next release step drops it, as the head's clock covers its dot.
-    - **Possible fault, not proven:** while one node of the roster is absent the debt is never paid, so each settlement
-      claims again on the nodes present and fetches an object one of them has just swept; two nodes may keep giving it
-      back to each other. Put to Dagda as a question on 2026-12-11,
-      and to the coordinator; both answers are awaited.
-    - The test's own state is artificial: its objects are live and the claim owed is a wanted one; only the wipe made it
-      unexpected. So the setup's edit looks right, with a comment that says so. Proof owed: 45 short runs (`timeout 2.2`)
-      without a failure, then whole runs. No retries and no longer waits.
-  - When the suite is green: the file list and the counts to the coordinator. The maintainer was told of the added mend on
-    2026-12-11; say it again in the next summary.
-  Then: commit, push to both, report to the coordinator (what core does with the 503, why the code stays `node_unreachable`).
-- b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2, and a job that named only
-  `libdannan-dev=0.14.1` failed. Written in `../macha-stack`, not committed: an apt preferences file in `ci.yml`,
-  `codeql.yml` and `gate.sh package`, the exact dependencies in `deb.yml`. **Proven 2026-12-11** on build-5: the install
-  steps of all three pass in a clean trixie container with 0.14.2 on apt (`ci` and `codeql` take Dannan 0.14.1, `deb`
-  takes the newest, 0.14.2). Left: commit, push, copy `gate.sh` to the other Pis, tell the coordinator.
-- c. Then the owed checks once each on the final source: tidy, lint, ASan and UBSan, TSan. 
+**In hand, in this order (2026-12-11 12:55Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+- **Running:** build-5, claim `writer` (2 cores, until 15:00Z), one chain from here: `put-green.sh` (build; the silent-peer
+  case x5, the failed-writer case x5, the old failing case x40), then `silent-red.sh` (the destructor without its cancel, the
+  silent-peer case must fail twice; source restored; the three suites). Logs `/home/maintainer/gate-098/logs/put-green.*`,
+  `silent-red.*`. A first build failed on an initialiser; mended.
+- **Then, under the same claim:** sync the source (the newest case is not there yet) and run `beside.sh`, 10 runs of
+  `test_an_abandoned_writer_cancels_no_other_publication`. Release the claim.
+- a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
+  cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
+  published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
+  - **Case 1, the failed writer** (found-issues 30; into 0.98.0 by the coordinator's word). The destructor cancels its own puts
+    and waits for them. Red on the old destructor: 5 of 5 (four at `puts.active == 0`, one by signal 11). The coordinator's
+    conditions are answered, by reading, and accepted or sent: the wait ends (a queued put never starts, a running one stops
+    within 20 ms, the local disk's write of one extent is what is left); no handle outlives the store's stop; no other loop of
+    the kind in `src/`; the cancel touches only the handle's own pending puts, of which a commit leaves none; a cancelled put
+    leaves at most an unclaimed object for the ordinary sweep. Owed: the runs above, and the cases under ASan and TSan.
+  - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **Waits for Dagda's answer; the
+    setup's edit in `tests/test_namespace_service.cpp` is not to be committed before it.** A release does not drop a debt
+    still owed (`settle_control_owed`, `ensure_control_local`); a late claim is dropped by the peer's next release. Asked:
+    while a node is away, can two others keep giving a swept object back to each other? It loses nothing, so it does not hold
+    0.98.0 unless Dagda finds that a claim can be lost. The test's wipe is an artificial state (agreed). Remove the owed
+    record **by the store's own means if there is one**, not by deleting a file; prove it with the same 45 runs
+    (`timeout 2.2`), then whole runs. No retries, no longer waits.
+- b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
+  dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
+- c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log with
+  `docs/packaging.md`; case 2 only if cleared), push to both. File list and counts to the coordinator, with a (why
+  `node_unreachable`; ask it to announce the reason to the clients) and b. Name the added mend to the maintainer again.
+- d. New `macha.bundle` and `gate.sh` to all four Pis, then once each on the final source, a claim per step: tidy, lint, ASan
+  and UBSan, TSan. Then delete `test/author-rotation` and `fix/author-change` on both servers, and the author worktree.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
@@ -489,6 +458,9 @@ Its files and history were checked first and four private names folded out; the 
 - An unreleased fix for a fault that can be used against a running service is pushed to neither server before its release:
   it stays on this machine, with a bundle under `../backups` (the coordinator, 2026-12-11), because both servers can be
   read by anyone. Ordinary work is pushed as before.
+- The failed writer's mend goes into 0.98.0 (the coordinator, 2026-12-11; the maintainer was told): a use after free in
+  shipped code, mended at its cause, no stored format changed. Each background put has its own cancel, not the handle or
+  the mount: a remount's reset lets the same handles go on.
 - The starting-node fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator). The sanitizer, lint and
   tidy runs wait for it, so that they run once, on the final source.
 - The author-change fix goes into 0.98.0 (the maintainer, 2026-12-11, relayed by the coordinator), with TSan, ASan and
