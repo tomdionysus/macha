@@ -234,15 +234,18 @@ Its files and history were checked first and four private names folded out; the 
   Every file was right. In the refused-store run (2026-12-11, 0.97.2 on all nodes each time) it came 7 times, once before
   any refusal. The six looked at were each followed within the second by `metadata histories reconciled ... conflicts=0`:
   two nodes had authored at once. Compare with 0.98.0 in the next upgrade run.
-  **In work, before the live install, not before the tag (the coordinator, 2026-12-11):** the cause, by reading first. Which
-  condition logs it; which step of the script came before each of the 7 (the seventh too, n3 04:04:39Z) and how long
-  before; what becomes of a write in hand then (refused, retried, or accepted and dropped); whether it is the reuse of
-  author numbers known from a restored node. If it can be, tell the coordinator at once. `conflicts=0` does not settle it.
-  If the kept logs (build-2, `refusal-7be197e8/`) cannot say, add the log's context to the script for the next run; no
-  rerun now. *So far:* `rotate_author_locked` (`src/metadata/metadata.cpp:2196`) from `reserve_mutation_dot` (`:2218`):
-  the head the mutation builds on has a lower number for this node's author than `author_.accepted`. The node then takes
-  a new author id, so no number is used twice. None of the 7 came just after the node's own restart by the log times
-  seen. Callers: `metadata_manager.cpp:1248` (reconcile) and `:1680` (a mutation).
+  **Cause found by reading, reported to the coordinator 2026-12-11.** All 7 came from the background merge with three heads
+  standing: it merges the two lowest hashes (`metadata_manager.cpp:1132`), and when neither is the node's own, the number it
+  reserves for its retention claim (`:1248`) fails the chain check and the node takes a new author id for nothing. No
+  restart or refusal is needed. Not the number reuse of a restored node: number, commit and head set are synced before the
+  writer is answered.
+  **It can reopen the short-file fault, by reading, not reproduced, in 0.97.2 and 0.98.0 alike:** a rotation between a
+  write's reservation (`:1680`) and `note_author_accepted` (`:1833`) leaves that commit unnoted, so `cache_record` (`:297`)
+  and `published_dot` (`fuse_frontend.cpp:3971`) guard nothing, and a file still being written can lose its tail
+  (`fuse_writes_retired_unlinked`). *Next:* (1) a red test on a branch, not in 0.98.0: `test_lagging_view_keeps_a_writing_inode`
+  with the merge's reservation made inside the guard; (2) both scripts count `fuse_writes_retired_unlinked` and fail on it.
+  *Likely fix:* the merge's claim number without the chain check. I proposed the release after 0.98.0, and no writes through
+  the mounts during the live install; the coordinator has not answered yet.
 - **First in the release after 0.98.0, ahead of the collector stall (the coordinator, 2026-12-11): a node started from a
   copy of its state can lose acknowledged changes in silence.** By reading, not reproduced; 0.97.2 and 0.98.0 alike
   (`metadata.cpp` is the same file in both). It does not hold 0.98.0, whose known limits name it.
