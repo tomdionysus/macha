@@ -46,8 +46,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       2026-12-11 06:35Z, all at `1ec7d6c5`:** `ci` passed install, checkout, format, SPDX, the release build and all tests
       on build-1 (605 + 32 + 21), then my watcher stopped it in clang-tidy when the claim ran out (exit 137, not a
       fault). The rest runs in three parts, each a cut-down `tools/ci.sh` in a fresh container: `ci-tidy` passed
-      on build-1 (64 minutes, 07:22Z); `ci-cov` on build-1 (claim `hosted` to 10:12Z) and `ci-asan` on build-3 (claim
-      `hosted` to 10:39Z) are running, then `codeql`, `deb`. `ci-asan` yielded build-2 at 07:19Z after 50 minutes, nearly all spent on building Dannan and Dagda
+      on build-1 (64 minutes, 07:22Z); `ci-cov` passed there (42 minutes, 08:05Z; 605 + 32 + 21, 85.6% of
+      lines). Running, each under a claim `hosted`: `ci-asan` on build-3 (to 10:39Z), `codeql` on build-1 and `deb` on
+      build-2 (both to 09:45Z). `ci-asan` yielded build-2 at 07:19Z after 50 minutes, nearly all spent on building Dannan and Dagda
       with sanitizers: count that against the job's 180 minutes. Logs `logs/hosted-<name>.log`. Watch with
       `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>"`, which tells two claims apart.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
