@@ -12,6 +12,19 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
+**STOPPED (2026-12-11, about 15:35Z).** The maintainer's order, passed on by the coordinator: "Ok, stop all agents except
+tomcully.com". Start nothing, and push, tag, merge, stage and deploy nothing, until the maintainer says so here or the coordinator
+passes on the maintainer's word. Nothing of ours runs, no claim, no wait.
+- **Cut off:** the ordinary suite of the small rule's tree on build-5 (`build/gate-098/hold-tests.sh`), at 441 passed and 3 failed,
+  without a result; the runtime and torrent suites had not begun.
+- **Shown:** the tree compiles (0 warnings). The three new tests fail alike on the old and the new `macha_reachability.cpp`,
+  before they reach the rule, so **neither the red nor the green run counts and the rule is unproven**:
+  `test_maintenance_trace.cpp:804` and `:859`, `set_aside(...)` answers false; `:826`, the head is not listed as
+  unreadable, because the start cut the damaged last history frame off ("metadata history recovered ... discarded_bytes=320").
+- **Next:** find by reading why `set_aside` refuses there and what a start does with a head whose record was cut off (does the
+  hold stand then?); mend the tests' set-up, or the rule if that shows a gap; then red, green and the suite, once each. The
+  build trees are kept on build-5 in `gate-098/heads-green`, logs in `gate-098/logs/hold*`.
+
 **In hand (2026-12-11 15:15Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
 the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
 `COMPLETED.md`, "0.98.0's last mends".
@@ -23,13 +36,13 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
     Status if that needs no stored format;
   - forced tests, red first, once each: one per kind of head (the claim stays and the object stays), and one that collection goes
     on once the head is usable or dropped. No stored format changes.
-  **Written, not compiled, not committed** (2026-12-11, in `../macha-stack`, on top of `719f2595`): the flag
+  **Written, compiled, not proven, not committed** (2026-12-11, in `../macha-stack`, on top of `719f2595`): the flag
   `MetadataReplica::collection_held()` is settled in `settle_collection_hold_locked` (metadata.cpp), asked by
   `MachaReachability` in `known_generation`, `release_head`, `release` and `within_control_epoch`; Status has
   `diagnostics.metadata.collection_held` and `heads_not_counted`; docs, CHANGELOG and `LLMS.yaml` are written with it.
   No stored format changed. Tests in `tests/test_maintenance_trace.cpp`: `test_a_head_set_aside_holds_claims_and_objects`,
   `test_an_unreadable_head_holds_claims_and_objects`, `test_collection_goes_on_once_a_head_set_aside_is_dropped`; more checks in
-  `tests/test_storage_metadata.cpp`. **Next:** a queue entry named `gate` waits for 2 cores on any build Pi. Then build; the red
+  `tests/test_storage_metadata.cpp`. The red
   run is the same tree with `src/ledger/macha_reachability.cpp` as at `719f2595` (the first two tests must fail), the green run
   with the new one, then the ordinary suite once. Found by reading: the
   CONTROL sweep asks the flag before every removal; the DATA sweep asks it before every delete only from Dagda 0.8.5 on (in 0.8.2
