@@ -226,11 +226,21 @@ Ordered by what they cost a user.
     And on every path, remux included, each fragment after the first opened with the previous GOP's last packet,
     left in the muxer's interleaving queue at the cut. The fix: `2026-11-29-copied-video-plan-fix-plan.md`.
 
-25. **`rpc_cluster/test_ingest_job_pinned_to_a_node_runs_there` failed once** (run, 2026-11-29, a full suite on
-    build-2 at `--jobs 2`): a submit pinned to the other node through node 2 did not answer `202`, just after the
-    two nodes saw each other as members. Not reproduced: 200 runs alone and 129 of the RPC group repeated all
-    passed. The test now prints the status and body when it fails; the suspicion is that membership precedes the
-    route the forward needs, and the forward's honest `503` is what the test then sees.
+25. **A node that is still starting is reported as too old for a pinned ingest job.**
+    `rpc_cluster/test_ingest_job_pinned_to_a_node_runs_there` failed on 2026-11-29 (build-2, full suite) and on 2026-12-11
+    (build-3, the hosted CI's ASan and UBSan build at `1ec7d6c5`, 09:10Z). The second run printed the answer:
+    `409 placement_failed`, `node_not_ingest_capable`, "runs a version that cannot take a pinned ingest job", before
+    either node had logged "local services ready". Mechanism (read, not yet shown by a test that forces it): a node is an
+    active member before its services exist; `NodeServices` binds `submit_ingest_job` only when it is constructed, after
+    the store's recovery (`service.cpp:578`, `node_services.cpp:144`). Until then `MessageRoutes::dispatch` answers
+    `501 not_implemented` (`message_routes.hpp:51`), which `ClusterJobView::submit_ingest` takes for an older version
+    (`cluster_jobs.cpp:529`). So a client is told "will not change" where the answer is "try later", for as long as
+    recovery takes. No job is lost: the submit is refused. Every type bound that late gets the same 501; the other
+    place that reads it is the torrent job list (`cluster_jobs.cpp:142`), whose effect is not checked.
+    **Proposed, not started:** until its services are constructed a node answers an unbound type with `503
+    node_starting`, as a stopping one answers `503 node_stopping`; the API then answers its documented `503
+    node_unreachable`. Red test first: hold node 1 in recovery with the existing stage hook, submit through node 2,
+    expect 503, release it, expect 202. The existing case then waits for node 1's services before it submits.
 
 26. **Three process globals in the FUSE layer break the IoC rule** (read, 2026-12-06, found mapping for Ath; each
     line checked): the mount driver factory is a function-static (`fuse_subsystem.cpp:19-39`), set by a static
