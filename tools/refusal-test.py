@@ -35,6 +35,7 @@ MARKER = "/data/state/storage-layout"
 JOURNAL = "/data/state/retention/claims.log"
 RECOVERED = "node data storage ready"
 KEPT = "/data/before"
+TORN = 60  # bytes of a record left at the end of a pack
 REFUSED = "server service initialization failed"
 STORE = ("--state /data/state --node-state /data/state --cluster-key /data/cluster.key"
          " --credential macha-custody --credentials-dir /data/credentials"
@@ -146,6 +147,7 @@ class RefusalTest(upgrade.UpgradeTest):
             node.sh("/frame/build/frame")
             if int(node.text(f"stat -c %s {JOURNAL}")) <= journal:
                 raise Failed("the bad frame was not written")
+            planted = node.text(f"sha256sum < {JOURNAL}")
 
         if case == "killed":
             self.kill_in_recovery(node)
@@ -170,14 +172,14 @@ class RefusalTest(upgrade.UpgradeTest):
         if case == "early":
             node.sh(f"cp -p /frame/marker {MARKER}")
         else:
-            if int(node.text(f"stat -c %s {JOURNAL}")) <= journal:
-                raise Failed("the refused start cut the claims journal")
+            if node.text(f"sha256sum < {JOURNAL}") != planted:
+                raise Failed("the refused start changed the claims journal")
             node.sh(f"truncate -s {journal} {JOURNAL}")
         self.manifest(node, f"{case}-after")
         self.same_store(node, case)
         after = self.contents(node)
         self.name_changes(before, after)
-        self.cut_packs(node, before, after)
+        self.cut_packs(node, case, before, after)
 
         node.install(self.old_deb)
         if node.version() != self.old:
@@ -222,8 +224,10 @@ class RefusalTest(upgrade.UpgradeTest):
 
     def tear_pack(self, node):
         """Leaves part of a record at the end of DATA's newest pack, as a crash does."""
-        node.sh("cd /data/data/packs && last=$(ls *.pack | tail -1) &&"
-                " head -c 60 \"$last\" > /frame/part && cat /frame/part >> \"$last\"")
+        name = node.text("ls /data/data/packs/*.pack | tail -1").strip()
+        whole = int(node.text(f"stat -c %s {name}"))
+        node.sh(f"head -c {TORN} {name} > /frame/part && cat /frame/part >> {name}")
+        self.torn = (name.removeprefix("/data/"), whole)
 
     # The store, read whole.
 
@@ -244,28 +248,34 @@ class RefusalTest(upgrade.UpgradeTest):
                          + shown.stderr.decode(errors="replace")[-300:])
         # Objects, claims and removals must all be there as they were. Let through, and printed
         # above: what is new, the files beside the stores (the node's own state, which its next
-        # start shows to be good), and the torn tail this test left, which cut_packs() checks.
+        # start shows to be good), and the one cut of exactly the torn tail this test left.
         bad = [line for line in lines if line.startswith("DIFFERENT ")
                and not line.endswith("is new: it was not there before")
                and ": file " not in line
-               and (case == "early"
-                    or ("torn tail" not in line and " pack files: pack " not in line))]
+               and (case == "early" or not self.is_the_cut(line))]
         if bad:
             raise Failed(f"the refused start changed the store, {len(bad)} differences: "
                          + " | ".join(bad[:6]))
 
-    def cut_packs(self, node, before, after):
-        """A pack that lost bytes lost only the part of a record that tear_pack() added."""
-        for name in sorted(n for n in before if n.endswith(".pack") and before[n] != after.get(n)):
-            if name not in after:
-                raise Failed(f"the refused start removed {name}")
+    def is_the_cut(self, line):
+        _, whole = self.torn
+        return (line.startswith("DIFFERENT objects backend:/data/data pack ")
+                and line.endswith((f" is {whole + TORN} bytes before and {whole} after",
+                                   f" offset {whole} is lost (torn tail of {TORN} bytes)")))
+
+    def cut_packs(self, node, case, before, after):
+        """No pack changed, but for the one cut of exactly the bytes that tear_pack() added."""
+        packs = {name for name in set(before) | set(after) if name.endswith(".pack")}
+        for name in sorted(name for name in packs if before.get(name) != after.get(name)):
+            if case == "early" or name != self.torn[0] or name not in after:
+                raise Failed(f"the refused start changed, made or removed {name}")
+            whole = self.torn[1]
             was, now = (int(node.text(f"stat -c %s {root}/{name}")) for root in (KEPT, "/data"))
-            same = node.sh(f"cmp -n {min(was, now)} {KEPT}/{name} /data/{name}", check=False)
-            tail = node.sh(f"tail -c {max(was - now, 0)} {KEPT}/{name} | cmp - /frame/part",
-                           check=False)
-            if same.returncode or (now < was and tail.returncode):
-                raise Failed(f"{name} went from {was} to {now} bytes, and not by the torn tail alone")
-            say(f"   {name}: {was} to {now} bytes, the rest the same")
+            same = node.sh(f"cmp -n {whole} {KEPT}/{name} /data/{name} &&"
+                           f" tail -c {TORN} {KEPT}/{name} | cmp - /frame/part", check=False)
+            if (was, now) != (whole + TORN, whole) or same.returncode:
+                raise Failed(f"{name} went from {was} to {now} bytes, not by the torn tail alone")
+            say(f"   {name}: the torn {TORN} bytes at {whole} cut, the rest the same")
 
     def contents(self, node):
         out = node.text("cd /data && find state data control -type f -print0 | sort -z |"
