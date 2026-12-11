@@ -47,7 +47,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - **Case 2, `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **The setup's
     edit in `../macha-stack` is not to be committed before the coordinator's question is answered:** when a claim is
     released in the ordinary way while it is still owed to a peer, is the debt dropped or paid later, and is the claim then
-    kept for ever? By reading Dagda's checkout (0.8.2 is an ancestor and those files are the same; nothing was run):
+    kept for ever? By reading Dagda's checkout (`dagda/store` and `dagda/ledger` there are the same as at 0.8.2; nothing was run):
     - A release does not drop the debt. `settle_control_owed` forgets it only when every node took the claim, or when this
       node neither holds the object **nor can fetch it from a peer** (`ensure_control_local`).
     - A late claim is refused where the release's record stands (`apply_add_locked`). It is taken where the peer never had
