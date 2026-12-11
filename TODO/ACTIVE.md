@@ -21,7 +21,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    1. Done (COMPLETED.md): coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint, tidy, fuzz and ASan+UBSan at
       `6c29da6c`, the last one's finding fixed in the build at `56c36dfc`. After `6c29da6c`
       only the sanitizer build option, the lintian override, documents, `LLMS.yaml`, the two container tests and the two
-      lint scripts changed, no source file (branch at `3f4a9b26`).
+      lint scripts changed, no source file (branch at `691da1b6`).
    2. **Package, and what is next.** `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
       The package step passed at `afe8a930` in a clean `debian:trixie` container (COMPLETED.md); the deb is in
@@ -274,11 +274,15 @@ Its files and history were checked first and four private names folded out; the 
       refused node reached both peers. 0.97.2 then served under its own id, and wrote with one peer stopped.
     - *Journal refusal:* 0.98.0 refused the unreadable frame by name and offset, "nothing was changed". The store after it
       has all 88 complete records the same; only the 60 bytes of the planted torn tail went. The script counted the pack's
-      new size as damage. **Next: let that line through where `cut_packs()` proves the bytes, commit, run again** (one
-      core, a directory named for the commit, `build/gate-098/refusal-watch.sh`). Left to see: 0.97.2 starting after it, and
-      the kill -9 case.
+      new size as damage. **Second run started 03:50Z from `082378fc`**, which
+      skips the pack's size line and leaves the size to the byte check. Left to see: 0.97.2 starting after it, and the
+      kill -9 case.
+    - `691da1b6` is stricter, on the coordinator's word: it accepts only the planted 60 bytes cut at the pack's own end
+      before they were added, and no change to the claims journal. **The next run uses it, not `082378fc`.**
     - 0.12.4's dannan-tools reads custody made by 0.14.1 (shown). The other direction is the upgrade run's on 0.8.5.
-    - It knows Dagda 0.8.2 only. Whether it is run again on 0.8.5, which adds a refusal, is to be agreed with the coordinator.
+    - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
+      coordinator, 2026-12-11). To write once 0.8.5's source is read. Until the journal and kill -9 cases have passed, the
+      install document stays strict: 0.97.2 is never started on a refused store, and a refused node is stopped by hand at once.
 
     It stands on
     `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
