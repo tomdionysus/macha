@@ -13,16 +13,20 @@ yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 **In hand, in this order (2026-12-11 12:00Z):**
-- a. **The starting-node fix** (Open items, found-issues 25): written in `../macha-stack`, not committed: route table,
-  service, job submission, API, two cluster cases, one unit case, docs/acquisition.md. Build-5, claim `gate`: the new
-  cases over the committed source in `/home/maintainer/macha-stack-014` (`red.log`) must fail; then sync the fix there,
-  build, run both cases and the suite. **Left:** CHANGELOG, commit, push to both, report to the coordinator.
-- b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2 since today, and a job that
-  names only `libdannan-dev=0.14.1` fails, because apt takes `libdannan0.14` 0.14.2 beside it and the `-dev` package needs
-  its own exact version. `ci.yml`, `codeql.yml` and `deb.yml` all do this, and so does `gate.sh package` with `STACK`.
-  Written in `../macha-stack`, not committed: an apt preferences file in the first two and in `gate.sh`, the exact
-  dependencies in `deb.yml`. **Left:** make the steps again (`hosted/make.rb`), run the three install steps in a trixie
-  container (`inst/run.sh` on build-5, after the build), commit, tell the coordinator. To go in before Dagda 0.8.5 reaches apt.
+- a. **The starting-node fix** (Open items, found-issues 25): written in `../macha-stack`, not committed, with docs and
+  CHANGELOG. Its case was red on the old source (build-5, 11:57Z) and is green with the fix, with the 409 case and both
+  route cases; the suites gave 32 and 21 passed, and **2 of 616 failed** in `macha-tests`. It is not committed before
+  both are explained:
+  - `filesystem_fuse/test_publication_writer_failure_stays_invisible`: segfault, again in 3 of 40 runs alone on build-5
+    (`/home/maintainer/macha-stack-014/build-rel`). Find out whether `89d7203e` without the fix does it too.
+  - `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`: `REQUIRE` at `test_namespace_service.cpp:810`,
+    a claim still retained after the restart, once; forty runs alone: `logs/rep.*` on build-5.
+  Then: commit, push to both, report to the coordinator (what core does with the 503, why the code stays `node_unreachable`).
+- b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2, and a job that named only
+  `libdannan-dev=0.14.1` failed. Written in `../macha-stack`, not committed: an apt preferences file in `ci.yml`,
+  `codeql.yml` and `gate.sh package`, the exact dependencies in `deb.yml`. **Proven 2026-12-11** on build-5: the install
+  steps of all three pass in a clean trixie container with 0.14.2 on apt (`ci` and `codeql` take Dannan 0.14.1, `deb`
+  takes the newest, 0.14.2). Left: commit, push, copy `gate.sh` to the other Pis, tell the coordinator.
 - c. Then the owed checks once each on the final source: tidy, lint, ASan and UBSan, TSan. 
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
