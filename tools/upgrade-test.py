@@ -393,6 +393,8 @@ class UpgradeTest:
             self.change_release(node, self.new_deb, new)
             # One change through the new release and one through a node still on the old.
             self.files.change(node, f"up-{turn}", 14)
+            # Both rounds change the same older files: one after the other, or it is a conflict.
+            self.agree()
             self.files.change(self.nodes[(turn + 1) % 3], f"up-{turn}-peer", 14)
             self.agree()
 
@@ -405,6 +407,7 @@ class UpgradeTest:
         self.go_back(third, first, old)
         self.files.change(third, "back-old", 14)
         self.files.change(first, "back-new", 14)
+        self.agree()
         self.agree()
         self.collects(second, "back")
 
