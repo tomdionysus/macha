@@ -28,17 +28,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     within 20 ms, the local disk's write of one extent is what is left); no handle outlives the store's stop; no other loop of
     the kind in `src/`; the cancel touches only the handle's own pending puts, of which a commit leaves none; a cancelled put
     leaves at most an unclaimed object for the ordinary sweep. Owed: the runs above, and the cases under ASan and TSan.
-  - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **Waits for Dagda's answer; the
-    setup's edit in `tests/test_namespace_service.cpp` is not to be committed before it.** A release does not drop a debt
-    still owed (`settle_control_owed`, `ensure_control_local`); a late claim is dropped by the peer's next release. Asked:
-    while a node is away, can two others keep giving a swept object back to each other? It loses nothing, so it does not hold
-    0.98.0 unless Dagda finds that a claim can be lost. The test's wipe is an artificial state (agreed). Remove the owed
-    record **by the store's own means if there is one**, not by deleting a file; prove it with the same 45 runs
-    (`timeout 2.2`), then whole runs. No retries, no longer waits.
+  - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone): **answered by Dagda** (2026-12-11, by
+    reading). The test's failure is its own setup's: the store pays the claims still owed for live tree nodes, rightly. The
+    setup now waits until neither node owes a CONTROL claim (`store().control_owed_count()`) before it wipes the claims; it
+    deletes no ledger file. Proof owed: the same 45 runs, then whole runs. Separately, two nodes **can** hand a swept object
+    back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
+    Dagda mends it in 0.8.6, test first; "Please do not build round it".
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
 - c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log with
-  `docs/packaging.md`; case 2 only if cleared), push to both. File list and counts to the coordinator, with a (why
+  `docs/packaging.md`; case 2), push to both. File list and counts to the coordinator, with a (why
   `node_unreachable`; ask it to announce the reason to the clients) and b. Name the added mend to the maintainer again.
 - d. New `macha.bundle` and `gate.sh` to all four Pis, then once each on the final source, a claim per step: tidy, lint, ASan
   and UBSan, TSan. Then delete `test/author-rotation` and `fix/author-change` on both servers, and the author worktree.
