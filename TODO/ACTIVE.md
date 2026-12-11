@@ -12,7 +12,7 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 12:55Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+**In hand, in this order (2026-12-11 13:05Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
 - **Running:** build-5, claim `writer` (2 cores, until 15:00Z), one chain from here: `put-green.sh` (build; the silent-peer
   case x5, the failed-writer case x5, the old failing case x40), then `silent-red.sh` (the destructor without its cancel, the
   silent-peer case must fail twice; source restored; the three suites). Logs `/home/maintainer/gate-098/logs/put-green.*`,
@@ -37,6 +37,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     coordinator's terms, 2026-12-11). Separately, two nodes **can** hand a swept object
     back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
     Dagda mends it in 0.8.6, test first; "Please do not build round it".
+- **Asked of the coordinator, 2026-12-11, answer awaited:** found-issues 31 (a sibling head does not outdate the collector's
+  inventory; found in Dagda 0.8.5's release notes). Mend it in 0.98.0, before step d, so that the sanitizers still run once
+  (recommended), or in the next release. Nothing is written. Step d waits for the answer.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
 - c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log with
@@ -391,7 +394,10 @@ Its files and history were checked first and four private names folded out; the 
       node adds nothing: in every case n3 is stopped for the `pair` rounds, so n2 on 0.97.2 runs and takes writes with
       0.98.0 as its only peer, which is all a refusal on n3 would be.
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
-      coordinator, 2026-12-11). To write once 0.8.5's source is read. The install document stays strict
+      coordinator, 2026-12-11). Its notes are read
+      (`build/wt-085/CHANGELOG.md` in Dagda's tree, `a6081514`): the open is refused, naming the path, the offset and the
+      system's error, the file is unchanged, and the next open finds everything. To write in `tools/refusal-test.py`; a read
+      error has to be made in the container (a device that fails a sector, or a preloaded `pread`). The install document stays strict
       until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
       node is stopped by hand at once.
 

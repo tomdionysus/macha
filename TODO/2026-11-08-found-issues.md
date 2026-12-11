@@ -278,6 +278,19 @@ Ordered by what they cost a user.
     write into a store that was stopping (segfault, 1 in 13 runs of `test_publication_writer_failure_stays_invisible`
     alone). The destructor now cancels its own puts and waits for every one that runs. Reached in the product by a FUSE
     publication that fails, then is dropped or replayed.
+31. **A second head at the same generation does not outdate the collector's inventory** (read, 2026-12-11; nothing run, not
+    seen on a node). Dagda 0.8.5 asks an owner that `generation()` and `known_generation()` of its `ReachabilityProvider` move
+    whenever the set of accepted heads does, "a second head at the same generation included", and asks the second before each
+    delete. Macha's (`macha_reachability.cpp` 107-113) answer the served head's generation and the replica's, so a sibling
+    moves neither; `FileSystem::maintenance_objects_cached` keeps its index by generation alone too. Two ways in: a sibling
+    accepted while a sweep is running (the gate asked for a sole head before the sweep), and a sibling that replaces the head
+    at the same generation, whose inventory would be the old head's. Lost is an object only the sibling names, unreferenced
+    here for longer than `maintenance.garbage_grace` (30 days unless set), whose claim has not arrived, and for good only if
+    no other node holds a copy. Only where `maintenance.collect_garbage` is on (off by default). Not new: 0.97.2 on Dagda 0.5.0
+    has it, and more widely, as nothing is asked before a delete there. A mend needs no stored change: the replica has
+    `heads_revision()`, but it moves on every call to `accept_commit`, changed or not, so used as it is it would rebuild
+    the inventory for nothing; the number must move only with the set, and the inventory must carry the one read before
+    its walk. On Dagda 0.8.2 a mend closes the gate only between steps; its full effect needs 0.8.5.
 
 ## The live cluster
 
