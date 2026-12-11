@@ -17,27 +17,50 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   CHANGELOG. Its case was red on the old source (build-5, 11:57Z) and is green with the fix, with the 409 case and both
   route cases; the suites gave 32 and 21 passed, and **2 of 616 failed** in `macha-tests`. It is not committed before
   both are explained:
-  - `filesystem_fuse/test_publication_writer_failure_stays_invisible`: segfault, 1 in 13 alone. **A fault of the product,
-    older than the fix** (found by core, 2026-12-11): `~WriteHandle` drained through `drain_staging_locked`, which stops at
-    the first failed put (and launches it again), so the puts behind it outlive the handle and write into a store that is
-    stopping. A service that stops just after a failed publication can meet it. Mend written, not yet built or run: the
-    destructor waits for every running put and launches none; the executor counts a put inside its task. New case
-    `test_a_failed_writer_leaves_no_put_running`: **its red run on the old destructor is owed** before the green one.
-  - `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`: 5 of 45 alone. The likely cause, not proven:
-    the test wipes `retention` but not Dagda's record of claims still owed to a peer (`ledger/owed-copies.bin`), which is
-    paid after the restart. The setup now removes that record too; proof is the same 45 short runs without a failure
-    (`timeout 2.2`; a failure shows within a second, a pass takes 50 s), then whole runs.
-  - **The coordinator's word (2026-12-11): the first mend goes into 0.98.0**, on conditions. The wait must end: name the
-    deadline every running put has, and what a stop does when the store answers none; the destructor takes no longer than
-    that and holds no lock a put needs; one case with a put that never gets an answer. Show from the composition root
-    that no handle is alive when the store stops. Search once for the same pattern (a loop over futures or running calls
-    that leaves at the first failure: read-ahead, ingest, HTTP) and send it what is found before mending. Then 40 runs
-    alone, and the new case under ASan and TSan with the rest. Tell the maintainer of the added mend in the next summary;
-    send the coordinator the file list and the counts when the suite is green.
-  - **The second: no change to the setup yet** (the edit in `../macha-stack` is not to be committed). First: when a claim is
-    released in the ordinary way while it is still owed to a peer, is the debt dropped, or paid later, so that the peer
-    keeps it for ever? Dropped: the test's wipe is artificial, and the setup's edit is right, with a sentence saying why.
-    Paid: a fault, to Dagda and the coordinator with the run. No retries and no longer waits.
+  - **Case 1, `filesystem_fuse/test_publication_writer_failure_stays_invisible`** (segfault, 1 in 13 alone): a fault of the
+    product, older than the fix. `~WriteHandle` drained through `drain_staging_locked`, which stops at the first failed put
+    (and launches it again); the puts behind it outlive the handle and write into a store that is stopping. The mend is
+    written in `../macha-stack` (uncommitted): the destructor waits for every running put and launches none; the executor
+    counts a put inside its task. **Red is shown** (build-5, the old destructor, `build/gate-098/put-red.sh`): the new case
+    `test_a_failed_writer_leaves_no_put_running` failed 5 of 5, four at `puts.active == 0`, the third run without a
+    `REQUIRE` line (its log `put-red.3` is not explained yet). The green run is owed. **build-5's tree holds the old
+    destructor now: sync the source again before building.**
+    The coordinator takes the mend into 0.98.0 (2026-12-11) on these conditions, with what reading has shown so far:
+    1. *The wait must end; name the deadline; hold no lock a put needs; a case with a put that never gets an answer.* Only
+       the FUSE publication (`open_publication`) has puts in the background; ingest's writer puts on its own thread. A put's
+       task takes neither the handle's `m_` nor `open_writes_mutex_`. On a stop, `request_io_cancellation` ends the wait for
+       peers within 20 ms. Otherwise a wait for peers ends by `fuse.publication_no_progress_deadline`, **but the counter
+       that re-arms it is the whole file system's, so it is no fixed bound**; behind it stands the call's own
+       no-progress watch, and `call_deadline::object_transfer` (30 min) at the latest. The local admission has no deadline
+       of the caller's (it ends on stop or cancel), nor has the disk write. Puts still queued are waited for as well.
+       Likely answer: the handle gives up its own puts when it goes (a queued one ends at once, a running one sees a
+       cancel). `WriteOptions.cancelled` is one flag, today the file system's. Not designed or written yet.
+    2. *No handle alive when the store stops.* `Service::stop` stops the services (FUSE and its workers joined) before
+       `store_node_->stop()`. **Open:** `Inode::data_publication` holds the writer, so a publication cut short by the
+       stop may keep its handle until the frontend is destroyed. Read `fuse_frontend.cpp` around 4097-4260 (who resets it
+       after an error) and `subsystem_supervisor.cpp` 250-267 (is the instance destroyed at the stop, or later). If one
+       can survive, the frontend's `stop()` drops it after joining its workers.
+    3. *The same pattern elsewhere, by search; tell the coordinator before mending.* Clean: hydration (`hydration.cpp`
+       875 waits for all), ingest, `commit_call`. Still to read: `metadata_manager.cpp` 691 and 1350 (calls in flight in a
+       vector), `fuse_frontend.hpp` 661, `media_catalogue` and the HTTP side.
+    Then 40 runs alone without a failure, and the new cases under ASan and TSan with the rest.
+  - **Case 2, `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **The setup's
+    edit in `../macha-stack` is not to be committed before the coordinator's question is answered:** when a claim is
+    released in the ordinary way while it is still owed to a peer, is the debt dropped or paid later, and is the claim then
+    kept for ever? By reading Dagda's checkout (0.8.2 is an ancestor and those files are the same; nothing was run):
+    - A release does not drop the debt. `settle_control_owed` forgets it only when every node took the claim, or when this
+      node neither holds the object **nor can fetch it from a peer** (`ensure_control_local`).
+    - A late claim is refused where the release's record stands (`apply_add_locked`). It is taken where the peer never had
+      the claim (a release touches only claimed records) or the record was pruned (`prune_unclaimed`).
+    - Such a claim is not kept for ever by itself: the next release step drops it, as the head's clock covers its dot.
+    - **Possible fault, not proven:** while one node of the roster is absent the debt is never paid, so each settlement
+      claims again on the nodes present and fetches an object one of them has just swept; two nodes may keep giving it
+      back to each other. To be put to Dagda as a question, with the code's places.
+    - The test's own state is artificial: its objects are live and the claim owed is a wanted one; only the wipe made it
+      unexpected. So the setup's edit looks right, with a comment that says so. Proof owed: 45 short runs (`timeout 2.2`)
+      without a failure, then whole runs. No retries and no longer waits.
+  - When the suite is green: the file list and the counts to the coordinator. The maintainer was told of the added mend on
+    2026-12-11; say it again in the next summary.
   Then: commit, push to both, report to the coordinator (what core does with the 503, why the code stays `node_unreachable`).
 - b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2, and a job that named only
   `libdannan-dev=0.14.1` failed. Written in `../macha-stack`, not committed: an apt preferences file in `ci.yml`,
