@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fuse/fuse_adapter.hpp"
 #include "fuse/fuse_journal.hpp"
+#include "stand_in_peer.hpp"
 #include "test_backend_support.hpp"
 #include <cerrno>
 #include <csignal>
@@ -804,6 +805,178 @@ MACHA_TEST("filesystem_fuse", test_publication_writer_failure_stays_invisible) {
     CHECK(failed);
     writer.reset();
     CHECK(fs.getattr("/pipeline-failure.bin").size == 0);
+}
+
+// Fills this node's storage, so that every further put needs a peer.
+void fill_storage(FilesystemNode& node) {
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    bool full = false;
+    for (int i = 0; i < 8 && !full; ++i) {
+        const auto path = "/fill-" + std::to_string(i) + ".bin";
+        fs.create_file(path, 0644, getuid(), getgid());
+        try {
+            auto writer = fs.open_write(path, true);
+            REQUIRE(writer->write(0, pattern(extent, 40 + i)) == extent);
+            writer->commit();
+        } catch (const std::exception&) {
+            full = true;
+        }
+    }
+    REQUIRE(full);
+}
+
+// Two puts at once, and neither the calls nor the store give a peer up within
+// the case.
+void two_puts_and_patience(Config& config) {
+    config.storage_backends.front().limit = 2 * config.extent_size;
+    config.fuse.commit_workers = 2;
+    config.data_no_progress_deadline = 10min;
+    config.write_stall = 10min;
+}
+
+// A handle whose publication failed ends only when every put it launched has:
+// the store beneath may stop as soon as the last handle is gone. The peer
+// refuses the first extent and holds the second, so one put has failed and one
+// is running when the handle is let go.
+MACHA_TEST("filesystem_fuse", test_a_failed_writer_leaves_no_put_running) {
+    FilesystemNode node("failed-writer-puts", two_puts_and_patience);
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    const auto input = pattern(2 * extent, 77);
+    const auto refused = object_id({input.data(), extent});
+    fs.create_file("/failed.bin", 0644, getuid(), getgid());
+    fill_storage(node);
+
+    TestGate held;
+    StandInPeer peer(node.path(), node.node().keyfile(), "refusing-peer",
+                     {.bootstrap = {{"127.0.0.1", node.config().port}}});
+    peer.routes.bind(MessageType::put_object_deferred,
+                     [&](const NodeInfo&, FrameType, const RpcMessage& request) -> RpcMessage {
+                         const auto put = dagda::store::message::decode_object(request.payload);
+                         if (put.id == refused)
+                             throw std::runtime_error("refused by the test");
+                         held.enter_and_wait();
+                         throw std::runtime_error("held by the test");
+                     });
+    peer.advertise_storage(1024 * extent, 0);
+    peer.start();
+    const GateOpener open_on_exit{held};
+    REQUIRE(wait_until([&] { return active_on(node.node().node(), peer.id()); }, 10s));
+
+    auto writer = fs.open_write("/failed.bin", true, false, WriteDurability::publication_generation,
+                                2 * extent);
+    for (size_t offset = 0; offset < input.size(); offset += extent)
+        REQUIRE(writer->write(offset, {input.data() + offset, extent}) == extent);
+    REQUIRE(held.wait_for_entries(1, 10s));
+    bool failed = false;
+    try {
+        writer->drain_staging();
+    } catch (const std::exception&) {
+        failed = true;
+    }
+    REQUIRE(failed);
+    REQUIRE(fs.extent_executor_diagnostics().active == 1);
+
+    writer.reset();
+    const auto puts = fs.extent_executor_diagnostics();
+    CHECK(puts.queued == 0);
+    CHECK(puts.active == 0);
+}
+
+// A handle given up while its puts wait on a peer that never answers does not
+// wait for that peer: it cancels them, and ends once they have.
+MACHA_TEST("filesystem_fuse", test_an_abandoned_writer_does_not_wait_for_a_silent_peer) {
+    FilesystemNode node("abandoned-writer", two_puts_and_patience);
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    fs.create_file("/abandoned.bin", 0644, getuid(), getgid());
+    fill_storage(node);
+
+    TestGate silent;
+    StandInPeer peer(node.path(), node.node().keyfile(), "silent-peer",
+                     {.bootstrap = {{"127.0.0.1", node.config().port}}});
+    const auto never = [&](const NodeInfo&, FrameType, const RpcMessage&) {
+        silent.enter_and_wait();
+        return RpcMessage{MessageType::bool_reply, Bytes{0}};
+    };
+    peer.routes.bind(MessageType::put_object, never);
+    peer.routes.bind(MessageType::put_object_deferred, never);
+    peer.advertise_storage(1024 * extent, 0);
+    peer.start();
+    const GateOpener open_on_exit{silent};
+    REQUIRE(wait_until([&] { return active_on(node.node().node(), peer.id()); }, 10s));
+
+    // Two puts run and two wait their turn.
+    auto writer = fs.open_write("/abandoned.bin", true, false,
+                                WriteDurability::publication_generation, 4 * extent);
+    const auto input = pattern(4 * extent, 77);
+    for (size_t offset = 0; offset < input.size(); offset += extent)
+        REQUIRE(writer->write(offset, {input.data() + offset, extent}) == extent);
+    REQUIRE(silent.wait_for_entries(1, 10s));
+    REQUIRE(fs.extent_executor_diagnostics().active == 2);
+
+    const auto started = Clock::now();
+    writer.reset();
+    CHECK(Clock::now() - started < scaled(2s));
+    const auto puts = fs.extent_executor_diagnostics();
+    CHECK(puts.queued == 0);
+    CHECK(puts.active == 0);
+
+    // The mount's cancel reaches a running put as well, and leaves the handle usable.
+    auto cancelled = fs.open_write("/abandoned.bin", true, false,
+                                   WriteDurability::publication_generation, 4 * extent);
+    REQUIRE(cancelled->write(0, {input.data(), extent}) == extent);
+    REQUIRE(wait_until([&] { return fs.extent_executor_diagnostics().active == 1; }, 10s));
+    fs.request_io_cancellation();
+    CHECK(wait_until([&] { return fs.extent_executor_diagnostics().active == 0; }, 2s));
+    fs.reset_io_cancellation();
+}
+
+// A handle given up cancels its own puts and no others: a second handle
+// publishing the same bytes has its put running at that moment, and that put
+// goes on and is taken.
+MACHA_TEST("filesystem_fuse", test_an_abandoned_writer_cancels_no_other_publication) {
+    FilesystemNode node("abandoned-beside-published", two_puts_and_patience);
+    auto& fs = node.fs();
+    const auto extent = node.config().extent_size;
+    const auto input = pattern(extent, 100);
+    const auto open = [&](const char* path) {
+        return fs.open_write(path, true, false, WriteDurability::publication_generation, extent);
+    };
+    fs.create_file("/abandoned.bin", 0644, getuid(), getgid());
+    fs.create_file("/published.bin", 0644, getuid(), getgid());
+    fill_storage(node);
+
+    TestGate held;
+    StandInPeer peer(node.path(), node.node().keyfile(), "holding-peer",
+                     {.bootstrap = {{"127.0.0.1", node.config().port}}});
+    peer.routes.bind(MessageType::put_object_deferred,
+                     [&](const NodeInfo&, FrameType, const RpcMessage&) {
+                         held.enter_and_wait();
+                         dagda::store::DurabilityTicket ticket;
+                         ticket.domain = ticket.generation = ticket.backend_instance = 1;
+                         return RpcMessage{MessageType::ok,
+                                           dagda::store::message::encode_ticket(ticket)};
+                     });
+    peer.advertise_storage(1024 * extent, 0);
+    peer.start();
+    const GateOpener open_on_exit{held};
+    REQUIRE(wait_until([&] { return active_on(node.node().node(), peer.id()); }, 10s));
+
+    auto abandoned = open("/abandoned.bin");
+    auto published = open("/published.bin");
+    REQUIRE(abandoned->write(0, input) == extent);
+    REQUIRE(published->write(0, input) == extent);
+    REQUIRE(held.wait_for_entries(2, 10s));
+    REQUIRE(fs.extent_executor_diagnostics().active == 2);
+
+    abandoned.reset();
+    CHECK(fs.extent_executor_diagnostics().active == 1);
+    held.open();
+    published->drain_staging();
+    CHECK(fs.extent_executor_diagnostics().active == 0);
+    CHECK(fs.getattr("/abandoned.bin").size == 0);
 }
 
 // A peer's longer branch accepted while this node commits a file's data

@@ -43,7 +43,7 @@ dagda::contract::Reachability reachability_inventory(const MaintenanceObjects& n
     for (const auto& batch : namespace_objects.tombstone_batches)
         out.batches.push_back(as_batch(batch));
     out.complete = catalogue.complete;
-    out.generation = namespace_objects.metadata_generation;
+    out.generation = namespace_objects.heads_revision;
     out.entries = namespace_objects.entries;
     out.extents = namespace_objects.extents;
     return out;
@@ -105,17 +105,21 @@ MachaReachability::MachaReachability(FileSystem& filesystem, CatalogueManager& c
       metadata_server_(metadata_server), store_(store) {}
 
 uint64_t MachaReachability::generation() {
-    return metadata_.current_generation();
+    return metadata_server_.collection_generation();
 }
 
 uint64_t MachaReachability::known_generation() {
-    return metadata_server_.known_generation();
+    return metadata_server_.known_collection_generation();
 }
 
 dagda::contract::Reachability MachaReachability::inventory(const std::function<void()>& pause) {
     const auto objects = filesystem_.maintenance_objects_cached(pause);
-    return reachability_inventory(*objects,
-                                  catalogue_.maintenance_objects(catalogue_.maintenance_head()));
+    // Both halves from the one head; not current when its set has been left
+    // behind, here or by a peer.
+    const CatalogueMaintenanceHead head{
+        objects->catalogue_root, objects->catalogue_roots,
+        metadata_server_.known_collection_generation() == objects->heads_revision};
+    return reachability_inventory(*objects, catalogue_.maintenance_objects(head));
 }
 
 std::optional<Hash256> MachaReachability::release_head() {

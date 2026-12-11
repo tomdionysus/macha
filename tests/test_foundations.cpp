@@ -1311,6 +1311,38 @@ MACHA_FAST_TEST("foundations", test_message_routes_answer_only_while_bound) {
     CHECK(routes.dispatch(peer, FrameType::control, request).type == MessageType::error);
 }
 
+// While a node starts, a type not bound yet is refused for now; a bound one is answered.
+MACHA_FAST_TEST("foundations", test_message_routes_of_a_starting_node_say_try_later) {
+    MessageRoutes routes;
+    const NodeInfo peer;
+    const RpcMessage request{MessageType::get_ingest_jobs, {}};
+    const auto ask = [&] { return routes.dispatch(peer, FrameType::control, request); };
+    routes.starting();
+    const auto early = rpc_refusal(ask());
+    REQUIRE(early);
+    CHECK(early->status == 503);
+    CHECK(early->code == "node_starting");
+    CHECK(rpc_try_later(*early));
+
+    routes.bind(MessageType::get_ingest_jobs, [](const NodeInfo&, FrameType, const RpcMessage&) {
+        return RpcMessage{MessageType::ingest_jobs_reply, {}};
+    });
+    CHECK(ask().type == MessageType::ingest_jobs_reply);
+    routes.unbind(MessageType::get_ingest_jobs);
+
+    routes.started();
+    const auto standing = rpc_refusal(ask());
+    REQUIRE(standing);
+    CHECK(standing->code == "not_implemented");
+
+    // Stopping outranks both.
+    routes.starting();
+    routes.close();
+    const auto stopping = rpc_refusal(ask());
+    REQUIRE(stopping);
+    CHECK(stopping->code == "node_stopping");
+}
+
 MACHA_FAST_TEST("foundations", test_rpc_refusals_say_whether_asking_again_may_help) {
     CHECK(!rpc_refusal(RpcMessage{MessageType::ok, {}}));
 

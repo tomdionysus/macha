@@ -526,8 +526,13 @@ ClusterJobView::submit_ingest(const NodeId& node, const std::string& path, std::
             }
             return result;
         }
-        if (const auto refusal = rpc_refusal(reply.message);
-            refusal && refusal->code == "not_implemented") {
+        const auto refusal = rpc_refusal(reply.message);
+        if (refusal && refusal->code == "node_starting") {
+            result.outcome = Outcome::starting;
+            result.message = "node " + to_string(node) + " is still starting";
+            return result;
+        }
+        if (refusal && refusal->code == "not_implemented") {
             result.outcome = Outcome::not_capable;
             result.message =
                 "node " + to_string(node) + " runs a version that cannot take a pinned ingest job";

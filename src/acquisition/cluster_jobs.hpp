@@ -93,7 +93,7 @@ class ClusterJobView {
                                      ClearSource source = ClearSource::as_configured);
 
     struct IngestSubmitResult {
-        enum class Outcome { submitted, refused, not_member, not_capable, unreachable };
+        enum class Outcome { submitted, refused, not_member, not_capable, starting, unreachable };
         Outcome outcome{};
         std::string id;
         // Why it was not submitted; for `refused`, the owner's own reason.

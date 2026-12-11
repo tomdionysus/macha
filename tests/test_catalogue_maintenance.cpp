@@ -41,14 +41,9 @@ struct FakeMetadataView final : MetadataView {
     uint64_t current_namespace_revision() const noexcept override {
         return 0;
     }
-    // When set, a committed read brings the view up to date; otherwise it
-    // fails as an unreachable replica set does.
-    std::optional<MetadataSnapshotView> after_record;
+    // Fails as an unreachable replica set does.
     MetadataRecord record() override {
-        if (!after_record)
-            throw std::runtime_error("metadata unavailable");
-        view = after_record;
-        return {};
+        throw std::runtime_error("metadata unavailable");
     }
     std::optional<MetadataSnapshotView> release_head() const override {
         return view;
@@ -140,11 +135,8 @@ MACHA_TEST("catalogue_maintenance",
     }
     CHECK(failed);
     CHECK(catalogue.installs() == 0);
-    // The head taken against no metadata is not current.
-    const auto head = catalogue.maintenance_head();
-    CHECK(!head.current);
-    CHECK(!head.root.has_value());
-    CHECK(!catalogue.maintenance_objects(head).complete);
+    // With no metadata there is no current head to read against.
+    CHECK(!catalogue.maintenance_objects(CatalogueMaintenanceHead{}).complete);
 }
 
 MACHA_TEST("catalogue_maintenance", test_the_read_is_complete_only_when_the_view_is_at_the_head) {
@@ -157,8 +149,7 @@ MACHA_TEST("catalogue_maintenance", test_the_read_is_complete_only_when_the_view
         MetadataSnapshotView{known, 0, Hash256{}, std::make_shared<const MetadataSnapshot>()};
     CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
                                fixture.node->store_context(), metadata);
-    const auto head = catalogue.maintenance_head();
-    CHECK(head.current);
+    const CatalogueMaintenanceHead head{std::nullopt, {}, true};
     // Nothing installed yet.
     CHECK(!catalogue.maintenance_objects(head).complete);
     catalogue.follow_head();
@@ -171,25 +162,6 @@ MACHA_TEST("catalogue_maintenance", test_the_read_is_complete_only_when_the_view
     auto moved = head;
     moved.root = object_id(test_support::pattern(64, 9));
     CHECK(!catalogue.maintenance_objects(moved).complete);
-}
-
-MACHA_TEST("catalogue_maintenance",
-           test_a_head_behind_the_known_generation_reads_the_record_first) {
-    Node fixture;
-    FakeMetadataView metadata;
-    const auto known = fixture.node->known_metadata_generation();
-    REQUIRE(known > 0);
-    // The cached view is a generation behind; the committed read brings it
-    // to the known one, and the head is taken from that.
-    metadata.view =
-        MetadataSnapshotView{known - 1, 0, Hash256{}, std::make_shared<const MetadataSnapshot>()};
-    metadata.after_record =
-        MetadataSnapshotView{known, 0, Hash256{}, std::make_shared<const MetadataSnapshot>()};
-    CatalogueManager catalogue(*fixture.node, fixture.node->metadata_server(),
-                               fixture.node->store_context(), metadata);
-    const auto head = catalogue.maintenance_head();
-    CHECK(head.current);
-    CHECK(head.generation == known);
 }
 
 CatalogueItem movie(std::string id, std::string title) {

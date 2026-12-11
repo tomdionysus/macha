@@ -4,7 +4,7 @@ step: started
   gate.control = release_view=1 catalogue_complete=1 control_live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 control_live=1 generation_current=1
   gate.data = release_view=1 catalogue_complete=1 live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 live=1 generation_current=1
   gate.tombstones = catalogue_complete=1; decided open when catalogue_complete=1
-  inventory = generation=2 live=0 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
+  inventory = generation=3 live=0 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
   release-horizon = complete data_live=0 control_live=1
 step: file written
   state: data_objects=1 data_claims=1 control_claims=0
@@ -13,7 +13,7 @@ step: file written
   gate.control = release_view=1 catalogue_complete=1 control_live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 control_live=1 generation_current=1
   gate.data = release_view=1 catalogue_complete=1 live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 live=1 generation_current=1
   gate.tombstones = catalogue_complete=1; decided open when catalogue_complete=1
-  inventory = generation=4 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
+  inventory = generation=5 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
   release-horizon = complete data_live=1 control_live=1
 step: backend offline
   state: data_objects=0 data_claims=1 control_claims=0
@@ -21,7 +21,7 @@ step: backend offline
   gate.control = release_view=1 catalogue_complete=1 control_live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 control_live=1 generation_current=1
   gate.data = release_view=1 catalogue_complete=1 live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 live=1 generation_current=1
   gate.tombstones = catalogue_complete=1; decided open when catalogue_complete=1
-  inventory = generation=4 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
+  inventory = generation=5 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
   release-horizon = complete data_live=1 control_live=1
 step: offline past the back-off
   state: data_objects=0 data_claims=1 control_claims=0
@@ -29,7 +29,7 @@ step: offline past the back-off
   gate.control = release_view=1 catalogue_complete=1 control_live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 control_live=1 generation_current=1
   gate.data = release_view=1 catalogue_complete=1 live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 live=1 generation_current=1
   gate.tombstones = catalogue_complete=1; decided open when catalogue_complete=1
-  inventory = generation=4 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
+  inventory = generation=5 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
   release-horizon = complete data_live=1 control_live=1
 step: backend back
   state: data_objects=1 data_claims=1 control_claims=0
@@ -37,5 +37,5 @@ step: backend back
   gate.control = release_view=1 catalogue_complete=1 control_live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 control_live=1 generation_current=1
   gate.data = release_view=1 catalogue_complete=1 live=1 generation_current=1; decided open when release_view=1 catalogue_complete=1 live=1 generation_current=1
   gate.tombstones = catalogue_complete=1; decided open when catalogue_complete=1
-  inventory = generation=4 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
+  inventory = generation=5 live=1 control_live=1 garbage=0 stale_garbage=0 catalogue_complete=1
   release-horizon = complete data_live=1 control_live=1

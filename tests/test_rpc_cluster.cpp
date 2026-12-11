@@ -2436,12 +2436,12 @@ MACHA_TEST("rpc_cluster", test_unlink_retires_an_object_from_the_maintenance_inv
                       [&](const GarbageRef& garbage) { return garbage.id == doomed; }));
     CHECK(!first->referenced_extents.get(doomed).has_value());
     CHECK(fs.maintenance_objects_cached().get() == first.get());
-    CHECK(first->metadata_generation != 0);
+    CHECK(first->heads_revision != 0);
     CHECK(std::is_sorted(first->garbage.begin(), first->garbage.end()));
     fs.mkdir("/changed", 0755, getuid(), getgid());
     const auto after = fs.maintenance_objects_cached();
     CHECK(after.get() != first.get());
-    CHECK(after->metadata_generation > first->metadata_generation);
+    CHECK(after->heads_revision > first->heads_revision);
 }
 
 MACHA_TEST("rpc_cluster", test_rename_of_a_file_onto_a_directory_is_eisdir) {
@@ -2874,6 +2874,107 @@ MACHA_TEST("rpc_cluster", test_every_nodes_unmatched_files_are_listed_and_handle
     s1.stop();
 }
 
+HttpResponse submit_ingest_job(Service& service, const std::string& body) {
+    HttpRequest request;
+    request.method = "POST";
+    request.path = "/api/v1/ingest/jobs";
+    request.body = Bytes(body.begin(), body.end());
+    return service.acquisition_api().handle(request);
+}
+
+Json response_json(const HttpResponse& response) {
+    return Json::parse(
+        std::string(reinterpret_cast<const char*>(response.body.data()), response.body.size()));
+}
+
+// A node is a member while it recovers, before it can take a job: a job pinned to it
+// then is refused "try later", and is taken once the node has started.
+MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_starting_node_is_to_be_tried_later) {
+    TestCluster cluster;
+    const auto p1 = free_port();
+    const auto p2 = free_port();
+    const auto source_dir = cluster.path() / "starting-n1-src";
+    std::filesystem::create_directories(source_dir);
+    const auto source_file = source_dir / "movie.mkv";
+    std::ofstream(source_file, std::ios::binary) << "not really media, just needs to exist";
+    auto c1 =
+        config_for(cluster.path() / "starting-n1", cluster.keyfile(), p1, {{"127.0.0.1", p2}});
+    auto c2 =
+        config_for(cluster.path() / "starting-n2", cluster.keyfile(), p2, {{"127.0.0.1", p1}});
+    for (auto* config : {&c1, &c2}) {
+        config->replication = 1;
+        config->write_copies = 1;
+        config->metadata_write_copies = 1;
+        config->catalogue.scanner.enabled = true;
+        config->catalogue.scanner.movies.enabled = false;
+        config->catalogue.scanner.tv.enabled = false;
+        config->catalogue.api.enabled = false;
+        config->ingest.enabled = true;
+    }
+    c1.ingest.source_roots = {source_dir};
+
+    TestGate recovery;
+    Service s1(c1, cluster.keys(), test_durability_window, [&](std::string_view stage) {
+        if (stage == "metadata")
+            recovery.enter_and_wait();
+    });
+    // Opened before s1 is destroyed, which waits for its recovery.
+    const std::unique_ptr<TestGate, void (*)(TestGate*)> release(
+        &recovery, [](TestGate* gate) { gate->open(); });
+    Service s2(c2, cluster.keys(), test_durability_window);
+    s1.start();
+    s2.start();
+    REQUIRE(recovery.wait_for_entries(1, 30s));
+    REQUIRE(wait_until([&] { return active_on(s2.node(), s1.node().node_id()); }));
+    REQUIRE(!s1.ready());
+
+    const auto job = "{\"path\":\"" + source_file.string() + "\",\"node_id\":\"" +
+                     to_string(s1.node().node_id()) + "\"}";
+    const auto early = submit_ingest_job(s2, job);
+    CHECK(early.status == 503);
+    const auto body = response_json(early);
+    CHECK(body.find("error")->find("code")->asString() == "node_unreachable");
+    const auto* reason = body.find("error")->find("reason");
+    CHECK(reason && reason->asString() == "node_starting");
+    CHECK(early.headers.contains("Retry-After"));
+
+    recovery.open();
+    (void)s1.ingest(); // waits for its services
+    REQUIRE(wait_until([&] { return active_on(s2.node(), s1.node().node_id()); }));
+    const auto accepted = submit_ingest_job(s2, job);
+    REQUIRE(accepted.status == 202);
+    CHECK(s1.ingest().job(response_json(accepted).find("id")->asString()).has_value());
+
+    s2.stop();
+    s1.stop();
+}
+
+// A member that answers no pinned submission, started as it is: asking again would not help.
+MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_node_that_cannot_take_it_is_refused) {
+    TestCluster cluster;
+    auto config = cluster.node_config("incapable-n1");
+    config.catalogue.scanner.enabled = true;
+    config.catalogue.scanner.movies.enabled = false;
+    config.catalogue.scanner.tv.enabled = false;
+    config.ingest.enabled = true;
+    Service service(config, cluster.keys(), test_durability_window);
+    service.start();
+    StandInPeer peer(cluster, "incapable-n2", {.bootstrap = {{"127.0.0.1", config.port}}});
+    peer.start();
+    REQUIRE(wait_until([&] { return active_on(service.node(), peer.id()); }));
+
+    const auto refused = submit_ingest_job(
+        service, "{\"path\":\"/somewhere\",\"node_id\":\"" + to_string(peer.id()) + "\"}");
+    CHECK(refused.status == 409);
+    const auto body = response_json(refused);
+    CHECK(body.find("error")->find("code")->asString() == "placement_failed");
+    CHECK(body.find("error")->find("reason")->asString() == "node_not_ingest_capable");
+    CHECK(!refused.headers.contains("Retry-After"));
+
+    peer.stop();
+    service.stop();
+}
+
 // An ingest job pinned to a node runs there, whichever node the API request
 // reached; the path is checked against that node's own source roots.
 MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_node_runs_there) {
@@ -2913,18 +3014,10 @@ MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_node_runs_there) {
                s2.node().membership().active().size() == 2;
     }));
     const auto node1 = to_string(s1.node().node_id());
+    (void)s1.ingest(); // a member before its services are ready
 
-    const auto submit = [](Service& service, const std::string& body) {
-        HttpRequest request;
-        request.method = "POST";
-        request.path = "/api/v1/ingest/jobs";
-        request.body = Bytes(body.begin(), body.end());
-        return service.acquisition_api().handle(request);
-    };
-    const auto body_json = [](const HttpResponse& response) {
-        return Json::parse(
-            std::string(reinterpret_cast<const char*>(response.body.data()), response.body.size()));
-    };
+    const auto submit = submit_ingest_job;
+    const auto body_json = response_json;
     const auto path_field = "\"path\":\"" + source_file.string() + "\"";
 
     // Not pinned: the receiving node reads its own filesystem and refuses.
@@ -2932,10 +3025,6 @@ MACHA_TEST("rpc_cluster", test_ingest_job_pinned_to_a_node_runs_there) {
 
     // Pinned to node 1 through node 2: the job is node 1's.
     const auto accepted = submit(s2, "{" + path_field + ",\"node_id\":\"" + node1 + "\"}");
-    // Failed once under a full suite, never alone: say what came back.
-    if (accepted.status != 202)
-        std::cout << "pinned submit answered " << accepted.status << ": "
-                  << std::string(accepted.body.begin(), accepted.body.end()) << "\n";
     REQUIRE(accepted.status == 202);
     const auto parsed = body_json(accepted);
     CHECK(parsed.find("node_id")->asString() == node1);

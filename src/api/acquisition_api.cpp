@@ -350,6 +350,12 @@ HttpResponse AcquisitionApi::handle(const HttpRequest& request) {
             case Outcome::not_capable:
                 return http_error(409, "placement_failed", result.message,
                                   "node_not_ingest_capable");
+            case Outcome::starting: {
+                auto response =
+                    http_error(503, "node_unreachable", result.message, "node_starting");
+                response.headers["Retry-After"] = "5";
+                return response;
+            }
             case Outcome::unreachable:
                 return http_error(503, "node_unreachable", result.message);
             }

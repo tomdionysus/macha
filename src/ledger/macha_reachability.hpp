@@ -48,6 +48,8 @@ class MachaReachability final : public dagda::contract::ReachabilityProvider {
     MachaReachability(FileSystem&, CatalogueManager&, MetadataView&, MetadataServer&,
                       dagda::Context& store) noexcept;
 
+    // The head set's number, and one more while this node is behind a peer:
+    // not metadata generations, which two heads can share.
     uint64_t generation() override;
     uint64_t known_generation() override;
     dagda::contract::Reachability inventory(const std::function<void()>& pause) override;

@@ -249,12 +249,11 @@ struct CatalogueStatus {
     std::string error;
 };
 
-// The metadata head a catalogue maintenance inventory is taken against,
-// captured before the repair runs.
+// The metadata head a catalogue maintenance inventory is taken against: the
+// one the namespace's half was read from.
 struct CatalogueMaintenanceHead {
     std::optional<ObjectId> root;
     std::set<ObjectId> roots;
-    uint64_t generation{};
     bool current{};
 };
 
@@ -543,12 +542,9 @@ class CatalogueManager {
         // takes from them; an item left with none goes.
         const std::map<std::string, std::set<std::string>>& superseded = {});
     std::optional<CatalogueArtworkContent> artwork(const ObjectId&);
-    // The maintenance inventory's catalogue half, called in order (spec A4):
-    // the head (may read the committed record when behind), then the read of
-    // the installed view against it, which only fetches missing catalogue
-    // objects into the control store. Complete when the installed root is
-    // the head's.
-    CatalogueMaintenanceHead maintenance_head();
+    // The maintenance inventory's catalogue half (spec A4): the installed view
+    // read against the head, which only fetches missing catalogue objects into
+    // the control store. Complete when the installed root is the head's.
     CatalogueMaintenance maintenance_objects(const CatalogueMaintenanceHead&);
     CatalogueRetentionObjects retention_objects(const std::optional<ObjectId>& old_root,
                                                 const std::optional<ObjectId>& new_root);

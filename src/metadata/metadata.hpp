@@ -583,16 +583,21 @@ class MetadataReplica {
     void load_set_aside_since_locked() MACHA_REQUIRES(m_);
     void persist_set_aside_since_locked() MACHA_REQUIRES(m_);
     std::atomic_uint64_t set_aside_generation_{};
-    mutable std::atomic_uint64_t heads_revision_{1};
-    // Declared first in a function that may change the head set, so the
-    // revision moves once the change is in place and any lock released.
-    struct HeadsRevisionBump {
-        std::atomic_uint64_t& revision;
-        explicit HeadsRevisionBump(std::atomic_uint64_t& r) : revision(r) {}
-        ~HeadsRevisionBump() {
-            revision.fetch_add(1, std::memory_order_release);
-        }
+    // An accepted head as a reader of the set finds it.
+    struct HeadState {
+        Hash256 hash;
+        bool set_aside{};
+        bool unreconstructable{};
+        bool operator==(const HeadState&) const = default;
     };
+    mutable std::atomic_uint64_t heads_revision_{1};
+    // The set heads_revision_ stands for.
+    mutable std::vector<HeadState> noted_heads_ MACHA_GUARDED_BY(m_);
+    // Moves the revision if the set is another than the one noted. Called
+    // beside every change to the heads, those set aside and those flagged,
+    // before anything that may throw and before `m_` is released: nobody can
+    // read the new set under the old number.
+    void note_heads_locked() const MACHA_REQUIRES(m_);
     void note_set_aside_locked() MACHA_REQUIRES(m_);
     // Per-hash retry cooldown for an accepted head that fails to reconstruct,
     // so callers that catch and retry cannot spin. Between attempts the head
@@ -754,8 +759,10 @@ class MetadataReplica {
     std::vector<MetadataRecord> usable_heads() const;
     // The same heads by generation and hash, copying no payload.
     std::vector<MetadataIdentity> usable_head_identities() const;
-    // Moves whenever the head set or what is set aside may have changed. An
-    // atomic read: a reader that sees it unchanged holds a current answer.
+    // Moves when a head is added, replaced, merged away or dropped, set aside
+    // or taken up again, flagged unreconstructable or repaired, and at nothing
+    // else. An atomic read, good for this process only: read before the heads
+    // and found unchanged later, it says that what was read is still the set.
     uint64_t heads_revision() const noexcept {
         return heads_revision_.load(std::memory_order_acquire);
     }

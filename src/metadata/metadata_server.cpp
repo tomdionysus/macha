@@ -75,6 +75,17 @@ uint64_t MetadataServer::known_generation() const {
     return local > remote ? local : remote;
 }
 
+uint64_t MetadataServer::collection_generation() const {
+    return replica_.heads_revision();
+}
+
+uint64_t MetadataServer::known_collection_generation() const {
+    // In this order: the generation that ends being behind has moved the
+    // number by the time it is read.
+    const bool behind = remote_generation() > replica_.generation();
+    return replica_.heads_revision() + (behind ? 1 : 0);
+}
+
 void MetadataServer::route(MessageType type, MessageRoutes::Handler handler) {
     routes_.bind(type, std::move(handler));
     bound_.push_back(type);

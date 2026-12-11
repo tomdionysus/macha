@@ -41,6 +41,12 @@ class MetadataServer {
     uint64_t known_generation() const;
     // The highest generation a peer advertises that is news to this node.
     uint64_t remote_generation() const;
+    // The head set's number for the collector: two heads can stand at one
+    // generation, so a generation cannot say that what was read is still so.
+    uint64_t collection_generation() const;
+    // The same, and one more while a peer has announced a generation not yet
+    // accepted here: no inventory of a node that is behind is current.
+    uint64_t known_collection_generation() const;
 
   private:
     void route(MessageType, MessageRoutes::Handler);

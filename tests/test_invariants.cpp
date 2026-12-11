@@ -2592,7 +2592,7 @@ MACHA_TEST("invariants", test_catalogue_keeps_what_the_namespace_holds) {
             delta.catalogue = CatalogueDelta::set;
             delta.catalogue_root = missing_root;
         });
-        const auto maintenance = maintenance_inventory(catalogue);
+        const auto maintenance = maintenance_inventory(catalogue, bench.metadata());
         CHECK(maintenance.control_live.contains(missing_root));
         CHECK(!maintenance.complete);
     }

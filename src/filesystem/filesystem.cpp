@@ -295,13 +295,19 @@ void WriteHandle::ensure_buffer_memory() {
     }
 }
 WriteHandle::~WriteHandle() {
-    try {
+    {
         Lock lock(m_);
-        // Provisional puts must be joined before the handle releases what
-        // those tasks captured, even for a failed generation.
-        (void)drain_staging_locked();
-        // NOLINTNEXTLINE(bugprone-empty-catch): best-effort drain in a destructor
-    } catch (...) {
+        // Every provisional put ends before its handle does, whatever became
+        // of the others: one still running would write into a store that may
+        // be stopping. Nothing is left to publish them, so they are cancelled:
+        // a queued one never starts, and a running one stops waiting for peers
+        // and for admission, which leaves the local disk's write at the most.
+        for (const auto& pending : pending_extents_)
+            if (pending.cancelled)
+                pending.cancelled->store(true, std::memory_order_relaxed);
+        for (const auto& pending : pending_extents_)
+            if (pending.result.valid())
+                pending.result.wait();
     }
     cleanup();
 }
@@ -373,7 +379,8 @@ std::chrono::milliseconds WriteHandle::flush() {
         buffer_.clear();
         staged_ += length;
         pending_extent_bytes_ += length;
-        PendingExtent pending{length, offset, cache_puts_, std::move(bytes), {}, std::move(memory)};
+        PendingExtent pending{
+            length, offset, cache_puts_, std::move(bytes), {}, {}, std::move(memory)};
         launch_pending_extent(pending);
         pending_extents_.push_back(std::move(pending));
         peak_pending_extents_ = std::max(peak_pending_extents_, pending_extents_.size());
@@ -410,8 +417,31 @@ std::chrono::milliseconds WriteHandle::flush() {
 }
 
 dagda::Ticket FileSystem::put_extent(const ObjectId& id, std::span<const uint8_t> bytes,
-                                     bool deferred, FrameType frame,
-                                     const DataWorkContext* budget) {
+                                     bool deferred, FrameType frame, const DataWorkContext* budget,
+                                     const std::shared_ptr<std::atomic_bool>& cancelled) {
+    // Registered before the mount's cancel is read, so one or the other sees it.
+    struct Registered {
+        FileSystem& fs;
+        const std::shared_ptr<std::atomic_bool>& flag;
+        Registered(FileSystem& owner, const std::shared_ptr<std::atomic_bool>& own)
+            : fs(owner), flag(own) {
+            if (!flag)
+                return;
+            Lock lock(fs.put_cancels_mutex_);
+            fs.put_cancels_.push_back(flag);
+        }
+        ~Registered() {
+            if (!flag)
+                return;
+            Lock lock(fs.put_cancels_mutex_);
+            std::erase(fs.put_cancels_, flag);
+        }
+        Registered(const Registered&) = delete;
+        Registered& operator=(const Registered&) = delete;
+    };
+    const Registered registered(*this, cancelled);
+    if (io_cancellation_requested() || (cancelled && cancelled->load(std::memory_order_relaxed)))
+        fail(EINTR, "write cancelled");
     // Macha's floor: one copy on disk, this node's when it can take it, the
     // rest owed to prompt replication; a publication's barrier then makes it
     // durable where it landed.
@@ -419,7 +449,7 @@ dagda::Ticket FileSystem::put_extent(const ObjectId& id, std::span<const uint8_t
     options.ack_level = dagda::store::Durability::persisted;
     options.deferred = deferred;
     options.frame = frame;
-    options.cancelled = io_cancelled_;
+    options.cancelled = cancelled ? cancelled : io_cancelled_;
     if (budget) {
         options.no_progress_budget = budget->no_progress_budget();
         options.progress = budget->shared_progress();
@@ -486,10 +516,14 @@ void WriteHandle::launch_pending_extent(PendingExtent& pending) {
     // The context carries the progress counter and no-progress budget, so a
     // put to a silent peer fails rather than holding drain_one_extent().
     const auto context = work_context_;
-    pending.result = fs_.submit_extent_task([fs, cache_put, offset, bytes, context] {
+    const auto cancelled = std::make_shared<std::atomic_bool>(false);
+    pending.cancelled = cancelled;
+    pending.result = fs_.submit_extent_task([fs, cache_put, offset, bytes, context, cancelled] {
+        if (cancelled->load(std::memory_order_relaxed))
+            fail(EINTR, "write cancelled");
         const auto put_started = Clock::now();
         const auto id = object_id(*bytes);
-        const auto ticket = fs->put_extent(id, *bytes, true, context.frame_type(), &context);
+        const auto ticket = fs->put_extent(id, *bytes, true, context.frame_type(), &context, cancelled);
         if (cache_put)
             (void)fs->context().objects().cache_local(id, *bytes);
         return StagedExtentResult{
@@ -1434,19 +1468,28 @@ void FileSystem::extent_worker(const std::stop_token& stop) {
             extent_tasks_.pop_front();
         }
         extent_tasks_cv_.notify_all();
-        const auto active = extent_tasks_active_.fetch_add(1, std::memory_order_relaxed) + 1;
-        auto peak = extent_tasks_peak_active_.load(std::memory_order_relaxed);
-        while (peak < active && !extent_tasks_peak_active_.compare_exchange_weak(
-                                    peak, active, std::memory_order_relaxed)) {
-        }
         (*task)();
-        extent_tasks_active_.fetch_sub(1, std::memory_order_relaxed);
     }
 }
 
 std::future<WriteHandle::StagedExtentResult>
 FileSystem::submit_extent_task(std::function<WriteHandle::StagedExtentResult()> fn) {
-    auto task = std::make_shared<ExtentTask>(std::move(fn));
+    // Counted inside the task: a put whose future is ready is no longer active.
+    auto task = std::make_shared<ExtentTask>([this, fn = std::move(fn)] {
+        struct Active {
+            std::atomic_uint64_t& count;
+            ~Active() {
+                count.fetch_sub(1, std::memory_order_relaxed);
+            }
+        };
+        const auto active = extent_tasks_active_.fetch_add(1, std::memory_order_relaxed) + 1;
+        const Active counted{extent_tasks_active_};
+        auto peak = extent_tasks_peak_active_.load(std::memory_order_relaxed);
+        while (peak < active && !extent_tasks_peak_active_.compare_exchange_weak(
+                                    peak, active, std::memory_order_relaxed)) {
+        }
+        return fn();
+    });
     auto result = task->get_future();
     {
         Lock lock(extent_tasks_mutex_);
@@ -2557,36 +2600,39 @@ MaintenanceObjects FileSystem::maintenance_objects_from(const MetadataSnapshotVi
     if (unreadable)
         Log::warn("maintenance cannot read tombstone batches count=" + std::to_string(unreadable));
     built.tombstone_batches = snapshot.tombstone_batches;
-    built.metadata_generation = view.generation;
+    built.catalogue_root = snapshot.catalogue_root;
+    built.catalogue_roots = metadata_catalogue_root_set(snapshot);
     built.observed_mutations = snapshot.mutation_sequences;
     return built;
 }
 
 std::shared_ptr<const MaintenanceObjects>
 FileSystem::maintenance_objects_cached(const std::function<void()>& pause) {
-    const auto known_generation = metadata_server_.known_generation();
-    {
+    // By the head set's number, not the generation: two heads can stand at one.
+    const auto current = [&]() -> std::shared_ptr<const MaintenanceObjects> {
+        const auto revision = metadata_server_.collection_generation();
         Lock lock(maintenance_index_mutex_);
-        if (maintenance_index_ && maintenance_index_generation_ >= known_generation)
+        if (maintenance_index_ && maintenance_index_->heads_revision == revision)
             return maintenance_index_;
-    }
+        return {};
+    };
+    if (auto index = current())
+        return index;
 
     // One build at a time; a second caller takes the first one's result.
     Lock building(maintenance_build_mutex_);
-    {
-        Lock lock(maintenance_index_mutex_);
-        if (maintenance_index_ && maintenance_index_generation_ >= known_generation)
-            return maintenance_index_;
-    }
-    auto view = m_.converged();
+    if (auto index = current())
+        return index;
+    // Read before the head: heads that change during the walk leave the index
+    // under a number already past.
+    const auto revision = metadata_server_.collection_generation();
+    const auto view = m_.local();
     census_count(*view.snapshot, pause);
     auto built = std::make_shared<MaintenanceObjects>(maintenance_objects_from(view));
+    built->heads_revision = revision;
     Lock lock(maintenance_index_mutex_);
-    if (!maintenance_index_ || view.generation >= maintenance_index_generation_) {
-        maintenance_index_generation_ = view.generation;
-        maintenance_index_ = built;
-    }
-    return maintenance_index_;
+    maintenance_index_ = built;
+    return built;
 }
 
 std::optional<NamespaceReferences>

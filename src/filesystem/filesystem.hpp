@@ -67,7 +67,7 @@ struct NamespaceListing {
 };
 
 struct MaintenanceObjects {
-    // What the namespace refers to at `metadata_generation`: its DATA
+    // What the namespace of the head read refers to: its DATA
     // extents and the tree's own nodes (empty for an inline namespace).
     dagda::ledger::ObjectTrie::Snapshot referenced_extents;
     dagda::ledger::ObjectTrie::Snapshot referenced_nodes;
@@ -78,7 +78,11 @@ struct MaintenanceObjects {
     std::vector<GarbageRef> garbage;
     // The head's tombstone batches: control objects, collected whole.
     std::vector<TombstoneBatch> tombstone_batches;
-    uint64_t metadata_generation{};
+    // The same head's catalogue root, and every root it names.
+    std::optional<ObjectId> catalogue_root;
+    std::set<ObjectId> catalogue_roots;
+    // The replica's heads_revision(), read before the head was.
+    uint64_t heads_revision{};
     RetentionClock observed_mutations;
     size_t entries{};
     size_t extents{};
@@ -292,6 +296,8 @@ class WriteHandle final : public PublicationWriter {
         bool cache_put{};
         std::shared_ptr<const Bytes> payload;
         std::future<StagedExtentResult> result;
+        // The running put's own cancel; a relaunch has a new one.
+        std::shared_ptr<std::atomic_bool> cancelled;
         std::optional<RetainedMemoryLedger::Lease> memory;
     };
     std::deque<PendingExtent> pending_extents_ MACHA_GUARDED_BY(m_);
@@ -450,9 +456,16 @@ class FileSystem final : public PublicationTarget {
     // for a publication generation, else at once; `budget` carries a
     // no-progress budget and its counter when set. Failures are FsErrors
     // (EINTR cancelled, FsStorageUnavailable when no node took it); the
-    // ticket is a deferred write's, for the barrier.
+    // ticket is a deferred write's, for the barrier. `cancelled`, when given,
+    // ends this put alone; the mount's cancel sets it too.
     dagda::Ticket put_extent(const ObjectId& id, std::span<const uint8_t> bytes, bool deferred,
-                             FrameType frame, const DataWorkContext* budget);
+                             FrameType frame, const DataWorkContext* budget,
+                             const std::shared_ptr<std::atomic_bool>& cancelled = {});
+    // The cancels of the puts now in the store that have one of their own: the
+    // store watches one flag per write, so the mount's cancel sets each.
+    Mutex put_cancels_mutex_;
+    std::vector<std::shared_ptr<std::atomic_bool>>
+        put_cancels_ MACHA_GUARDED_BY(put_cancels_mutex_);
     // An existing extent through the Context, under the mount's cancel and no
     // deadline: null when it could not be read.
     dagda::store::ObjectData get_extent(const ObjectId& id, size_t stripe, FrameType frame);
@@ -524,7 +537,6 @@ class FileSystem final : public PublicationTarget {
     MaintenanceObjects maintenance_objects_from(const MetadataSnapshotView&)
         MACHA_REQUIRES(maintenance_build_mutex_);
     Mutex maintenance_index_mutex_;
-    uint64_t maintenance_index_generation_ MACHA_GUARDED_BY(maintenance_index_mutex_){};
     std::shared_ptr<const MaintenanceObjects>
         maintenance_index_ MACHA_GUARDED_BY(maintenance_index_mutex_);
     // Decoded local replica record, cached apart from MetadataManager's
@@ -634,6 +646,7 @@ class FileSystem final : public PublicationTarget {
     Hash256 namespace_signature(uint64_t* metadata_generation = nullptr);
     std::optional<Hash256>
     available_namespace_signature(uint64_t* metadata_generation = nullptr) const;
+    // What this node's own head refers to, built once for each set of heads.
     // `pause` runs between the entries a build walks, and may throw to end it.
     std::shared_ptr<const MaintenanceObjects>
     maintenance_objects_cached(const std::function<void()>& pause = {});
@@ -665,15 +678,17 @@ class FileSystem final : public PublicationTarget {
     }
     void request_io_cancellation() {
         io_cancelled_->store(true, std::memory_order_relaxed);
+        {
+            Lock lock(put_cancels_mutex_);
+            for (const auto& cancelled : put_cancels_)
+                cancelled->store(true, std::memory_order_relaxed);
+        }
         extent_tasks_cv_.notify_all();
     }
     bool io_cancellation_requested() const {
         return io_cancelled_->load(std::memory_order_relaxed);
     }
     ExtentExecutorDiagnostics extent_executor_diagnostics() const;
-    std::atomic_bool* io_cancellation_flag() {
-        return io_cancelled_.get();
-    }
     const Config& config() const {
         return config_;
     }

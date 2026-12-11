@@ -2619,28 +2619,6 @@ CatalogueManager::retention_objects(const std::optional<ObjectId>& old_root,
     return out;
 }
 
-CatalogueMaintenanceHead CatalogueManager::maintenance_head() {
-    // Liveness comes from converged metadata, not the stale-tolerant API cache,
-    // or obsolete objects could stay live after a remote mutation.
-    CatalogueMaintenanceHead head;
-    try {
-        auto view = metadata_.current();
-        if (!view || view->generation < metadata_server_.known_generation()) {
-            (void)metadata_.record();
-            view = metadata_.current();
-        }
-        if (view) {
-            head.generation = view->generation;
-            head.current = view->generation >= metadata_server_.known_generation();
-            head.root = view->snapshot->catalogue_root;
-            head.roots = metadata_catalogue_root_set(*view->snapshot);
-        }
-    } catch (...) {
-        head.current = false;
-    }
-    return head;
-}
-
 CatalogueMaintenance CatalogueManager::maintenance_objects(const CatalogueMaintenanceHead& head) {
     CatalogueMaintenance out;
     const auto& metadata_root = head.root;

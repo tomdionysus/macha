@@ -6687,7 +6687,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
         auto stored = node.catalogue().media_index(media_id);
         REQUIRE(stored.has_value());
         CHECK(std::string(stored->begin(), stored->end()) == body);
-        CHECK(maintenance_inventory(node.catalogue())
+        CHECK(maintenance_inventory(node.catalogue(), node.metadata())
                   .live.contains(object_id(Bytes(body.begin(), body.end()))));
         // A catalogue loaded from its root has the index too.
         {

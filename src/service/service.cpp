@@ -584,6 +584,8 @@ void Service::initialise_services(const std::stop_token& stop) {
             return;
         services->start();
         services_ = std::move(services);
+        // Every built-in part has bound what it answers; a plugin binds when it runs.
+        routes_.started();
 
         note_lifecycle("services ready");
         services_ready_.store(true, std::memory_order_release);
@@ -626,6 +628,8 @@ void Service::start() {
         catalogue_http_->start();
     }
 
+    // A failed startup never ends this: the process ends and is started again.
+    routes_.starting();
     note_lifecycle("start node");
     node_.start();
     accounts_.start();

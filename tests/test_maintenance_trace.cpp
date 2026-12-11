@@ -151,6 +151,7 @@ class TracedNode {
     TraceLog trace_;
     std::unique_ptr<Service> service_;
     Service::MaintenanceStageHook stage_hook_;
+    std::function<void(std::string_view, std::string_view)> trace_hook_;
     std::vector<std::pair<std::string, ObjectId>> watched_;
 
     // Whether a CONTROL object is a namespace tree node. A node carries its
@@ -232,6 +233,10 @@ class TracedNode {
     void stage_hook(Service::MaintenanceStageHook hook) {
         stage_hook_ = std::move(hook);
     }
+    // Called with each trace line, on the maintenance thread; set before start().
+    void trace_hook(std::function<void(std::string_view, std::string_view)> hook) {
+        trace_hook_ = std::move(hook);
+    }
     ManualMaintenanceClock& clock() {
         return *clock_;
     }
@@ -243,6 +248,8 @@ class TracedNode {
         instruments.clock = clock_;
         instruments.trace = [this](std::string_view kind, std::string_view detail) {
             trace_.add(kind, detail);
+            if (trace_hook_)
+                trace_hook_(kind, detail);
         };
         service_ = std::make_unique<Service>(config_, keys_, test_durability_window,
                                              NodeRuntime::StartupStageHook{}, stage_hook_,
@@ -637,6 +644,92 @@ MACHA_TEST("maintenance_trace", test_trace_peer_unreachable_and_back) {
     node.step("the pass after the peer returned");
     peer->stop();
     check_against_fixture("peer-unreachable", node.trace());
+}
+
+// DATA nothing refers to, held by a node whose grace is short: an object's age
+// is also its file's own, which the manual clock does not move.
+struct Unreferenced {
+    static constexpr auto grace = 750ms;
+    TracedNode& node;
+    std::vector<ObjectId> ids;
+
+    static void settings(Config& config) {
+        config.maintenance.garbage_grace = grace;
+        config.maintenance.no_progress_backoff = 500ms;
+    }
+    // Puts the objects, lets a sweep see them, and waits out their files' age.
+    Unreferenced(TracedNode& traced, size_t count) : node(traced) {
+        auto& service = node.service();
+        for (size_t index = 0; index < count; ++index) {
+            const auto bytes = pattern(64 * 1024, static_cast<uint8_t>(200 + index));
+            ids.push_back(object_id(bytes));
+            REQUIRE(service.store_node().data().put(ids.back(), bytes));
+        }
+        // A write wakes the pass, which sees them a quiet window later.
+        write_file(service.filesystem(), "/wakes-the-pass.bin", pattern(64 * 1024, 199));
+        for (int pass = 0; pass < 3; ++pass)
+            quiet_window();
+        for (size_t index = 0; index < count; ++index)
+            REQUIRE(held(index));
+        std::this_thread::sleep_for(grace * 2);
+    }
+    void quiet_window() {
+        node.advance_exactly(node.config().maintenance.foreground_quiet * 2);
+    }
+    bool held(size_t index) const {
+        return node.service().store_node().data().has(ids[index]);
+    }
+};
+
+// A node that knows of a generation it has not accepted deletes nothing,
+// however long the object has gone without a reference; once it has caught up
+// the sweep takes it.
+MACHA_TEST("maintenance_trace", test_a_node_that_is_behind_deletes_nothing) {
+    TestCluster cluster(ConfigProfile::isolated);
+    const auto port_a = free_port();
+    const auto port_b = free_port();
+    auto config_b = cluster.node_config("behind-b", port_b, {{"127.0.0.1", port_a}});
+    TracedNode::apply_trace_settings(config_b);
+    Unreferenced::settings(config_b);
+    TracedNode node(cluster.node_config("behind-a", port_a), cluster.keys());
+    Unreferenced::settings(node.config());
+    // The peer announces a generation it does not hold, which a node gives up
+    // once no node present has backed it for dead_after.
+    node.config().dead_after = 10min;
+    auto& service = node.start();
+    Service peer(config_b, cluster.keys(), test_durability_window);
+    peer.start();
+    REQUIRE(wait_until(
+        [&] {
+            return service.node().membership().all_known_reachable() &&
+                   service.node().membership().active().size() == 2;
+        },
+        10s));
+    Unreferenced objects(node, 1);
+
+    auto& server = service.metadata_server();
+    constexpr uint64_t ahead = 3;
+    peer.node().announce_metadata_generation(service.local_state().replica().generation() + ahead);
+    REQUIRE(wait_until(
+        [&] { return server.known_collection_generation() > server.collection_generation(); }, 5s));
+    for (int pass = 0; pass < 5; ++pass) {
+        node.advance_exactly(Unreferenced::grace * 2);
+        objects.quiet_window();
+    }
+    CHECK(server.known_collection_generation() > server.collection_generation());
+    CHECK(objects.held(0));
+
+    for (uint64_t index = 0; index <= ahead; ++index)
+        write_file(service.filesystem(), "/caught-up-" + std::to_string(index),
+                   pattern(4096, static_cast<uint8_t>(index)));
+    CHECK(wait_until(
+        [&] {
+            node.advance_exactly(Unreferenced::grace * 2);
+            objects.quiet_window();
+            return !objects.held(0);
+        },
+        20s));
+    peer.stop();
 }
 
 // A viewer arriving while a repair step runs makes the step yield. The pass

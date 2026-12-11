@@ -55,16 +55,49 @@ struct FsyncHold {
 inline FsyncHold fsync_hold;
 #endif
 
-// The catalogue's half of a maintenance inventory: the head, then the read.
+// The catalogue's half of a maintenance inventory at the node's own head.
 // With no installer behind these fixtures, the view is brought to the head
 // first, as the installer would have.
-inline CatalogueMaintenance maintenance_inventory(CatalogueManager& catalogue) {
-    const auto head = catalogue.maintenance_head();
+inline CatalogueMaintenance maintenance_inventory(CatalogueManager& catalogue,
+                                                  MetadataView& metadata) {
+    const auto view = metadata.local();
+    const CatalogueMaintenanceHead head{view.snapshot->catalogue_root,
+                                        metadata_catalogue_root_set(*view.snapshot), true};
     try {
         catalogue.follow_head();
     } catch (...) {
     }
     return catalogue.maintenance_objects(head);
+}
+
+// A head beside whatever follows `base`, by an author of its own: one more
+// file, `path`, like `file` but with `extent` its only one. Accepted at the
+// node with no claim made for the extent.
+inline MetadataRecord accept_sibling_head(Service& service, const MetadataRecord& base,
+                                          const std::string& path, FsEntry file,
+                                          const ObjectId& extent) {
+    const auto snapshot = decode_snapshot(base.payload);
+    REQUIRE(snapshot.namespace_root.has_value());
+    REQUIRE(!file.extents.empty());
+    file.extents.resize(1);
+    file.extents.front().id = extent;
+    const MetadataDot dot{random_node_id(), 1};
+    MetadataDelta delta;
+    delta.upsert_entries[path] = file;
+    stamp_entry_provenance(delta.upsert_entries[path], path, nullptr, dot);
+    auto nodes = ControlNamespaceNodeStore::for_commit(service.store_context());
+    auto next = snapshot;
+    next.namespace_root = apply_delta_to_namespace_tree(*snapshot.namespace_root, nodes, delta);
+    next.mutation_sequences[dot.author] = dot.sequence;
+    MetadataRecord branch;
+    branch.generation = base.generation + 1;
+    branch.previous = base.hash;
+    branch.payload = encode_snapshot_v14(next);
+    branch.hash = metadata_hash(branch.generation, branch.previous, branch.payload);
+    REQUIRE(service.local_state().replica().store_commit(branch));
+    REQUIRE(service.metadata_server().accept_commit(
+        MetadataAcceptance{branch.generation, branch.hash, 1, {service.node().node_id()}}));
+    return branch;
 }
 
 // One node store behind every record a test builds, so a record's root can be

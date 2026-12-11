@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "test_backend_support.hpp"
 
+#include "ledger/macha_reachability.hpp"
 #include "metadata/metadata.hpp"
 #include "metadata/namespace_control_store.hpp"
 #include "metadata/namespace_tree.hpp"
 #include "service/service.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <iostream>
 #include <mutex>
 #include <set>
 #include <string>
@@ -780,8 +783,9 @@ MACHA_HEAVY_TEST("namespace_service", test_the_control_collector_keeps_an_unclai
         s2.stop();
         s1.stop();
     }
-    // Started again so whatever the namespace is due is done, then every claim
-    // on both nodes is lost.
+    // Started again so whatever the namespace is due is done. Neither node may
+    // still owe the other a claim: the store would pay it after the wipe, and
+    // rightly, since these nodes are wanted. Then every claim on both is lost.
     {
         Service s1(c1, cluster.keys(), test_durability_window);
         Service s2(c2, cluster.keys(), test_durability_window);
@@ -789,6 +793,21 @@ MACHA_HEAVY_TEST("namespace_service", test_the_control_collector_keeps_an_unclai
         s2.start();
         REQUIRE(wait_metadata_writable(s1));
         REQUIRE(converged(s1, s2));
+        // The store tries its debts every 30 s when nothing wakes it sooner.
+        const auto waiting = std::chrono::steady_clock::now();
+        const auto settled = wait_until(
+            [&] {
+                return s1.store_node().store().control_owed_count() == 0 &&
+                       s2.store_node().store().control_owed_count() == 0;
+            },
+            60s);
+        std::cerr << "owed CONTROL claims: " << s1.store_node().store().control_owed_count()
+                  << " and " << s2.store_node().store().control_owed_count() << " after "
+                  << std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - waiting)
+                         .count()
+                  << " ms\n";
+        REQUIRE(settled);
         s2.stop();
         s1.stop();
     }
@@ -844,6 +863,147 @@ MACHA_HEAVY_TEST("namespace_service", test_the_control_collector_keeps_an_unclai
     }
     s2.stop();
     s1.stop();
+}
+
+// What the collector is told by a node whose heads change: a test's own
+// provider over the running services, beside the one the node registers.
+struct HeadsUnderCollection {
+    Service& service;
+    MachaReachability provider;
+
+    explicit HeadsUnderCollection(Service& s)
+        : service(s), provider(s.filesystem(), s.catalogue(), s.metadata_manager(),
+                               s.metadata_server(), s.store_context()) {}
+
+    // Protected as the collector sees it: by the namespace, or by a conflict
+    // not yet resolved.
+    bool holds(const ObjectId& extent) {
+        const auto objects = service.filesystem().maintenance_objects_cached();
+        return objects->referenced_extents.get(extent).has_value() ||
+               std::ranges::find(objects->conflict_live, extent) != objects->conflict_live.end();
+    }
+};
+
+void make_quiet(Config& config) {
+    config.catalogue.scanner.enabled = false;
+    config.ingest.enabled = false;
+    config.torrent.enabled = false;
+}
+
+// Two heads can stand at one generation. An inventory taken from the first is
+// none for the second, and the collector goes by the number alone.
+MACHA_TEST("namespace_service", test_a_head_at_the_same_generation_ends_an_inventory) {
+    TestCluster cluster;
+    auto config = cluster.node_config("sibling-inventory");
+    make_solo(config);
+    make_quiet(config);
+    Service service(config, cluster.keys(), test_durability_window);
+    service.start();
+    REQUIRE(wait_metadata_writable(service));
+    write_file(service, "/kept.bin", pattern(64 * 1024, 31));
+    const auto file = service.filesystem().getattr("/kept.bin");
+    HeadsUnderCollection heads(service);
+
+    const auto first_extent = object_id(pattern(64, 32));
+    const auto second_extent = object_id(pattern(64, 33));
+    auto& replica = service.local_state().replica();
+    const auto base = replica.committed();
+    const auto first = accept_sibling_head(service, base, "/first.bin", file, first_extent);
+    const auto before = heads.provider.inventory({});
+    CHECK(heads.holds(first_extent));
+    CHECK(!heads.holds(second_extent));
+    CHECK(before.generation == heads.provider.generation());
+
+    const auto second = accept_sibling_head(service, base, "/second.bin", file, second_extent);
+    REQUIRE(second.generation == first.generation);
+    // Whatever the node does next with its two heads, the first inventory is over.
+    CHECK(heads.provider.generation() != before.generation);
+    CHECK(heads.provider.known_generation() > before.generation);
+
+    // The second takes the first one's place: at once when the first is set
+    // aside, or in the merge of both if the node has made it by now.
+    (void)replica.set_aside(first.hash, 10'000);
+    CHECK(heads.holds(second_extent));
+    CHECK(heads.provider.inventory({}).generation > before.generation);
+    service.stop();
+}
+
+// A node that knows of a generation it has not accepted says so to the
+// collector, whose gates are then shut.
+MACHA_TEST("namespace_service", test_a_node_that_is_behind_is_behind_for_the_collector) {
+    TestCluster cluster;
+    const auto p1 = free_port();
+    const auto p2 = free_port();
+    auto c1 = cluster.node_config("behind-1", p1, {{"127.0.0.1", p2}});
+    auto c2 = cluster.node_config("behind-2", p2, {{"127.0.0.1", p1}});
+    for (auto* config : {&c1, &c2}) {
+        config->replication = 2;
+        config->write_copies = 1;
+        config->metadata_write_copies = 1;
+        make_quiet(*config);
+    }
+    Service s1(c1, cluster.keys(), test_durability_window);
+    Service s2(c2, cluster.keys(), test_durability_window);
+    s1.start();
+    s2.start();
+    REQUIRE(wait_metadata_writable(s1));
+    s1.filesystem().mkdir("/Films", 0755, getuid(), getgid());
+    HeadsUnderCollection heads(s1);
+    REQUIRE(wait_until(
+        [&] {
+            return s2.local_state().replica().committed().hash ==
+                       s1.local_state().replica().committed().hash &&
+                   heads.provider.known_generation() == heads.provider.generation();
+        },
+        10s));
+
+    s2.node().announce_metadata_generation(s1.local_state().replica().generation() + 5);
+    CHECK(wait_until(
+        [&] { return heads.provider.known_generation() > heads.provider.generation(); }, 5s));
+    const auto held = heads.provider.inventory({});
+    CHECK(heads.provider.known_generation() > held.generation);
+    CHECK(!held.complete);
+    s2.stop();
+    s1.stop();
+}
+
+// A busy library costs the collector one inventory a commit, never more, and
+// none while nothing is written.
+MACHA_TEST("namespace_service", test_steady_commits_cost_one_inventory_each) {
+    TestCluster cluster;
+    auto config = cluster.node_config("steady-inventory");
+    make_solo(config);
+    make_quiet(config);
+    Service service(config, cluster.keys(), test_durability_window);
+    service.start();
+    REQUIRE(wait_metadata_writable(service));
+    service.filesystem().mkdir("/Films", 0755, getuid(), getgid());
+    HeadsUnderCollection heads(service);
+    auto& replica = service.local_state().replica();
+
+    const auto first_number = heads.provider.generation();
+    const auto first_generation = replica.generation();
+    size_t inventories = 0;
+    auto held = service.filesystem().maintenance_objects_cached();
+    const int writes = 40;
+    for (int i = 0; i < writes; ++i) {
+        service.filesystem().mkdir("/Films/" + std::to_string(i), 0755, getuid(), getgid());
+        for (int pass = 0; pass < 3; ++pass) {
+            auto now = service.filesystem().maintenance_objects_cached();
+            if (now != held)
+                ++inventories;
+            held = std::move(now);
+        }
+    }
+    const auto commits = replica.generation() - first_generation;
+    const auto moves = heads.provider.generation() - first_number;
+    std::cerr << "commits " << commits << ", moves of the number " << moves << ", inventories "
+              << inventories << "\n";
+    CHECK(commits >= static_cast<uint64_t>(writes));
+    CHECK(moves == commits);
+    CHECK(inventories >= static_cast<size_t>(writes));
+    CHECK(inventories <= commits);
+    service.stop();
 }
 
 // A reconciliation's merge commit claims what it introduces before it is

@@ -19,7 +19,9 @@ namespace macha {
 // unbound before that part is destroyed. unbind() waits for calls in flight,
 // so no call reaches a destroyed part. A stopping node closes them before it
 // stops anything a handler reaches. A request whose type is unbound, or whose
-// handler throws, gets an error reply. Thread-safe; a handler runs under the
+// handler throws, gets an error reply: 501 for an unbound type, which stands, or
+// 503 node_starting between starting() and started(), when it may yet be bound.
+// Thread-safe; a handler runs under the
 // route lock and must not bind, unbind or close.
 class MessageRoutes {
   public:
@@ -35,6 +37,15 @@ class MessageRoutes {
         WriteLock lock(mutex_);
         handlers_.erase(type);
     }
+    // The node answers calls before its built-in parts are bound, until started().
+    void starting() {
+        WriteLock lock(mutex_);
+        starting_ = true;
+    }
+    void started() {
+        WriteLock lock(mutex_);
+        starting_ = false;
+    }
     // Refuses every request from here (503 node_stopping, which a peer asks
     // again later) and waits for calls in flight.
     void close() {
@@ -47,10 +58,13 @@ class MessageRoutes {
         if (closed_)
             return error_reply(503, "node_stopping", "this node is stopping");
         const auto found = handlers_.find(request.type);
-        if (found == handlers_.end() || !found->second)
+        if (found == handlers_.end() || !found->second) {
+            if (starting_)
+                return error_reply(503, "node_starting", "this node is still starting");
             return error_reply(501, "not_implemented",
                                std::string(message_type_name(request.type)) +
                                    " is not available on this node");
+        }
         try {
             return found->second(peer, frame_type, request);
         } catch (const std::exception& failure) {
@@ -62,6 +76,7 @@ class MessageRoutes {
     // Held shared across each handler call, which may do any I/O.
     mutable IoSharedMutex mutex_;
     std::map<MessageType, Handler> handlers_ MACHA_GUARDED_BY(mutex_);
+    bool starting_ MACHA_GUARDED_BY(mutex_){};
     bool closed_ MACHA_GUARDED_BY(mutex_){};
 };
 

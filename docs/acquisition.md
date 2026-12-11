@@ -134,6 +134,7 @@ The response is `202`, with the node that runs the job:
 | 400 | `bad_request` | | `path` is missing or empty; `node_id` is not 32 hex characters; ingest is disabled on the running node; the resolved path is outside its `ingest.source_roots`; the path does not exist there |
 | 409 | `placement_failed` | `node_not_member` | `node_id` is not an active member of the cluster |
 | 409 | `placement_failed` | `node_not_ingest_capable` | `node_id` cannot take a job pinned to it by another node |
+| 503 | `node_unreachable` | `node_starting` | `node_id` is a member that is still starting; try again after `Retry-After` seconds |
 | 503 | `node_unreachable` | | `node_id` is a member but could not be asked; try later |
 
 The `400`s share one code; only the message, the running node's own, tells them apart.

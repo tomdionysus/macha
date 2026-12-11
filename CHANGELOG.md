@@ -32,6 +32,19 @@
   now keeps its last accepted mutation in force across a change of author, and each commit tells the mount its own
   number. No stored format changes. The node still takes the new author id there and logs the warning `metadata author
   chain cannot be continued`; on a node running on its own store that warning now means no loss.
+- API: an import submitted for a node that is a member but still starting is refused `503 node_unreachable` with the
+  new reason `node_starting` and a `Retry-After` header: try again. It was refused `409 placement_failed`,
+  `node_not_ingest_capable`, as if the node could never take it. Between nodes, any request for a part that has not
+  started yet is answered `503 node_starting`, not `501 not_implemented`, until the node has started.
+- Fixed: a mount's file publication that failed could leave extent writes running after it had ended. At a stop, such a
+  write could reach a store already closed, and the service crashed. A publication given up now cancels the writes it
+  started and ends only once they have. No acknowledged data was at risk: the file is published again from the spool.
+- Fixed, in 0.97 and earlier as well: with `maintenance.collect_garbage` on, the collector could delete an object that a
+  wanted file still needed. The list of objects in use was dated by the metadata's generation, and two nodes that write
+  at the same time can each make a change with the same generation; the second then did not outdate the list. It took an
+  object named only by that second change, unreferenced here for longer than `maintenance.garbage_grace`, and whose claim
+  had not arrived; the loss was final if no other node held a copy. It has not been seen on a node. The list now carries
+  a number that moves whenever the set of accepted changes does, and is made again when it has.
 - Known limit, in 0.97 as well: a claim on an object, made for a write that was never accepted, stays for good if the
   node takes a new author id before its next accepted write. The object's space stays used; no wanted file is affected.
 - Known limit, in 0.97 as well: the collector removes at most 64 DATA objects at a time, and on an idle cluster starts

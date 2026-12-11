@@ -1097,6 +1097,7 @@ MACHA_FAST_TEST("storage_metadata",
     }
     CHECK(!threw_again);
 
+    const auto while_excluded = replica.heads_revision();
     // accepted_heads(), the hottest path, also stays quiet under repeated calls
     // and returns the reconstructable heads.
     for (int i = 0; i < 5; ++i) {
@@ -1114,6 +1115,15 @@ MACHA_FAST_TEST("storage_metadata",
     }
     // Not retried within the cooldown.
     CHECK(replica.unreconstructable_heads() == std::vector<Hash256>{head_a.hash});
+    CHECK(replica.heads_revision() == while_excluded);
+
+    // Repaired, the head is read again: the set to read has changed.
+    const auto whole = replica.full_history_record(head_a.hash);
+    REQUIRE(whole.has_value());
+    REQUIRE(replica.reanchor_history(*whole));
+    CHECK(replica.unreconstructable_heads().empty());
+    CHECK(replica.heads_revision() > while_excluded);
+    CHECK(replica.accepted_heads().size() == 4);
 }
 
 MACHA_FAST_TEST("storage_metadata",
@@ -1518,6 +1528,84 @@ MACHA_FAST_TEST("storage_metadata", test_a_journal_compaction_holds_no_reader_of
     CHECK(reopened.current().generation == 66);
     CHECK(reopened.current().hash == reopened.committed().hash);
 #endif
+}
+
+// The collector and the local view take an unchanged number to mean an
+// unchanged head set, whatever the generations say.
+MACHA_FAST_TEST("storage_metadata", test_the_heads_revision_moves_only_when_the_head_set_does) {
+    TempDir t;
+    auto keyfile = t.path() / "key";
+    write_key(keyfile);
+    const auto keys = load_cluster_keys(keyfile);
+    const auto path = t.path() / "heads-revision";
+
+    const auto genesis = genesis_metadata();
+    const auto high =
+        record_with_clock(genesis.generation + 4, genesis.hash, {{author(2), 1}}, {"/high"});
+    const auto sibling =
+        record_with_clock(high.generation, genesis.hash, {{author(1), 1}}, {"/sibling"});
+    const auto replacement =
+        record_with_clock(high.generation, genesis.hash, {{author(1), 2}}, {"/replacement"});
+    const auto merged = record_with_clock(high.generation + 1, genesis.hash,
+                                          {{author(1), 2}, {author(2), 1}}, {"/merged"});
+
+    TestReplica replica(path, keys.storage);
+    auto last = replica.heads_revision();
+    const auto moved = [&] {
+        const auto now = replica.heads_revision();
+        const bool up = now > last;
+        last = now;
+        return up;
+    };
+    for (const auto* record : {&high, &sibling, &replacement, &merged})
+        REQUIRE(replica.import_history(rootless_entry(*record)));
+    // History alone is no head.
+    CHECK(!moved());
+
+    REQUIRE(replica.accept_commit(accepted_by_two(high)));
+    CHECK(moved());
+
+    // A second head at the generation of the first.
+    REQUIRE(replica.accept_commit(accepted_by_two(sibling)));
+    CHECK(replica.generation() == high.generation);
+    CHECK(moved());
+
+    // The same head again, the same head with one more witness, and reads.
+    REQUIRE(replica.accept_commit(accepted_by_two(sibling)));
+    CHECK(!moved());
+    auto witnessed = accepted_by_two(sibling);
+    witnessed.replicas.push_back(author(9));
+    REQUIRE(replica.accept_commit(witnessed));
+    CHECK(!moved());
+    CHECK(replica.accepted_heads().size() == 2);
+    CHECK(replica.usable_heads().size() == 2);
+    CHECK(!moved());
+
+    // One head replaced by its successor while the highest generation stands.
+    REQUIRE(replica.accept_commit(accepted_by_two(replacement)));
+    CHECK(hashes_of(replica.accepted_heads()) == hashes_of({high, replacement}));
+    CHECK(replica.generation() == high.generation);
+    CHECK(moved());
+    // The head it replaced, offered again, is no news.
+    REQUIRE(replica.accept_commit(accepted_by_two(sibling)));
+    CHECK(!moved());
+
+    // A head set aside, then once more, then taken up again.
+    REQUIRE(replica.set_aside(high.hash, 10'000));
+    CHECK(moved());
+    (void)replica.set_aside(high.hash, 10'001);
+    CHECK(!moved());
+    CHECK(replica.expire_set_aside(10'002, 1000ms) == 0);
+    CHECK(!moved());
+    replica.clear_set_aside();
+    CHECK(moved());
+    replica.clear_set_aside();
+    CHECK(!moved());
+
+    // Merged away.
+    REQUIRE(replica.accept_commit(accepted_by_two(merged)));
+    CHECK(hashes_of(replica.accepted_heads()) == std::vector<Hash256>{merged.hash});
+    CHECK(moved());
 }
 
 MACHA_FAST_TEST("storage_metadata", test_a_head_set_aside_for_the_horizon_is_dropped) {

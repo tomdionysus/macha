@@ -2770,8 +2770,8 @@ void MetadataReplica::load_history() {
 }
 
 void MetadataReplica::load_heads() {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     accepted_heads_.clear();
+    note_heads_locked();
     if (!std::filesystem::exists(heads_p_))
         return;
     try {
@@ -2814,6 +2814,7 @@ void MetadataReplica::load_heads() {
                 throw std::runtime_error("accepted metadata head policy does not match commit");
             accepted_heads_.emplace(value.hash, std::move(value));
         }
+        note_heads_locked();
         if (prune_accepted_heads_locked())
             persist_heads_locked();
     } catch (const std::exception& error) {
@@ -2846,7 +2847,6 @@ void MetadataReplica::persist_heads_locked() {
 }
 
 bool MetadataReplica::prune_accepted_heads_locked() {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     bool changed = false;
     for (auto it = accepted_heads_.begin(); it != accepted_heads_.end();) {
         bool ancestor = false;
@@ -2860,6 +2860,7 @@ bool MetadataReplica::prune_accepted_heads_locked() {
         }
         if (ancestor) {
             it = accepted_heads_.erase(it);
+            note_heads_locked();
             changed = true;
         } else {
             ++it;
@@ -2901,7 +2902,6 @@ bool MetadataReplica::accepted_head_is_ancestor_locked(const Hash256& ancestor,
 }
 
 void MetadataReplica::adopt_committed_head_locked() {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     ensure_history_root(committed_);
     const auto genesis = genesis_metadata();
     if (committed_.hash == genesis.hash) {
@@ -2909,11 +2909,14 @@ void MetadataReplica::adopt_committed_head_locked() {
         // accepted head; it stays local, non-authoritative material. A founder
         // holds it until its first commit, or any accepted head subsumes it.
         if (!accept_pristine_genesis_authority_) {
-            if (accepted_heads_.erase(genesis.hash))
+            if (accepted_heads_.erase(genesis.hash)) {
+                note_heads_locked();
                 persist_heads_locked();
+            }
         } else if (accepted_heads_.empty()) {
             accepted_heads_.emplace(genesis.hash,
                                     MetadataAcceptance{genesis.generation, genesis.hash, 0, {}});
+            note_heads_locked();
             persist_heads_locked();
         }
         return;
@@ -2947,7 +2950,6 @@ bool MetadataReplica::acceptance_matches_record_policy_locked(
 }
 
 bool MetadataReplica::refresh_materialized_head_in_memory_locked() {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     if (accepted_heads_.empty())
         return false;
     // Cooldown bounds how often a broken head re-throws; this runs on every
@@ -2962,6 +2964,7 @@ bool MetadataReplica::refresh_materialized_head_in_memory_locked() {
     if (set_aside_.size() >= accepted_heads_.size())
         set_aside_.clear();
     note_set_aside_locked();
+    note_heads_locked();
     std::optional<MetadataRecord> selected;
     for (const auto& [hash, _] : accepted_heads_) {
         if (set_aside_.contains(hash))
@@ -2976,7 +2979,8 @@ bool MetadataReplica::refresh_materialized_head_in_memory_locked() {
             throw std::runtime_error("accepted metadata head cannot be reconstructed hash=" +
                                      hex(hash.bytes) + " reason=" + reason);
         }
-        unreconstructable_head_retry_at_.erase(hash);
+        if (unreconstructable_head_retry_at_.erase(hash))
+            note_heads_locked();
         if (!selected || record->generation > selected->generation ||
             (record->generation == selected->generation && record->hash > selected->hash))
             selected = std::move(record);
@@ -2991,6 +2995,18 @@ bool MetadataReplica::refresh_materialized_head_in_memory_locked() {
     pending_history_.reset();
     pending_recovered_ = false;
     return true;
+}
+
+void MetadataReplica::note_heads_locked() const {
+    std::vector<HeadState> heads;
+    heads.reserve(accepted_heads_.size());
+    for (const auto& [hash, _] : accepted_heads_)
+        heads.push_back(
+            {hash, set_aside_.contains(hash), unreconstructable_head_retry_at_.contains(hash)});
+    if (heads == noted_heads_)
+        return;
+    noted_heads_ = std::move(heads);
+    heads_revision_.fetch_add(1, std::memory_order_release);
 }
 
 void MetadataReplica::note_set_aside_locked() {
@@ -3036,13 +3052,13 @@ void MetadataReplica::persist_set_aside_since_locked() {
 }
 
 bool MetadataReplica::set_aside(const Hash256& hash, uint64_t now_unix_ms) {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     Lock durable(durable_mutation_m_);
     Lock lock(m_);
     const auto found = accepted_heads_.find(hash);
     if (found == accepted_heads_.end() || set_aside_.size() + 1 >= accepted_heads_.size())
         return false;
     set_aside_.emplace(hash, found->second.generation);
+    note_heads_locked();
     load_set_aside_since_locked();
     if (set_aside_since_.try_emplace(hash, now_unix_ms).second)
         persist_set_aside_since_locked();
@@ -3054,7 +3070,6 @@ bool MetadataReplica::set_aside(const Hash256& hash, uint64_t now_unix_ms) {
 }
 
 size_t MetadataReplica::expire_set_aside(uint64_t now_unix_ms, std::chrono::milliseconds horizon) {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     Lock durable(durable_mutation_m_);
     Lock lock(m_);
     load_set_aside_since_locked();
@@ -3070,6 +3085,7 @@ size_t MetadataReplica::expire_set_aside(uint64_t now_unix_ms, std::chrono::mill
         if (expired) {
             accepted_heads_.erase(it->first);
             set_aside_.erase(it->first);
+            note_heads_locked();
             ++dropped;
         }
         if (expired || !held) {
@@ -3093,12 +3109,12 @@ size_t MetadataReplica::expire_set_aside(uint64_t now_unix_ms, std::chrono::mill
 }
 
 void MetadataReplica::clear_set_aside() {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     Lock durable(durable_mutation_m_);
     Lock lock(m_);
     if (set_aside_.empty())
         return;
     set_aside_.clear();
+    note_heads_locked();
     const auto pending_checkpoint = refresh_materialized_head_deferred_locked();
     lock.unlock();
     if (pending_checkpoint)
@@ -3500,9 +3516,9 @@ std::vector<Hash256> MetadataReplica::unreconstructable_heads() const {
 std::string MetadataReplica::flag_unreconstructable_locked(const Hash256& hash,
                                                            Clock::time_point now,
                                                            std::string_view context) const {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     const bool first_failure = !unreconstructable_head_retry_at_.contains(hash);
     unreconstructable_head_retry_at_[hash] = now + unreconstructable_retry_cooldown;
+    note_heads_locked();
     const auto reason = diagnose_unreconstructable_locked(hash);
     if (first_failure) {
         uint64_t generation = 0;
@@ -3564,7 +3580,6 @@ std::string MetadataReplica::diagnose_unreconstructable_locked(const Hash256& ta
 }
 
 bool MetadataReplica::reanchor_history(const MetadataHistoryEntry& entry_value) {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     if (entry_value.body != MetadataHistoryEntry::Body::full || !entry_value.generation ||
         entry_value.hash == Hash256{} || entry_value.merge_parents.size() > 64)
         return false;
@@ -3596,6 +3611,7 @@ bool MetadataReplica::reanchor_history(const MetadataHistoryEntry& entry_value) 
             if (materialized_locked(entry.hash)) {
                 // Already reconstructible: just lift the exclusion.
                 unreconstructable_head_retry_at_.erase(entry.hash);
+                note_heads_locked();
                 return true;
             }
         }
@@ -3614,6 +3630,7 @@ bool MetadataReplica::reanchor_history(const MetadataHistoryEntry& entry_value) 
     materialized_history_.erase(entry.hash);
     auto value = cache_materialization_locked(record, snapshot);
     unreconstructable_head_retry_at_.erase(entry.hash);
+    note_heads_locked();
 
     if (auto head = accepted_heads_.find(entry.hash); head != accepted_heads_.end()) {
         // Verify against the record just cached, not a fresh reconstruction.
@@ -3624,6 +3641,7 @@ bool MetadataReplica::reanchor_history(const MetadataHistoryEntry& entry_value) 
                        hex(entry.hash.bytes) +
                        " generation=" + std::to_string(head->second.generation));
             accepted_heads_.erase(head);
+            note_heads_locked();
             persist_heads_locked();
         }
     }
@@ -3837,7 +3855,6 @@ bool certificate_adds_nothing(const MetadataAcceptance& held, const MetadataAcce
 } // namespace
 
 bool MetadataReplica::accept_commit(const MetadataAcceptance& input, bool* heads_changed) {
-    const HeadsRevisionBump heads_bump(heads_revision_);
     if (heads_changed)
         *heads_changed = false;
     MetadataAcceptance value = input;
@@ -3896,6 +3913,7 @@ bool MetadataReplica::accept_commit(const MetadataAcceptance& input, bool* heads
         }
         if (incoming_is_ancestor) {
             if (accepted_heads_.erase(value.hash)) {
+                note_heads_locked();
                 if (heads_changed)
                     *heads_changed = true;
                 persist_heads_locked();
@@ -3905,21 +3923,22 @@ bool MetadataReplica::accept_commit(const MetadataAcceptance& input, bool* heads
                 }
             }
         } else {
-            for (auto it = accepted_heads_.begin(); it != accepted_heads_.end();) {
-                if (it->first != value.hash &&
-                    accepted_head_is_ancestor_locked(it->first, value.hash)) {
-                    it = accepted_heads_.erase(it);
-                    changed = true;
-                } else {
-                    ++it;
-                }
-            }
+            // Asking which heads this one replaces may read and throw, so it is
+            // done before the set changes; the set then changes once.
+            std::vector<Hash256> replaced;
+            for (const auto& [head, _] : accepted_heads_)
+                if (head != value.hash && accepted_head_is_ancestor_locked(head, value.hash))
+                    replaced.push_back(head);
 
             auto found = accepted_heads_.find(value.hash);
-            if (found == accepted_heads_.end()) {
-                accepted_heads_.emplace(value.hash, value);
-                changed = true;
-            } else {
+            const bool added = found == accepted_heads_.end();
+            if (added)
+                found = accepted_heads_.emplace(value.hash, value).first;
+            for (const auto& head : replaced)
+                accepted_heads_.erase(head);
+            note_heads_locked();
+            changed = added || !replaced.empty();
+            if (!added) {
                 auto merged = found->second;
                 if (!merged.required && value.required) {
                     merged = value;
@@ -3991,7 +4010,8 @@ std::vector<MetadataRecord> MetadataReplica::accepted_heads() const {
             (void)flag_unreconstructable_locked(hash, now, "accepted head enumeration");
             continue;
         }
-        unreconstructable_head_retry_at_.erase(hash);
+        if (unreconstructable_head_retry_at_.erase(hash))
+            note_heads_locked();
         out.push_back(value->record);
     }
     return out;
