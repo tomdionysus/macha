@@ -81,6 +81,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
     claims and the grace protect its objects. It is so today.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
+- **Pushes to the forge are held** (the coordinator, 2026-12-11, from 13:18Z, until it says so): push to GitHub only, then
+  bring the forge level. Both were level at `224b642c` (this branch) and `89d7203e` (`feature/stack-0.14`).
 - **Signed `char` in Dannan 0.9.0 to 0.14.2** (the coordinator, 2026-12-11; `caspaxos.cpp` 902): where `char` is signed (x86-64,
   any Mac), a slot moved between replica sets commits names with a byte of 0x80 or more as absent. arm64 Linux is not affected.
   - Asked, by reading, after the mends: can our names hold such bytes; does anything of ours run as a node on x86-64 or a Mac;
