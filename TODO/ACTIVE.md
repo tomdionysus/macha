@@ -21,7 +21,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
    2. **Running: fuzz** on build-2 (claim `fuzz`, one core, `J=1`, `logs/fuzz.log`, then 600 s for each target).
-      **Queued: package** with lintian, two cores on any of the three (claim `main`, `logs/package.log`). The sources at
+      **Running: package** with lintian, at `42364814` on build-2 (its own claim of two cores, `logs/package.log`). The sources at
       `42364814` are `macha-42364814.bundle` on build-1 and build-2 (move it to `macha.bundle` first; on build-2 only
       once fuzz ends) and `macha.bundle` on build-5. Every long job is watched with
       `build/gate-098/watch.sh`, which also ends when its claim is gone: a job without a claim is stopped at once, and
@@ -72,6 +72,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    `../macha-fsync`, green on build-5); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
    the config reader on `feature/stack-config` (its uncommitted 0.6.1 repin edits are superseded by 0.98.0's and
    are held untouched); `ci/stack-packages` is taken up by item 0.3.
+
+**apt serves the amd64 packages of Dagda 0.8.2, Dannan 0.14.1 and dannan-libtorrent 2.0.11-1** (checked 2026-12-11 00:40Z),
+so nothing outside Macha holds its amd64 run. dannan-libtorrent's published `LLMS.yaml` still says arm64 only: add amd64
+in three places (requirements, both packages) once the maintainer approves another push to its `develop`.
 
 **amd64 packages** (the maintainer, 2026-12-10: every package, every version, on GitHub's runners). Macha's are 0.97.0,
 0.97.1 and 0.97.2 (Debian's libtorrent, so nothing is needed first), then 0.98.0 (needs amd64 of Dagda 0.8.2 and
