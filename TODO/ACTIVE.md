@@ -44,10 +44,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded. **State
       2026-12-11 08:25Z, all at `1ec7d6c5`:** passed are install, checkout, format, SPDX, release build and tests (605 +
-      32 + 21), clang-tidy, coverage, and CodeQL's build; the counts are in COMPLETED.md. **Running, each under a claim
-      `hosted`, its watcher releasing it:** `ci-asan` on build-3 (to 10:39Z) and `deb` (the 0.97.2 tag; builds, tests and
-      lints, uploads nothing) on build-2 (to 09:45Z). Logs `logs/hosted-<name>.log`. To run one again:
-      `hosted/run.sh <name>` on the Pi, then `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>"`.
+      32 + 21), clang-tidy, coverage, and CodeQL's build; the counts are in COMPLETED.md. **Running:** `ci-asan` on build-3
+      (claim `hosted` to 10:39Z, its watcher releases it). **Queued:** `deb` (the 0.97.2 tag; builds, tests and lints,
+      uploads nothing), claim `hosted-deb`, about 45 minutes: its first run yielded build-2 at 08:49Z after the build and the
+      first 605 cases had passed; left are the other two test binaries, the version check and lintian. Logs `logs/hosted-<name>.log`. To run one again:
+      `hosted/run.sh <name>` on the Pi, then `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>" [claim]`.
       When both have passed, the rehearsal is done; only CodeQL's analysis is first tried on GitHub.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
