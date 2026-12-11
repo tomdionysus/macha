@@ -84,9 +84,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 - **Signed `char` in Dannan 0.9.0 to 0.14.2** (the coordinator, 2026-12-11; `caspaxos.cpp` 902): where `char` is signed (x86-64,
   any Mac), a slot moved between replica sets commits names with a byte of 0x80 or more as absent. arm64 Linux is not affected.
   - Asked, by reading, after the mends: can our names hold such bytes; does anything of ours run as a node on x86-64 or a Mac;
-    the same mistake in our own code (in progress, `src/`).
+    the same mistake in our own code. Answered to the coordinator 2026-12-11.
   - Found: neither Macha's `src/` nor Dagda (checked at `21b07b62`, not at 0.8.5's tag) names Dannan's agreement. Every node on
-    record is an arm64 Pi. Still to read: what Dannan's own `node.cpp` does with it.
+    record is an arm64 Pi (from records, not looked at). Dannan's `node.cpp` builds an `Agreement` in every node, ours with no
+    genesis set and nobody proposing, so no name of ours is in it. Dagda is to confirm 0.8.5. The same mistake was not found in
+    `src/`; `tests/` and `tools/` were not searched.
   - No amd64 package is built or staged until Dannan's mend, so the Intel packages wait. No such node adds, replaces or removes
     a member. arm64 and 0.98.0 go on as planned.
   - Owed to the gate from now on: one run with `-fsigned-char` on a Pi, or a hosted x86-64 job whose failures are read.
