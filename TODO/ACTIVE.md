@@ -18,8 +18,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   **40 of 40**. With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
 - **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `beside.sh` (logs `/home/maintainer/gate-098/logs/beside.*`):
   `test_an_abandoned_writer_cancels_no_other_publication` x10, then case 2's new setup x45, with the five longest waits.
-  Case 2 at 13:22Z: 8 whole runs of 8 passed, longest wait 10 ms. The first case's ten results are not read yet.
-  Then the sibling head's red tests under the same claim; release it after the last whole run.
+  The first case: 10 of 10 passed. Case 2 is still running (13:27Z: no failure, longest wait read so far 10 ms).
+  Beside it under the same claim, `heads-green.sh`: the mended tree built for the first time, in a private copy
+  (`/home/maintainer/gate-098/heads-green`), then the concerned cases (logs `heads-green.*`). Release the claim after the last
+  whole run.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
   published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
@@ -67,14 +69,15 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - `maintenance_objects_cached` reads S, then `local()` (`converged()` caches by generation alone), and is used again only at the
     same S. The catalogue's half takes its root from the same index; `maintenance_head()` is gone.
   - Both of Dagda's gates want a sole head, so several heads keep them shut; S moves when the set shrinks to one.
-  - Next: the red tests on the old source (`build/gate-098/red-tests/`, `tests/` only), then green on the mended tree, then the
-    three suites. The red run goes on build-5 now (`heads-red.sh`, logs `heads-red.*`; a private copy of the old tree). Still to
-    write: a sibling accepted during a sweep, driven through the collector (0.8.5 only), and "a node that is behind deletes
-    nothing" through the collector. Design: both in `tests/test_maintenance_trace.cpp` on `TracedNode`'s manual clock, with a
-    hook on its trace: the `gate.data` line with "open" is emitted after `known_generation()` is read and before the deletes
-    (Dagda's `collector.cpp` 215-249), so the sibling is accepted there, once the unreferenced object has passed the grace
-    (the object's age is also its file's own time, off the manual clock). `accept_branch` of `HeadsUnderCollection`
-    (`tests/test_namespace_service.cpp` 880) moves to `tests/test_support.hpp` for both files. To count: the reconciler clears and sets heads aside again when the
+  - Red on the old source (2026-12-11, build-5): a sibling at the same generation leaves the inventory standing and unprotected;
+    the old number moves when the same head is accepted again. Green there, as they guard what exists: a node that is behind,
+    and the steady writes (40 commits, 40 moves, 40 inventories: one each, no restart without end).
+  - Written, not yet compiled: `test_a_node_that_is_behind_deletes_nothing` (`tests/test_maintenance_trace.cpp`, through the
+    collector), and `test_a_head_accepted_during_a_sweep_keeps_what_it_names`, which can be green only on Dagda 0.8.5, since
+    0.8.2 does not ask again between deletes. That one is kept out of the release tree until the repin, in
+    `build/gate-098/mid-sweep-case.cpp` (local); run on 0.8.2 once to see it red. `accept_sibling_head` is in
+    `tests/test_support.hpp`.
+  - Next: green on the mended tree, then the three suites, then the report to the coordinator. To count: the reconciler clears and sets heads aside again when the
     membership moves (`metadata_manager.cpp` 992, 1037), which moves S twice each time.
   - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
     claims and the grace protect its objects. It is so today.
