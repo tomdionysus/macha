@@ -82,8 +82,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? Being written: `tools/upgrade-test.py` in
-      `../macha-stack`, kept in the tree for every release, named in `docs/` and `LLMS.yaml`. One core on a build Pi
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? Written, not yet run or committed: `tools/upgrade-test.py` in
+      `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. One core on a build Pi
       under its own claim (`upgrade`; none was free at 00:55Z), run once the package step has made the 0.98.0 deb.
       - Three `debian:trixie` containers (`--device /dev/fuse`, `SYS_ADMIN`), replicas 3, each one's state on a Docker
         volume, the released `macha` 0.97.2 and `dannan-tools` 0.12.4 from apt, the new libraries installed beside.
@@ -97,8 +97,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       - It also settles whether dannan-tools 0.14.1 reads custody made by 0.12.4 (`dannan-custody show`).
       - Found by reading, for (6): Dagda 0.5.0 has no owed-copies journal (it came in 0.6.0), so 0.97.2 should ignore
         the debts, not refuse them as the CHANGELOG's 0.98.0 downgrade line says. Correct that line to what the test
-        shows, with the cost (owed copies are not pursued until the node is on 0.8 again). Sent to Dagda: a paid debt's
-        frames stay in the journal until compaction past 1024, so a count of 0 does not prove 0.6 or 0.7 can open it.
+        shows, with the cost (owed copies are not pursued until the node is on 0.8 again). Dagda confirmed
+        by reading that a paid debt's frames stay in the journal and 0.7.0 refuses them, whatever the count; 0.8.5
+        rewrites the journal when the last such debt is paid and at open. So the CHANGELOG gives no
+        `control_owed_count` rule for 0.97.2 unless the test shows it matters.
+      - Open, with the coordinator: whether 0.98.0 goes out on Dagda 0.8.2 or 0.8.5. It asks once Dagda's reading of
+        0.5.0 to 0.8.2 is in. Change nothing before that; the gate and this test go on with 0.8.2.
       - A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
       - Macha shows `control_owed_count` nowhere. Only if Dagda keeps that number in a rollback step, show it beside
         repair in Status; not for 0.98.0 if 0.97.2 does not depend on it.
