@@ -263,7 +263,9 @@ Its files and history were checked first and four private names folded out; the 
     process and systemd starts it again, so it goes on answering `node_starting`.
   - Design (2026-12-11): `MessageRoutes` gets `starting()`, called in `Service::start` before the node listens, and
     `started()`; without them an unbound type is 501, as stand-ins and tests expect. `submit_ingest` gets an outcome
-    `starting`, and the API answers HTTP `503 node_starting` with `Retry-After`, apart from `node_unreachable`.
+    `starting`, and the API answers HTTP `503 node_unreachable` with the new reason `node_starting` and `Retry-After`.
+    Not a new code: core 0.24.0 (`endpointFailure.ts:264`) charges a 503 to the node that answered, unless its code is
+    `node_unreachable`, and would put a healthy node on cooldown. The web client already words that code as "try again".
   - Read: the job action, the torrent action and the torrent intent already turn any error reply into `503
     node_unreachable`; the torrent job list took the 501 as "no torrent plugin" until its next poll, and with the 503
     keeps what it last knew. No other caller in `src/` looks at the refusal's code.
