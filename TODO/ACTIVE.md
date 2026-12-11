@@ -44,10 +44,13 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
   runs". Red on 0.8.2 as expected (build-5, once), since 0.8.2 does not ask again between deletes; it is not passed yet.
 - **Text for 0.98.0: written** beside the rule (four known limits in `CHANGELOG.md`, the rule in `docs/operations.md`, `metadata.md`,
   `storage.md`, `garbage_grace_ms` in `configuration.md`, `node_starting` in `api.md`, `LLMS.yaml`). The writer test's comment names its rule.
-- **A condition of the live install** (the coordinator; nothing on the live nodes now): before each stop write down the node's accepted
-  head and its clock; after the start the head in use must cover them before any write is let in; unreadable head: stop the node,
-  write nothing. Find which existing command or log line shows them and whether writes can be kept out until then; tell the
-  coordinator and put it in `docs/packaging.md`.
+- **A condition of the live install** (coordinator, 2026-12-11; case 3): before each stop the node's accepted head and clock are
+  written down, and the head in use afterwards must cover them before any write; if the head is unreadable, the node stays
+  stopped and nothing is written. Written into `docs/packaging.md`, "Upgrading a node", steps 3 and 4: `macha-metadata-dump`
+  on the stopped node, before `apt install` (the package starts an enabled service by itself), must give one head that
+  reads back, no older than the `generation` the running node showed. The head's hash covers the clock. After the start only
+  `generation` can be read, and no setting keeps writes out. **The commands have not been run:** the upgrade test must run
+  them on 0.97.2 and on 0.98.0, with one damaged newest record that the check must catch.
 - **`node_starting` in the clients**: reported to the coordinator on 2026-12-11 (safe for one retry, header already exposed). Macha looks
   after none of the clients, so it has no client plan to write it into; the coordinator takes the five to Tom. Not a condition.
 
