@@ -68,12 +68,20 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     same S. The catalogue's half takes its root from the same index; `maintenance_head()` is gone.
   - Both of Dagda's gates want a sole head, so several heads keep them shut; S moves when the set shrinks to one.
   - Next: the red tests on the old source (`build/gate-098/red-tests/`, `tests/` only), then green on the mended tree, then the
-    three suites. Still to write: a sibling accepted during a sweep, driven through the collector (0.8.5 only), and "a node
-    that is behind deletes nothing" through the collector. To count: the reconciler clears and sets heads aside again when the
+    three suites. The red run goes on build-5 now (`heads-red.sh`, logs `heads-red.*`; a private copy of the old tree). Still to
+    write: a sibling accepted during a sweep, driven through the collector (0.8.5 only), and "a node that is behind deletes
+    nothing" through the collector. Design: both in `tests/test_maintenance_trace.cpp` on `TracedNode`'s manual clock, with a
+    hook on its trace: the `gate.data` line with "open" is emitted after `known_generation()` is read and before the deletes
+    (Dagda's `collector.cpp` 215-249), so the sibling is accepted there, once the unreferenced object has passed the grace
+    (the object's age is also its file's own time, off the manual clock). `accept_branch` of `HeadsUnderCollection`
+    (`tests/test_namespace_service.cpp` 880) moves to `tests/test_support.hpp` for both files. To count: the reconciler clears and sets heads aside again when the
     membership moves (`metadata_manager.cpp` 992, 1037), which moves S twice each time.
   - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
     claims and the grace protect its objects. It is so today.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
+- **After the three mends, by reading** (the coordinator, 2026-12-11): can Macha's own generation announcement reach a listener
+  before the state it names can be read, and does anything put that right if nothing more is written? Report before changing
+  anything; it enters 0.98.0 only if it can lose data.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
 - c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log and the refused-store
@@ -594,6 +602,9 @@ Its files and history were checked first and four private names folded out; the 
 - Mirror macha and dannan-libtorrent to the forge with every push, all branches and tags, no force, no
   `--mirror` (the maintainer): a copy off GitHub.
 - No GitHub purge of the commits the 2026-12-06 rewrite replaced (the maintainer): they go when GitHub collects them.
+- Macha meets neither of Dagda's two head-space faults of 0.8.2 to 0.8.5 (upkeep past 256 records or 64 MiB forgets older
+  heads; a notice comes before `current()` shows its head), as it opens no head space (2026-12-11, read; the coordinator
+  accepts). When the metadata moves onto Dagda's heads: start again at the new head, and read at the head a notice names.
 - **No Dagda register space (Heads) is opened beside Macha's owner before Dagda 0.8.6** (the coordinator, 2026-12-11,
   from Dagda by reading). Macha's media is claimed under the node's id: on 0.8.1 to 0.8.4 an open register space can
   lead the collector to delete claimed DATA; on 0.8.5 it keeps everything claimed under that id, so deleted media never
