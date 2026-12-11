@@ -43,7 +43,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded. Queued 2026-12-11 for two cores (claim name
-      `hosted`); refresh `macha.bundle` and the steps from the branch's head before it runs.
+      `hosted`, build-1 reserved at 04:35Z): **the author red test uses them first**
+      (`build/gate-098/author-red.sh`), then this; refresh `macha.bundle` and the steps from the branch's head before it runs.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
@@ -251,6 +252,12 @@ Its files and history were checked first and four private names folded out; the 
     restored node needs it); can a claim labelled without it be released wrongly, or never.
   - *Design so far:* the commit hands its own number to the publication, and the latest accepted number is kept apart from
     the current author, so a change of author erases neither; the check itself stays as it is for writes.
+    The merge's claim number skips only the comparison with the accepted number, not the `author-chain-broken` marker.
+  - *Claims, by reading* (`reserve_mutation_dot`; Dagda `retention.cpp:152`): a claim is released when the sole head's
+    clock reaches its author's number. Without the check the merge labels its claim as any merge holding the node's own
+    head does today: the number is above all reserved and all in the merged clock, so it is not released early. It could
+    be kept for ever in one case: the author changes before its next accepted write, so its clock never gets there (space
+    kept, nothing lost). Any change of author leaves such claims today too.
 - Done at `1ec7d6c5` on `feature/stack-0.14`, **not run yet** (they run with the 0.8.5 gate): the install document asks for
   no writes on any node until every node is upgraded and the nodes agree on one head, and says how that is read (same
   `generation`, `head_holders` = `head_holders_present` = the number of nodes, `heads_set_aside` 0, twice); both container
