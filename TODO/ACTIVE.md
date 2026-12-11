@@ -18,6 +18,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   **40 of 40**. With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
 - **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `beside.sh` (logs `/home/maintainer/gate-098/logs/beside.*`):
   `test_an_abandoned_writer_cancels_no_other_publication` x10, then case 2's new setup x45, with the five longest waits.
+  The first ended 10 of 10 files written (results not read yet); case 2's first three waited 0 ms.
   Then the sibling head's red tests under the same claim; release it after the last whole run.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
@@ -60,19 +61,31 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   peer's head at our generation or lower that we have heard of and not accepted; claims and the grace protect there.
   Design (settled against the code 2026-12-11; being written). **S replaces `heads_revision_`**, which has one reader
   (`MetadataManager::local()`) and the fault that it moves after `m_` is released and on calls that change nothing:
-  - S moves under `m_`, in one function that compares, for each accepted head, its hash, whether it is set aside and whether it
-    is flagged unreconstructable, with what it last saw. The flag counts because a repaired head opens the sole-head gate again:
-    an inventory taken without it must not pass then. Called at the start of `persist_heads_locked` (before a write that can
-    throw), at the end of `load_heads`, where a head is set aside, dropped or cleared, and where the flag is set or lifted. A
-    certificate that only gains witnesses, or a retry that fails again, moves nothing.
+  - S moves under `m_`, in one function (`note_heads_locked`) that compares, for each accepted head, its hash, whether it is set
+    aside and whether it is flagged unreconstructable, with what it last saw. The flag counts because a repaired head opens the
+    sole-head gate again: an inventory taken without it must not pass then. It is called **beside every change of those three
+    maps, not once in `persist_heads_locked`**, since a read or a write that throws between them would leave the number behind.
+    Sites in `metadata.cpp`: `load_heads` (end), `prune_accepted_heads_locked`, `adopt_committed_head_locked` (both),
+    `refresh_materialized_head_in_memory_locked` (after `note_set_aside_locked`, after the flag's erase), `set_aside` (after the
+    emplace), `expire_set_aside`, `clear_set_aside`, `flag_unreconstructable_locked`, `reanchor_history` (two flag erases, the
+    certificate's erase), `accept_commit` (ancestor's erase, the loop's erase, the emplace), `accepted_heads()` (flag's erase).
+    A certificate that only gains witnesses, or a retry that fails again, moves nothing.
   - `generation()` is S; `known_generation()` is S, or S + 1 while `MetadataServer::remote_generation()` is above the replica's.
     "Behind" is read before S, so an acceptance between the two cannot give the old number.
   - The filesystem's index is stamped with S, read before the view, and is used again only at the same S. The view is
     `local()`, not `converged()`, whose cache is checked by generation alone and can give the old head after a sibling.
   - The catalogue's half takes its root and roots from the same index, not from `current()`; `maintenance_head()` goes.
-  - With several heads S is stamped as well: the sole-head gate is shut then, and S moves when the set shrinks to one.
+  - `local()` asks no peer, as `converged()` and `record()` do today: a node that is behind is told so by S + 1 and deletes
+    nothing until its convergence loop has caught up.
+  - With several heads S is stamped as well: both of Dagda's gates want the sole head (`release_view`), so they are shut then, and S moves when the set shrinks to one.
   - Condition 5, by reading: each commit already costs one rebuild today; S moves once per commit too, and once more for each
     sibling or merge. A case counts it.
+  - Red tests to write first: in `test_storage_metadata.cpp` (a sibling at the same generation moves it; a head replaced while
+    the highest generation stands; the same head again, and one with more witnesses, move nothing; a flag set and lifted moves
+    it, a repeated failure does not); in `test_rpc_cluster.cpp` or `test_namespace_service.cpp`, with a `MachaReachability` of
+    the test's own over a `Service`: number and inventory move with a sibling, a node that is behind is told so, and the count
+    of inventories over steady commits. To check with the count: the reconciler clears and sets heads aside again when the
+    membership moves (`metadata_manager.cpp` 992 and 1037), which moves S twice each time.
   - To tell the coordinator, not mended here: a head set aside or not reconstructable leaves the release gate open, and only
     claims and the grace protect its objects. It is so today.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
@@ -257,6 +270,10 @@ Its files and history were checked first and four private names folded out; the 
 (COMPLETED.md); publishing it is the maintainer's. A tag there needs an `LLMS.yaml` first, and the maintainer's word.
 
 **Who waits on what:**
+- Dannan 0.15.0's partition counts votes (its `docs/guide/membership.md`, "Votes", "Partitions"): `membership::Partition`
+  gains `reading`, `voting`, `departed`, `draining`; `majority` stays. A peer that stops on purpose reads whole, not minority,
+  so a test that expects a minority after a stop changes. `stop()` may wait `NodeConfig::leave_notice` (1 s). `silent_vote_timeout`
+  stays off. The stored roster becomes DNNAGR02 and reads DNNAGR01: an upgrade and rollback question for that repin.
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
   constructors; `237b3f2`: a cleanly stopped peer reads as whole. Ath's cutover notes: the Macha row of
   the coordinator's `TODO/ACTIVE.md`, to read in full then.
