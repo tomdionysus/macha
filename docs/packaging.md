@@ -61,6 +61,27 @@ printf 'header = "Authorization: Bearer %s"' "$token" | curl -sS -K - $api/manag
 compare it with a new one on every node after each node's upgrade: the same `id`s, each with the same side
 `installed`. A conflict that is new after a node's upgrade always stops the next node.
 
+Keep the cluster free of writes from before the first node is stopped until every node is upgraded and the nodes agree on
+one metadata head. This is a precaution: files still being written are what a change of node can disturb. Playback and
+other reads may go on. On every node:
+
+- let copies into the mount finish, then start no more: people's, and those of scripts and timers (a backup, a package
+  repository or a website kept on the mount);
+- pause every download and ingest job that has not ended (`POST /api/v1/torrents/jobs/{id}/pause`, `POST
+  /api/v1/ingest/jobs/{id}/pause`; [Acquisition](acquisition.md)), and submit none.
+
+The nodes agree when, on every node and with nothing writing, the list of conflicts shows the same `generation`, and
+`diagnostics.metadata` shows `head_holders` and `head_holders_present` both equal to the number of nodes, and
+`heads_set_aside` at 0:
+
+```bash
+printf 'header = "Authorization: Bearer %s"' "$token" | curl -sS -K - $api/status/diagnostics |
+  grep -oE '"(head_holders|head_holders_present|heads_set_aside)": *[0-9]+'
+```
+
+Read them on all nodes twice, a minute apart: a difference that stays is a reason to stop and ask. Check this before the
+first node is stopped, after each node's upgrade, and once more before writes are allowed again; then resume the jobs.
+
 1. `sudo apt-get install --download-only macha`, then `sudo systemctl stop macha`.
 2. Copy the whole state directory (`state_path`, `/var/lib/macha`), `retention/` included, while the service is
    stopped. If `storage.metadata.path` lies outside it, copy and check that directory in the same way.
@@ -74,7 +95,8 @@ compare it with a new one on every node after each node's upgrade: the same `id`
    sudo sh -c 'cd /path/with/space/macha-state && sha256sum --quiet -c -' < before.sha256
    ```
    The copy is good when neither `diff` nor `sha256sum` prints anything. Do not go on otherwise.
-3. `sudo apt install macha`, then `sudo systemctl start macha`. Wait for `"status":"ok"` before the next node.
+3. `sudo apt install macha`, then `sudo systemctl start macha`. Wait for `"status":"ok"`, then for
+   the nodes to agree, before the next node.
 
 If the new version refuses the store (its log says a journal `holds a frame at offset N this version cannot
 read`), run `sudo systemctl stop macha` at once, and keep the state directory and its journal as they are. The
@@ -152,6 +174,9 @@ file. The last stage goes back to the old release with a node missing. Each stag
 of warnings and errors, and each node's whole log is left in the current directory, pass or fail. It needs Docker,
 `/dev/fuse` and the apt source the packages come from.
 
+Both tests also count, by node and stage, the writes a mount dropped because their file's name was gone
+(`fuse_writes_retired_unlinked`), and fail on any: neither removes a file before its contents are published.
+
 Each stage also ends with the metadata conflicts every node lists. Before the first upgrade the test makes two on
 purpose: two parts of the cluster write the same two files without seeing each other. Every node must go on listing
 them unchanged, under both releases, and must list no other. One is settled on the new release and one on the old,
@@ -163,4 +188,6 @@ each to the version that was not being served, which must then read back whole.
 upgrade and the new release refuses its store, in three ways: the layout marker is unknown, the claims journal ends in a
 frame that cannot be read, and the same again with the process killed while it starts. After each the store is compared
 with a copy taken before, object by object, and the old release is started on it while both peers, still on the old
-release, take writes. It does not test a refusal with peers already on the new release.
+release, take writes. Then the first node is upgraded, the second is refused in the second way, and goes on under the old
+release beside one peer on each. A refusal on the last node, with both peers on the new release, is not run: the part of
+that case in which the third node is stopped leaves the returned node with a peer on the new release alone.

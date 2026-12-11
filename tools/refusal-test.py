@@ -10,10 +10,11 @@ what is judged is what the refused start did:
   early      the state's layout marker names a layout nobody knows
   journal    the claims journal ends in a frame that opens and cannot be read
   killed     the same, with the process killed while DATA is still being recovered
+  second     as journal, on the second node, once the first runs the new release
 
 The store is read whole before and after by dagda-migrate, which opens every object and checks
-it against its id. Not tested: peers already on the new release. It takes upgrade-test.py's
-arguments, and --new must be the package that is released:
+it against its id. Not tested: a refusal on the last node, with both peers on the new release. It
+takes upgrade-test.py's arguments, and --new must be the package that is released:
 
     tools/refusal-test.py --old 0.97.2 --old-libs "dannan-tools=0.12.4" \\
         --new build-deb/macha_0.98.0_arm64.deb --cpu 3
@@ -94,6 +95,14 @@ class RefusalTest(upgrade.UpgradeTest):
         for turn, case in enumerate(("early", "journal", "killed"), 2):
             self.stage(f"{turn}. {node.name} is refused by {self.new}: {case}")
             self.refusal(node, peers, case)
+        second, third = peers
+        self.stage(f"5. {node.name} runs {self.new}, and {second.name} is refused by it: second")
+        self.change_release(node, self.new_deb, self.new)
+        self.files.change(node, "upgraded", 14)
+        self.agree()
+        self.tools(second)
+        # With the third node stopped, the returned one works with the upgraded one alone.
+        self.refusal(second, [node, third], "second")
         self.read_alone()
 
     def tools(self, node):
@@ -160,7 +169,7 @@ class RefusalTest(upgrade.UpgradeTest):
             self.add_user(node, f"on-refused-{case}", peers)
         self.files.change(peers[0], f"meanwhile-{case}", 14)
         self.add_user(peers[1], f"on-peer-{case}", peers)
-        if case == "journal":
+        if case in ("journal", "second"):
             wait_for("DATA's recovery", 300, lambda: None if RECOVERED in node.log_since_start()
                      else "not recovered yet")
             time.sleep(5)

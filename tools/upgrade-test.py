@@ -34,6 +34,9 @@ NODES = ("n1", "n2", "n3")
 MOUNT = "/data/mount"
 GRACE_S = 60
 CHAIN = "metadata author chain cannot be continued"
+# Writes dropped because the file's name was gone. The test removes no file before its contents
+# are published, so here it means that writes were lost.
+RETIRED = "code=fuse_writes_retired_unlinked"
 
 CONFIG = """\
 state_path: /data/state
@@ -284,6 +287,7 @@ class UpgradeTest:
         self.old_deb = None
         self.stage_name = None
         self.counted = {}  # each node's log lines already counted
+        self.retired = []  # the log lines that name lost writes, with their node
         self.password = None
         self.planted = {}  # the conflicts made on purpose, by path, as first listed
         self.earlier = {}  # and the SHA-256 of the write that is not served
@@ -299,6 +303,8 @@ class UpgradeTest:
             self.check_conflicts()
             self.count_log()
             self.stage_name = None
+            if self.retired:
+                raise Failed(f"{len(self.retired)} times writes were dropped: {self.retired[0]}")
 
     def count_log(self):
         """Each node's warnings and errors since the stage began, the author chain's apart."""
@@ -310,11 +316,13 @@ class UpgradeTest:
             new = lines[self.counted.get(node, 0):]
             self.counted[node] = len(lines)
             chain = sum(CHAIN in line for line in new)
+            retired = [f"{node.name}: {line[-200:]}" for line in new if RETIRED in line]
+            self.retired += retired
             # A line is: date, time, level, message.
             levels = [line.split(" ", 3)[2:3] for line in new if CHAIN not in line]
             say(f"   log of stage {self.stage_name.split('.')[0]}, {node.name}:"
                 f" {levels.count(['WARN'])} warnings, {levels.count(['ERROR'])} errors,"
-                f" {chain} author chain, {len(new)} lines")
+                f" {chain} author chain, {len(retired)} dropped writes, {len(new)} lines")
 
     def save_logs(self):
         """Every node's whole log, in the current directory, before its container goes."""
@@ -581,9 +589,9 @@ class UpgradeTest:
         self.agree()
 
         # A sweep takes 64 objects, and on a quiet cluster macha begins the next one only at
-        # some other event, so each look makes one: a small file written and removed.
+        # some other event, so each look makes one: a small file written, published and removed.
         def complaint(each):
-            node.sh(f"echo wake > {MOUNT}/wake && rm {MOUNT}/wake")
+            node.sh(f"echo wake > {MOUNT}/wake && sync {MOUNT}/wake && rm {MOUNT}/wake")
             removed = held[each] - each.stored_bytes()
             return None if removed > 0.95 * written else f"{removed} of {written} bytes removed"
         for each in self.nodes:
