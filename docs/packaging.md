@@ -45,6 +45,20 @@ directory exists; the client's own package puts it there.
 
 One node at a time. Do not script a way back: whether one is safe depends on why the upgrade stopped.
 
+Before the first node is stopped, list the [metadata conflicts](management.md#metadata-conflicts) that stand on each
+node, and keep the answer. It changes no metadata; any account with `media_viewer` may ask, and the password stays off
+the command line (write a `"` or `\` in it as `\"` or `\\`):
+
+```bash
+api=http://127.0.0.1:7438/api/v1
+read -rp 'user: ' user; read -rsp 'password: ' password; echo
+token=$(printf '{"credentials":{"username":"%s","password":"%s"}}' "$user" "$password" |
+  curl -sS --json @- $api/session | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+printf 'header = "Authorization: Bearer %s"' "$token" | curl -sS -K - $api/manage/metadata/conflicts; echo
+```
+
+`"conflicts":[]` means none. One that stands does not hold the upgrade: compare the list after it.
+
 1. `sudo apt-get install --download-only macha`, then `sudo systemctl stop macha`.
 2. Copy the whole state directory (`state_path`, `/var/lib/macha`), `retention/` included, while the service is
    stopped. If `storage.metadata.path` lies outside it, copy and check that directory in the same way.
@@ -133,4 +147,10 @@ While it waits for the collector it writes and removes a small file at each look
 objects and on a quiet cluster the next begins only at another event: a pass does not show that the collector
 finishes by itself. Every start fails the test if the node cut its claims journal or changed its key custody
 file. The last stage goes back to the old release with a node missing. Each stage ends with every node's count
-of warnings and errors, and each node's whole log is left in the current directory, pass or fail. It needs Docker, `/dev/fuse` and the apt source the packages come from.
+of warnings and errors, and each node's whole log is left in the current directory, pass or fail. It needs Docker,
+`/dev/fuse` and the apt source the packages come from.
+
+Each stage also ends with the metadata conflicts every node lists. Before the first upgrade the test makes two on
+purpose: two parts of the cluster write the same two files without seeing each other. Every node must go on listing
+them unchanged, under both releases, and must list no other. One is settled on the new release and one on the old,
+each to the version that was not being served, which must then read back whole.
