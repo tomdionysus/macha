@@ -12,13 +12,15 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 13:05Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
-- **Running:** build-5, claim `writer` (2 cores, until 15:00Z), one chain from here: `put-green.sh` (build; the silent-peer
-  case x5, the failed-writer case x5, the old failing case x40), then `silent-red.sh` (the destructor without its cancel, the
-  silent-peer case must fail twice; source restored; the three suites). Logs `/home/maintainer/gate-098/logs/put-green.*`,
-  `silent-red.*`. A first build failed on an initialiser; mended.
-- **Then, under the same claim:** sync the source (the newest case is not there yet) and run `beside.sh`, 10 runs of
-  `test_an_abandoned_writer_cancels_no_other_publication`. Release the claim.
+**In hand, in this order (2026-12-11 13:10Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+- **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `silent-red.sh` (the destructor without its cancel: the
+  silent-peer case must fail twice; then the source is restored, built again, and the three suites run). Logs
+  `/home/maintainer/gate-098/logs/silent-red.*`. Case 2 runs there with its old setup, so it may fail as before.
+  `put-green.sh` before it is done (13:05Z): the silent-peer case 5 of 5, the failed-writer case 5 of 5, and the case that
+  used to fail, `test_publication_writer_failure_stays_invisible`, **40 of 40**, with the mended destructor.
+- **Then, under the same claim:** sync the source (the newest writer case and case 2's new setup are not there yet) and run
+  `beside.sh`: `test_an_abandoned_writer_cancels_no_other_publication` x10, case 2 x45. Then the whole `macha-tests` once.
+  Release the claim.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
   published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
@@ -27,7 +29,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     conditions are answered, by reading, and accepted or sent: the wait ends (a queued put never starts, a running one stops
     within 20 ms, the local disk's write of one extent is what is left); no handle outlives the store's stop; no other loop of
     the kind in `src/`; the cancel touches only the handle's own pending puts, of which a commit leaves none; a cancelled put
-    leaves at most an unclaimed object for the ordinary sweep. Owed: the runs above, and the cases under ASan and TSan.
+    leaves at most an unclaimed object for the ordinary sweep. Owed: `silent-red`, the third case, and the cases under ASan and TSan.
   - **Case 2, `test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone): **answered by Dagda** (2026-12-11, by
     reading). The test's failure is its own setup's: the store pays the claims still owed for live tree nodes, rightly. The
     setup now waits until neither node owes a CONTROL claim (`store().control_owed_count()`) before it wipes the claims; it
@@ -66,8 +68,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
-- c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log with
-  `docs/packaging.md`; case 2), push to both. File list and counts to the coordinator, with a (why
+- c. **Suite green:** commit by named paths (starting node; writer; pins; the upgrade test's library log and the refused-store
+  test's `unread` case with `docs/packaging.md`; case 2), push to both. File list and counts to the coordinator, with a (why
   `node_unreachable`; ask it to announce the reason to the clients) and b. Name the added mend to the maintainer again.
 - d. New `macha.bundle` and `gate.sh` to all four Pis, then once each on the final source, a claim per step: tidy, lint, ASan
   and UBSan, TSan. Then delete `test/author-rotation` and `fix/author-change` on both servers, and the author worktree.
@@ -420,8 +422,9 @@ Its files and history were checked first and four private names folded out; the 
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). Its notes are read
       (`build/wt-085/CHANGELOG.md` in Dagda's tree, `a6081514`): the open is refused, naming the path, the offset and the
-      system's error, the file is unchanged, and the next open finds everything. To write in `tools/refusal-test.py`; a read
-      error has to be made in the container (a device that fails a sector, or a preloaded `pread`). The install document stays strict
+      system's error, the file is unchanged, and the next open finds everything. **Written 2026-12-11, not committed, not run:** case `unread` of `tools/refusal-test.py`, stage 5. One start
+      is made with a library loaded before the C library that fails `pread` on the claims journal from its middle on (the
+      library itself tried on build-5: it fails those reads and no other file's). It fails on 0.8.2 by design, which cuts.
       until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
       node is stopped by hand at once.
 
