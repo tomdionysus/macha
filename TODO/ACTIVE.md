@@ -246,9 +246,15 @@ Its files and history were checked first and four private names folded out; the 
     `test_a_new_author_before_a_commit_...` and `..._after_a_commit_...`, by the publication guard and the
     `publication_committed` hook; they end at the file read back after flush and close. Run: rsync to
     `macha-repin` on build-1 or build-2, incremental `build-0.98`, `macha-tests` with that case.
-  - *Sent to the coordinator 2026-12-11 04:50Z:* result, design, size, checks to repeat (TSan, ASan+UBSan, lint, tidy). **Waiting
-    for its answer on the design, and the maintainer's on 0.98.0 or the next release.** No code before. To check first:
-    whether the last accepted number must be persisted (`author.meta`'s format, and the way back to 0.97.2).
+  - **Design accepted 2026-12-11 (the coordinator); being written on `fix/author-change`, from `test/author-rotation`,
+    never on `feature/stack-0.14`.** The coordinator asks the maintainer which release takes it; nothing lands in 0.98.0
+    before that answer. Conditions: (1) first settle what a restart between the commit and the note loses, by reading,
+    then a test; in memory if nothing; if `author.meta` must change format, **stop and tell it before writing**.
+    (2) A restored node without the marker whose first act is a merge loses no more than today; with the marker,
+    nothing. (3) Both red cases green, the control unchanged, and one case with a real three-head merge held in the gap
+    by a hook. (4) The test prints the size found and written, and looks for `fuse_writes_retired_unlinked` before it
+    stops. (5) The claim kept for ever goes into the notes as a known limit. Checks to repeat if it goes into 0.98.0:
+    TSan, ASan and UBSan suites, lint, tidy; fuzz only if a target reads a changed file. Not coverage.
   - *The terms* (the coordinator, 2026-12-11): green: say which step of the reading was wrong. Red: result, size of the fix and
     the checks to run again go to it before the repin; it puts 0.98.0 or later to the maintainer. **Design to it before
     code**, answering: does the chain check still fire for a commit that builds on a head without the node's own (the
