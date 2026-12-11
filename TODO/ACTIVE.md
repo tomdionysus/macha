@@ -49,9 +49,20 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
      which can be green only on 0.8.5, and do not mark them passed on 0.8.2.
   5. A busy library must still finish a sweep: a case or a count showing that steady writes do not restart the inventory for
      ever. If they can, the figure goes to the coordinator before a remedy is chosen.
-  Design put to Dagda: a counter S in memory; `generation()` is S, the inventory carries S, `known_generation()` is S, or S + 1
-  while a peer is known to be ahead. To check first: that `MetadataManager::converged()` never serves a head older than the
-  S read before it (`metadata_manager.cpp` 1532 reads `heads_revision`), and who else reads the inventory's generation.
+  Design (read against the code 2026-12-11; not written): a counter S in memory, beside `heads_revision_`, which cannot serve:
+  it moves after `m_` is released, so a reader can see the new set with the old number, and it moves on calls that change nothing.
+  - S moves under `m_`, in one function that compares the accepted hashes and the set-aside ones with those it last saw. Called
+    at the start of `persist_heads_locked` (before the write, which can throw with the set already changed), after `load_heads`
+    and from `note_set_aside_locked`. A certificate that only gains witnesses moves nothing.
+  - `generation()` is S; `known_generation()` is S, or S + 1 while `MetadataServer::remote_generation()` is above the replica's.
+  - **The walk must not take an older head than its stamp.** `converged()` answers from a cache checked by generation alone, so
+    after a sibling it can give the old head: an inventory stamped with the new S would then hide the fault for good. The walk
+    takes `local()`, and `local()` is keyed by S in place of `heads_revision()`, for the reason above.
+  - The catalogue's half has the same gap: `CatalogueManager::maintenance_head` (`catalogue.cpp` 2622) takes `current()` and
+    compares generations. Both halves must come from the one view.
+  - `maintenance_index_generation_` becomes S. With several heads S is stamped as well: the sole-head gate is shut then, and S
+    moves when the set shrinks to one.
+  - `MaintenanceObjects::metadata_generation` has other readers: check each before its meaning changes.
   0.98.0's notes: mended, with the versions that have it. The maintainer is to be told in the next summary.
 - b. **The workflows' package pins:** an apt preferences file in `ci.yml`, `codeql.yml` and `gate.sh package`, the exact
   dependencies in `deb.yml`; the install steps of all three pass in clean trixie containers with 0.14.2 on apt.
