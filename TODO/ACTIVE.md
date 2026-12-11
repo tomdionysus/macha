@@ -20,14 +20,17 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    1. Done: coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint and tidy at `6c29da6c`, ASan+UBSan at `6c29da6c` with its one finding fixed in the build at
       `56c36dfc` (COMPLETED.md). The branch is at `42364814`: after `6c29da6c` only the sanitizer build option, documents
       and `LLMS.yaml` changed, no source file.
-   2. **Fuzz runs on build-2** (claim `fuzz`, one core, until 02:21Z; `logs/fuzz.log`; six targets of 600 s each, begun
-      about 00:54Z). `watch.sh <address> <host> <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is
-      gone; it does not know the upgrade test. A finding is checked again by its own configuration only.
-      **Package must run once more:** at `42364814` it built, and lintian refused one thing, the torrent plugin's
-      RUNPATH into `/opt/dannan`. That is dannan-libtorrent's design, so `afe8a930` allows it by name
-      (`debian/macha.lintian-overrides`); a repacked copy showed the error gone. Run `package` at the final commit: new
-      `macha.bundle` from `feature/stack-0.14`, two cores. The deb under test is
-      `w-package/build-deb/macha_0.98.0+git.g4236481_arm64.deb`.
+   2. **Fuzz: four of six targets done** at `6c29da6c`, no findings (auth_records, catalogue_snapshot, epub, http; 600 s
+      each). Stopped 2026-12-11 01:38Z to yield build-2 to a priority session: `fuzz_json` and the sixth remain. Run
+      `gate.sh fuzz` again **on build-2**, where the build and the logs are: it skips finished targets (the new `gate.sh` must
+      be copied there first). A finding is checked again by its own configuration only. `watch.sh <address> <host>
+      <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
+      **Package must be built again, in a clean Debian container.** The one of `42364814` was built on the Pi against
+      Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
+      container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
+      otherwise; begun at `afe8a930` (which allows lintian's RUNPATH finding by name) and stopped by the same yield, so
+      the container step has not passed yet. A queue place for one core is held (`claim-board wait`, claim `package`).
+      On a Pi other than build-2 copy `gate.sh` and `macha.bundle` there first.
    3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
       `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
       clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
@@ -82,13 +85,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **On build-2**
-      (claim `upgrade`, one core, until 02:44Z; `/home/maintainer/gate-098/upgrade`, `logs/upgrade.log` ends in
-      `== upgrade exit=`; on a failure each node's log is left there). **The fifth run began
-      at 01:29:41Z.** None before it reached the upgrade: the fourth met the collector defect under Open items on
-      0.97.2 (its logs are in `upgrade/run4/` there), so while the script waits for the collector it now writes and
-      removes a small file at each look, with the reason in a comment. The coordinator knows why each one stopped, and
-      gets the fifth's result either way. Not committed until it passes: `tools/upgrade-test.py` in
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Five runs, none past
+      0.97.2.** The fifth (01:29:41Z to 01:34:43Z) passed all of stage 1 on three 0.97.2 nodes, then 0.98.0's package
+      would not install (item 2's fault, the gate's and not Macha's). **The sixth waits for the new package**: one core,
+      in `/home/maintainer/gate-098/upgrade` with that deb, log `logs/upgrade.log`, ending in `== upgrade exit=`; copy the
+      script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. Still to
+      add: the custody file's sha256 compared at every start; the deb's sha256 printed; an option for debs apt does not have
+      yet (Dagda 0.8.5 is staged, not published). While it waits for the collector it writes and removes a small file
+      (Open items), so a pass does not show that the collector finishes by itself. The coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
       `no_progress_backoff_ms`, five minutes by default, now 5 s in the test) and say nothing about Macha.
@@ -125,10 +129,26 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
         and metadata (limit 128M), extent 4M (128M); Macha never sets the claim batch, whose default is the limit. live-a
         is not read and stays so: both its values are unconfirmed (REFERENCE.md gives a 4M extent), and the coordinator
         puts it to the maintainer as a check before that node is upgraded. The limits were read at Dagda `21b07b62`, not
-        a release: read them again at the 0.8.5 tag when repinning. Whether the live journals hold an unreadable frame is
-        also settled before the install: the coordinator asks Dagda for a read-only check. Run nothing on the live
-        journals until it passes on the answer and the maintainer has agreed to the install. Macha refuses an extent past 64M
+        a release: read them again at the 0.8.5 tag when repinning. **The claims journal**
+        (2026-12-11, from the code and the service logs, not tested): 0.5.0 logs `retention journal recovered` at WARN when a
+        frame fails to decrypt or decode and cuts there; a frame of impossible length, or past the file's end, it cuts
+        with no line. live-b: no such line since 2026-11-14, its latest start (2026-12-08) included. live-c: its log
+        begins after its latest start, so unknown, and stays so (no restart for it). live-a not read. Dagda has the
+        silent cut to answer for 0.5.0 and 0.8.5. Run nothing on the live stores. Macha refuses an extent past 64M
         itself, but does not check the packing threshold, so there Dagda's refusal is what an operator sees.
+   10. **The install steps** (for `docs/packaging.md`, with the coordinator; not written yet). Before the upgrade, with the
+      service stopped: copy the whole state directory, `retention/` included; say how much space it needs, and prove the copy
+      by comparing sizes and sha256s. If 0.98.0 refuses the store: stop the service, keep the directory and the journal,
+      **never start 0.97.2 on it** (0.5.0 would cut the journal, and its collector may then delete what those claims
+      kept), and tell the coordinator; the way back is the copy. No step or script may revert by itself: none does
+      today (the package's scripts, the docs and this plan were read). An ordinary way back after a good upgrade is
+      expected to lose nothing (Dagda, by reading); the upgrade test shows it.
+      **Key custody is never rewritten** (read in the code): `<state_path>/identity/custody` has one writer,
+      `KeyCustody::make` (Dannan 0.14.1, `key_custody.cpp:158`), which refuses when the file exists; a node only opens it
+      (`node.cpp:623`), and no Macha setting reaches a create.
+   11. **What is staged is what was tested:** the upgrade test installs the very file that is staged, the same
+      sha256, built in the clean container. Before staging, every dependency must resolve on plain Debian trixie plus our
+      apt, for arm64 and for amd64.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
@@ -237,6 +257,10 @@ Its files and history were checked first and four private names folded out; the 
   maintainer's, and it departs from the scope the maintainer recorded.** The maintainer has been told and has not
   answered. If there is no answer when 0.8.5 is staged, ask with the question dialog before the repin; 0.8.2 wins if
   the maintainer wants it, and the coordinator gets the maintainer's words.
+- The release package is built in a clean `debian:trixie` container, never on a Pi's own packages (2026-12-11): Raspberry
+  Pi's ffmpeg has epoch 8, so a package linked against it cannot be installed on Debian. The upgrade test found it.
+- The collector defect waits for the release after 0.98.0, whose scope is the repin (the coordinator agrees,
+  2026-12-11; the maintainer has been told and can say otherwise): it loses nothing, and 0.97.2 has it too.
 - 0.98.0 is on Dannan 0.14.1 / Dagda 0.8.2 with the dannan-libtorrent swap (the maintainer, 2026-12-07 and -08).
   Dagda 0.8.1 was never packaged; 0.8.2 is its library with a test fix.
 - GitHub release pages for 0.97.1, 0.97.2 and 0.98.0, notes from CHANGELOG, no binaries (the maintainer, 2026-12-08).
