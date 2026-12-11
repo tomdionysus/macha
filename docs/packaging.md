@@ -132,5 +132,5 @@ SHA-256, and at the stages' ends each node reads all of them with its peers stop
 While it waits for the collector it writes and removes a small file at each look, because a sweep takes 64
 objects and on a quiet cluster the next begins only at another event: a pass does not show that the collector
 finishes by itself. Every start fails the test if the node cut its claims journal or changed its key custody
-file. The last stage goes back to the old release with a node missing. On a failure each node's log is left
-in the current directory. It needs Docker, `/dev/fuse` and the apt source the packages come from.
+file. The last stage goes back to the old release with a node missing. Each stage ends with every node's count
+of warnings and errors, and each node's whole log is left in the current directory, pass or fail. It needs Docker, `/dev/fuse` and the apt source the packages come from.

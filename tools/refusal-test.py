@@ -81,7 +81,7 @@ class RefusalTest(upgrade.UpgradeTest):
         self.old = self.args.old
         self.new = upgrade.run("dpkg-deb", "-f", self.args.new, "Version").stdout.decode().strip()
         node, *peers = self.nodes
-        say(f"1. three nodes on {self.old}")
+        self.stage(f"1. three nodes on {self.old}")
         for each in self.nodes:
             each.start()
         for turn, each in enumerate(self.nodes):
@@ -93,7 +93,7 @@ class RefusalTest(upgrade.UpgradeTest):
         self.tools(node)
         self.custody_made_by_new(node, peers[0])
         for turn, case in enumerate(("early", "journal", "killed"), 2):
-            say(f"{turn}. {node.name} is refused by {self.new}: {case}")
+            self.stage(f"{turn}. {node.name} is refused by {self.new}: {case}")
             self.refusal(node, peers, case)
         self.read_alone()
 

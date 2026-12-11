@@ -32,6 +32,7 @@ import time
 NODES = ("n1", "n2", "n3")
 MOUNT = "/data/mount"
 GRACE_S = 60
+CHAIN = "metadata author chain cannot be continued"
 
 CONFIG = """\
 state_path: /data/state
@@ -275,6 +276,38 @@ class UpgradeTest:
         self.files = Files()
         self.new_deb = pathlib.Path(args.new).name
         self.old_deb = None
+        self.stage_name = None
+        self.counted = {}  # each node's log lines already counted
+
+    def stage(self, name):
+        """Begins a stage, after saying what each node logged in the one before."""
+        self.count_log()
+        self.stage_name = name
+        say(name)
+
+    def count_log(self):
+        """Each node's warnings and errors since the stage began, the author chain's apart."""
+        if self.stage_name is None:
+            return
+        for node in self.nodes:
+            lines = node.sh("cat /data/macha.log", check=False).stdout.decode(
+                errors="replace").splitlines()
+            new = lines[self.counted.get(node, 0):]
+            self.counted[node] = len(lines)
+            chain = sum(CHAIN in line for line in new)
+            # A line is: date, time, level, message.
+            levels = [line.split(" ", 3)[2:3] for line in new if CHAIN not in line]
+            say(f"   log of stage {self.stage_name.split('.')[0]}, {node.name}:"
+                f" {levels.count(['WARN'])} warnings, {levels.count(['ERROR'])} errors,"
+                f" {chain} author chain, {len(new)} lines")
+
+    def save_logs(self):
+        """Every node's whole log, in the current directory, before its container goes."""
+        for node in self.nodes:
+            log = node.sh("cat /data/macha.log", check=False).stdout
+            path = pathlib.Path(f"{self.prefix}-{node.name}.log")
+            path.write_bytes(log)
+            say(f"   {path}: {len(log)} bytes")
 
     # The machines.
 
@@ -344,7 +377,7 @@ class UpgradeTest:
     def stages(self):
         first, second, third = self.nodes
         old, new = self.args.old, None
-        say(f"1. three nodes on {old}")
+        self.stage(f"1. three nodes on {old}")
         first.start()
         second.start()
         third.start()
@@ -355,7 +388,7 @@ class UpgradeTest:
         self.read_alone()
 
         new = run("dpkg-deb", "-f", self.args.new, "Version").stdout.decode().strip()
-        say(f"2. one node at a time to {new}, with changes between")
+        self.stage(f"2. one node at a time to {new}, with changes between")
         for turn, node in enumerate(self.nodes):
             self.change_release(node, self.new_deb, new)
             # One change through the new release and one through a node still on the old.
@@ -363,19 +396,19 @@ class UpgradeTest:
             self.files.change(self.nodes[(turn + 1) % 3], f"up-{turn}-peer", 14)
             self.agree()
 
-        say("3. the collector on the new release alone")
+        self.stage("3. the collector on the new release alone")
         self.collects(third, "new")
         self.read_alone()
         say(f"   custody made under {old}: " + self.custody(first))
 
-        say(f"4. one node back to {old}, two on {new}")
+        self.stage(f"4. one node back to {old}, two on {new}")
         self.go_back(third, first, old)
         self.files.change(third, "back-old", 14)
         self.files.change(first, "back-new", 14)
         self.agree()
         self.collects(second, "back")
 
-        say(f"5. all three back to {old}")
+        self.stage(f"5. all three back to {old}")
         self.go_back(first, second, old)
         self.go_back(second, third, old)
         self.files.change(first, "back-all", 14)
@@ -383,7 +416,7 @@ class UpgradeTest:
         self.collects(first, "back-all")
         self.read_alone()
 
-        say(f"6. debts to a node that is gone, then back to {old}")
+        self.stage(f"6. debts to a node that is gone, then back to {old}")
         # A node away past the grace leaves the roster, and is owed nothing.
         self.set_grace(3600)
         for node in self.nodes:
@@ -550,13 +583,14 @@ def main(kind=UpgradeTest, description=__doc__):
     except Failed as error:
         failed = error
         say(f"FAILED: {error}")
-        for node in test.nodes:
-            log = run("docker", "exec", node.box, "cat", "/data/macha.log", check=False).stdout
-            pathlib.Path(f"upgrade-test-{node.name}.log").write_bytes(log)
     finally:
-        if not args.keep:
-            test.remove()
-            shutil.rmtree(work)
+        try:
+            test.count_log()
+            test.save_logs()
+        finally:
+            if not args.keep:
+                test.remove()
+                shutil.rmtree(work)
     return 1 if failed else 0
 
 
