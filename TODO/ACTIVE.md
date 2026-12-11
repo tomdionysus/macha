@@ -43,14 +43,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded. **State
-      2026-12-11 06:35Z, all at `1ec7d6c5`:** `ci` passed install, checkout, format, SPDX, the release build and all tests
-      on build-1 (605 + 32 + 21), then my watcher stopped it in clang-tidy when the claim ran out (exit 137, not a
-      fault). The rest runs in three parts, each a cut-down `tools/ci.sh` in a fresh container: `ci-tidy` passed
-      on build-1 (64 minutes, 07:22Z); `ci-cov` passed there (42 minutes, 08:05Z; 605 + 32 + 21, 85.6% of
-      lines). Running, each under a claim `hosted`: `ci-asan` on build-3 (to 10:39Z), `codeql` on build-1 and `deb` on
-      build-2 (both to 09:45Z). `ci-asan` yielded build-2 at 07:19Z after 50 minutes, nearly all spent on building Dannan and Dagda
-      with sanitizers: count that against the job's 180 minutes. Logs `logs/hosted-<name>.log`. Watch with
-      `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>"`, which tells two claims apart.
+      2026-12-11 08:25Z, all at `1ec7d6c5`:** passed are install, checkout, format, SPDX, release build and tests (605 +
+      32 + 21), clang-tidy, coverage, and CodeQL's build; the counts are in COMPLETED.md. **Running, each under a claim
+      `hosted`, its watcher releasing it:** `ci-asan` on build-3 (to 10:39Z) and `deb` (the 0.97.2 tag; builds, tests and
+      lints, uploads nothing) on build-2 (to 09:45Z). Logs `logs/hosted-<name>.log`. To run one again:
+      `hosted/run.sh <name>` on the Pi, then `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>"`.
+      When both have passed, the rehearsal is done; only CodeQL's analysis is first tried on GitHub.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
@@ -387,6 +385,10 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- The CI job stays one job with its 180 minute limit (2026-12-11, mine). On two Pi cores its parts would pass the
+  limit, but on GitHub's own runner the whole job took 65 minutes (run 47725516141, develop `1edc4fd7`, 2026-12-07;
+  clang-tidy 17 minutes there, 64 here). New since then is only Dannan and Dagda built with sanitizers, some 45 minutes on the
+  Pi, so perhaps 12 there by the same ratio.
 - The author-change fix leaves the merge's own chain check as it is (2026-12-11, mine, reported to the coordinator):
   without it a restored node without the marker could reuse a number its peers have seen. Cost: a needless new author
   and its warning. Its two parts, the commit's own number and the last accepted number kept in memory, each cure the

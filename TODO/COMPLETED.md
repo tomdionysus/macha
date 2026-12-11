@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
 
+## 2026-12-11 -- The GitHub workflows rehearsed on the build machines, in part
+
+The workflow files' own commands at `1ec7d6c5`, in fresh `debian:trixie` containers on build-1, two cores. Passed: install,
+checkout, format, SPDX, release build and tests (605 + 32 + 21); clang-tidy (64 minutes, 07:22Z); coverage (42 minutes, 08:05Z;
+605 + 32 + 21, 85.6% of lines, 95.6% of functions); CodeQL's build (14 minutes, 08:19Z; `init` and `analyze` cannot run
+there). Two runs were stopped by my watcher, not by a fault: the first when its claim ran out, the first sanitizer run
+to yield build-2. The sanitizer part and the `deb` steps are in ACTIVE.md until they end.
+
 ## 2026-12-11 -- The author-change fix (a file being written lost its tail)
 
 `fix/author-change` at `06b22b8d`. A merge of two peers' heads that both lack this node's last commit gives the node a
