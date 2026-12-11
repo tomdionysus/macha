@@ -84,10 +84,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **In the queue for a core since 01:14Z**
-      (claim `upgrade`; its core on build-2 was yielded, and it starts again from the beginning; there, run it in
-      `/home/maintainer/gate-098/upgrade`, with `logs/upgrade.log` ending in `== upgrade exit=`; on a failure each
-      node's log is left there). Not committed until it passes: `tools/upgrade-test.py` in
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Running on build-2 since 01:18:41Z**
+      (its fourth run; claim `upgrade`, one core, until 02:18Z; `/home/maintainer/gate-098/upgrade`, `logs/upgrade.log`
+      ends in `== upgrade exit=`; on a failure each node's log is left there). The third was stopped on 0.97.2, all files
+      right, to yield its core. Not committed until it passes: `tools/upgrade-test.py` in
       `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
       runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
       `no_progress_backoff_ms`, five minutes by default, now 5 s in the test) and say nothing about Macha.
