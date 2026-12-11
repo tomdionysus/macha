@@ -31,8 +31,12 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
   `test_an_unreadable_head_holds_claims_and_objects`, `test_collection_goes_on_once_a_head_set_aside_is_dropped`; more checks in
   `tests/test_storage_metadata.cpp`. **Next:** a queue entry named `gate` waits for 2 cores on any build Pi. Then build; the red
   run is the same tree with `src/ledger/macha_reachability.cpp` as at `719f2595` (the first two tests must fail), the green run
-  with the new one, then the ordinary suite once. To look at: that a held pass does not spin the maintenance loop, and whether
-  repair's reclaim of surplus copies deletes by claims.
+  with the new one, then the ordinary suite once. Found by reading: the
+  CONTROL sweep asks the flag before every removal; the DATA sweep asks it before every delete only from Dagda 0.8.5 on (in 0.8.2
+  once, as a sweep starts). `gate.sh`'s TSan step has `-fsigned-char`.
+  **Open in the rule:** the direct removal of copies when a file is deleted (`dagda/store/remove.cpp`, message `remove_objects`)
+  goes round the collector: does Macha use it, and may it delete while a head is not counted? Also open: that a held pass does not
+  spin the maintenance loop; repair's removal of surplus copies (`distributed_store.cpp` near 3880) leaves the wanted number of copies.
 - **Then, on that source, once each:** release build and the ordinary suite; ASan with UBSan; lint; tidy; TSan with `-fsigned-char`
   (`gate.sh`'s `tsan` step needs the flag; a failure is read for which of the two it is). One claim per step. The ASan run on
   `719f2595` was stopped while it built its dependencies, on the coordinator's word: no result. Ship a new `macha.bundle` first.
