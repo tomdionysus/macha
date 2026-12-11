@@ -42,7 +42,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1,
       build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
-      and report both to the coordinator. `ci/stack-packages` is superseded.
+      and report both to the coordinator. `ci/stack-packages` is superseded. Queued 2026-12-11 for two cores (claim name
+      `hosted`); refresh `macha.bundle` and the steps from the branch's head before it runs.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
@@ -233,6 +234,15 @@ Its files and history were checked first and four private names folded out; the 
   Every file was right. In the refused-store run (2026-12-11, 0.97.2 on all nodes each time) it came 7 times, once before
   any refusal. The six looked at were each followed within the second by `metadata histories reconciled ... conflicts=0`:
   two nodes had authored at once. Compare with 0.98.0 in the next upgrade run.
+  **In work, before the live install, not before the tag (the coordinator, 2026-12-11):** the cause, by reading first. Which
+  condition logs it; which step of the script came before each of the 7 (the seventh too, n3 04:04:39Z) and how long
+  before; what becomes of a write in hand then (refused, retried, or accepted and dropped); whether it is the reuse of
+  author numbers known from a restored node. If it can be, tell the coordinator at once. `conflicts=0` does not settle it.
+  If the kept logs (build-2, `refusal-7be197e8/`) cannot say, add the log's context to the script for the next run; no
+  rerun now. *So far:* `rotate_author_locked` (`src/metadata/metadata.cpp:2196`) from `reserve_mutation_dot` (`:2218`):
+  the head the mutation builds on has a lower number for this node's author than `author_.accepted`. The node then takes
+  a new author id, so no number is used twice. None of the 7 came just after the node's own restart by the log times
+  seen. Callers: `metadata_manager.cpp:1248` (reconcile) and `:1680` (a mutation).
 - **First in the release after 0.98.0, ahead of the collector stall (the coordinator, 2026-12-11): a node started from a
   copy of its state can lose acknowledged changes in silence.** By reading, not reproduced; 0.97.2 and 0.98.0 alike
   (`metadata.cpp` is the same file in both). It does not hold 0.98.0, whose known limits name it.
@@ -286,10 +296,13 @@ Its files and history were checked first and four private names folded out; the 
     **Passed whole on Dagda 0.8.2, 2026-12-11** (`7be197e8`, all three cases, 0 conflicts after each; COMPLETED.md).
     Not tested: peers already on 0.98.0. 0.12.4's dannan-tools reads custody made by 0.14.1 (shown); the other
     direction is the upgrade run's on 0.8.5.
+    - **To add for that run, a refusal on the second node** (the coordinator, 2026-12-11): the first already on 0.98.0, the
+      third on 0.97.2; 0.97.2 starts again between them; the same checks, conflicts included. The third node may be left to
+      reading if I can say why it differs in nothing.
     - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
       coordinator, 2026-12-11). To write once 0.8.5's source is read. The install document stays strict
-      until the coordinator has answered on the 0.8.2 result: 0.97.2 is never started on a refused store, and a refused
-      node is stopped by hand at once. My proposal to it: stay strict until the 0.8.5 run, whose file is the one released.
+      until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
+      node is stopped by hand at once.
 
     It stands on
     `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
