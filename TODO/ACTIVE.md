@@ -13,15 +13,17 @@ yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 **In hand, in this order (2026-12-11 12:00Z):**
-- a. **The starting-node fix** (Open items, found-issues 25): nothing written yet, the code is read. Red test, fix,
-  callers checked, docs and CHANGELOG, report to the coordinator.
+- a. **The starting-node fix** (Open items, found-issues 25): written in `../macha-stack`, not committed: route table,
+  service, job submission, API, two cluster cases, one unit case, docs/acquisition.md. Build-5, claim `gate`: the new
+  cases over the committed source in `/home/maintainer/macha-stack-014` (`red.log`) must fail; then sync the fix there,
+  build, run both cases and the suite. **Left:** CHANGELOG, commit, push to both, report to the coordinator.
 - b. **The workflows' package pins** (the coordinator, 2026-12-11): apt holds Dannan 0.14.2 since today, and a job that
   names only `libdannan-dev=0.14.1` fails, because apt takes `libdannan0.14` 0.14.2 beside it and the `-dev` package needs
   its own exact version. `ci.yml`, `codeql.yml` and `deb.yml` all do this, and so does `gate.sh package` with `STACK`.
   Written in `../macha-stack`, not committed: an apt preferences file in the first two and in `gate.sh`, the exact
   dependencies in `deb.yml`. **Left:** make the steps again (`hosted/make.rb`), run the three install steps in a trixie
-  container (one core), commit, tell the coordinator. To go in before Dagda 0.8.5 reaches apt.
-- c. Then the owed checks once each on the final source: tidy, lint, ASan and UBSan, TSan. No cores are claimed now.
+  container (`inst/run.sh` on build-5, after the build), commit, tell the coordinator. To go in before Dagda 0.8.5 reaches apt.
+- c. Then the owed checks once each on the final source: tidy, lint, ASan and UBSan, TSan. 
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
