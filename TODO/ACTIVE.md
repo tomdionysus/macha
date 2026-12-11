@@ -17,7 +17,12 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   without the mend and green with it, run once. Standing of the three:
   - *Starting node:* forced (the recovery held at its `metadata` stage by a `TestGate`). Nothing to do.
   - *Sibling head:* forced (the second head is accepted between two inventories; the mid-sweep case uses the trace's hook). Red
-    seen on the old source, green run owed by `heads-green.sh`.
+    seen on the old source. First green run (build-5, 13:58Z, 0 warnings): the revision, same-generation, behind, catalogue
+    (15), unreconstructable (3) and unlink cases passed. Two findings, one cause: a commit moved the number **twice** (40
+    commits, 80 moves, still 40 inventories; seven trace fixtures differed in that number alone, no decision of the collector
+    changed). `accept_commit` dropped the replaced head and added the new one as two steps. Now it finds what is replaced
+    first and changes the set once, so a read that fails halfway changes nothing. The fixtures' 33 inventory lines are N + 1
+    (the number starts at 1 and the first head moves it). **Written, not yet built.**
   - *Writer:* **to rewrite in `tests/test_filesystem_fuse.cpp`**, no new seam needed:
     - `test_a_failed_writer_leaves_no_put_running` (now 100 rounds): this node's storage full, 2 commit workers, a
       `StandInPeer` whose put handler knows each put by the extent's id in its payload. The first extent's put is refused
@@ -27,18 +32,22 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       two handles with the same bytes, both held; the first handle let go, the second still has its put active; the gate opens
       with a put taken, and the second drains without an error. The reply's form is in `../dagda/dagda/store/messages.h` (from
       line 106) and `storage_server.cpp` (369 to 394, 492). One plain round without a thread keeps the read back.
-    - Red run: `build/gate-098/put-red.py` puts the old destructor back; run the case once, not five times.
+    - Red runs, once each, in a private copy: the first case with the old destructor (`build/gate-098/put-red.py` must replace
+      **both** loops, the cancel and the wait, by the old drain); the second with the destructor's cancel reaching every put
+      (asked by the coordinator, 2026-12-11; or say why the old code cannot fail it).
+    - The peer's answer to a put it takes is `MessageType::ok` with an encoded ticket; a handler that throws answers 500. Its
+      host has 8 data workers, so a held put does not stop the next.
   - *Case 2* (a test's setup, no mend): waits on the counts of owed claims, a state and not a time. No repeats.
 - **What the repeats had shown when the order came** (they had ended by themselves; not to be run again, and not evidence):
   two-handle case 10 of 10, case 2 45 of 45 with the longest wait 91 ms, `test_publication_writer_failure_stays_invisible`
   40 of 40.
 - **Green on build-5 (13:16Z), on the source with a and the writer's mend:** 618 + 32 + 21, none failed (case 2 with its old
   setup). With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
-- **Running:** build-5, claim `writer` (1 core, until 14:53Z): `heads-green.sh`, the mended tree built for the first time in a
-  private copy (`/home/maintainer/gate-098/heads-green`), then the concerned cases once each (logs `heads-green.*`). Run it again
-  after the writer's cases are rewritten: it also takes in the two collector cases. Release the claim when it ends.
-- **Owed to the coordinator:** what the repeats had shown; the standing of the three; that no fuzz run is planned for 0.98.0
-  (its fuzz step passed, and no target reads a changed file), so there is no time limit to give unless it means other targets.
+- **Nothing is running and no claim is held** (14:10Z). Next build: the writer's cases and the one-step head change, in
+  `/home/maintainer/gate-098/heads-green` on build-5 or any free Pi; then the concerned cases once, the two collector cases
+  included. The case both cases' files differ in is `build/gate-098/mid/test_maintenance_trace.cpp`.
+- **The coordinator has accepted** (2026-12-11) the two writer cases' shape, under their present names. Nothing is owed for
+  fuzz. Next to send it: the sibling head's green run, the writer's cases red and green, then the ordinary gate once.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
   published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
