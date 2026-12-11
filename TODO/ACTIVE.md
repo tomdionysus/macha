@@ -12,16 +12,33 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand, in this order (2026-12-11 13:30Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+**In hand, in this order (2026-12-11 14:00Z).** Everything in a and b is written in `../macha-stack` and **not committed**.
+- **No proof by repetition** (the maintainer, 2026-12-11; see the Decisions). Each mend has one test that forces its order, red
+  without the mend and green with it, run once. Standing of the three:
+  - *Starting node:* forced (the recovery held at its `metadata` stage by a `TestGate`). Nothing to do.
+  - *Sibling head:* forced (the second head is accepted between two inventories; the mid-sweep case uses the trace's hook). Red
+    seen on the old source, green run owed by `heads-green.sh`.
+  - *Writer:* **to rewrite in `tests/test_filesystem_fuse.cpp`**, no new seam needed:
+    - `test_a_failed_writer_leaves_no_put_running` (now 100 rounds): this node's storage full, 2 commit workers, a
+      `StandInPeer` whose put handler knows each put by the extent's id in its payload. The first extent's put is refused
+      once its gate opens, the second is held at another gate. When one put is left active, the handle is let go: the old
+      destructor stopped draining at the first failure and left that put running; the mended one leaves none.
+    - `test_an_abandoned_writer_cancels_no_other_publication` (now 20 rounds and a race): the same peer, one extent in each of
+      two handles with the same bytes, both held; the first handle let go, the second still has its put active; the gate opens
+      with a put taken, and the second drains without an error. The reply's form is in `../dagda/dagda/store/messages.h` (from
+      line 106) and `storage_server.cpp` (369 to 394, 492). One plain round without a thread keeps the read back.
+    - Red run: `build/gate-098/put-red.py` puts the old destructor back; run the case once, not five times.
+  - *Case 2* (a test's setup, no mend): waits on the counts of owed claims, a state and not a time. No repeats.
+- **What the repeats had shown when the order came** (they had ended by themselves; not to be run again, and not evidence):
+  two-handle case 10 of 10, case 2 45 of 45 with the longest wait 91 ms, `test_publication_writer_failure_stays_invisible`
+  40 of 40.
 - **Green on build-5 (13:16Z), on the source with a and the writer's mend:** 618 + 32 + 21, none failed (case 2 with its old
-  setup). The silent-peer case 5 of 5, the failed-writer case 5 of 5, `test_publication_writer_failure_stays_invisible`
-  **40 of 40**. With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
-- **Running:** build-5, claim `writer` (2 cores, until 15:00Z): `beside.sh` (logs `/home/maintainer/gate-098/logs/beside.*`):
-  `test_an_abandoned_writer_cancels_no_other_publication` x10, then case 2's new setup x45, with the five longest waits.
-  The first case: 10 of 10 passed. Case 2 is still running (13:27Z: no failure, longest wait read so far 10 ms).
-  Beside it under the same claim, `heads-green.sh`: the mended tree built for the first time, in a private copy
-  (`/home/maintainer/gate-098/heads-green`), then the concerned cases (logs `heads-green.*`). Release the claim after the last
-  whole run.
+  setup). With the destructor's cancel taken out the silent-peer case hangs until the script's 60 s limit, as intended.
+- **Running:** build-5, claim `writer` (1 core, until 14:53Z): `heads-green.sh`, the mended tree built for the first time in a
+  private copy (`/home/maintainer/gate-098/heads-green`), then the concerned cases once each (logs `heads-green.*`). Run it again
+  after the writer's cases are rewritten: it also takes in the two collector cases. Release the claim when it ends.
+- **Owed to the coordinator:** what the repeats had shown; the standing of the three; that no fuzz run is planned for 0.98.0
+  (its fuzz step passed, and no target reads a changed file), so there is no time limit to give unless it means other targets.
 - a. **The starting node** (found-issues 25): red on the old source, green with the fix, with the 409 case and both route
   cases; docs and CHANGELOG written. The answer is 503 `node_unreachable`, reason `node_starting`, `Retry-After: 5`: the
   published core charges any other 503 to the healthy relaying node. Two other cases failed in that suite run:
@@ -35,9 +52,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     reading). The test's failure is its own setup's: the store pays the claims still owed for live tree nodes, rightly. The
     setup now waits until neither node owes a CONTROL claim (`store().control_owed_count()`) before it wipes the claims; it
     deletes no ledger file. The bound is 60 s, as the store
-    retries its debts every 30 s; the case prints both counts and the wait, and fails there if a debt is left. Proof owed: 45
-    whole runs (`beside.sh`), with the longest wait seen; one near 30 s is a finding (the
-    coordinator's terms, 2026-12-11). Separately, two nodes **can** hand a swept object
+    retries its debts every 30 s; the case prints both counts and the wait, and fails there if a debt is left. Separately, two nodes **can** hand a swept object
     back to each other while a third is away (space and traffic, no loss, ends when the third returns or is forgotten).
     Dagda mends it in 0.8.6, test first; "Please do not build round it".
 - **The sibling head and the collector (found-issues 31): into 0.98.0** (the coordinator, 2026-12-11), red test first, before
@@ -538,6 +553,10 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **No brute force testing** (the maintainer, 2026-12-11, word for word): "Remind all agents that bullshit brute force 1000 run
+  testing is poor engineering and will not be tolerated." A race is proved by one test that forces its order through the
+  injected clock, store or scheduling point, red then green, once. If an order cannot be forced, name the missing seam to the
+  coordinator before building it. The gate's steps stay, once each. A fuzz run has a stated purpose and a time limit.
 - An unreleased fix for a fault that can be used against a running service is pushed to neither server before its release:
   it stays on this machine, with a bundle under `../backups` (the coordinator, 2026-12-11), because both servers can be
   read by anyone. Ordinary work is pushed as before.
