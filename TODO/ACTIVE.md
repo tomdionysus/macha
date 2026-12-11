@@ -288,7 +288,8 @@ Its files and history were checked first and four private names folded out; the 
        it under its own identity and count it in votes. Custody is tried in both directions.
     4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
     5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
-    **How to build it** (read 2026-12-11; the script is not written): `tools/refusal-test.py` in `../macha-stack`, on
+    **How to build it** (2026-12-11): `tools/refusal-test.py` in `../macha-stack` is written, uncommitted and
+    has never run; it needs one core after the upgrade run. It stands on
     `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
     - *Compare the store:* `dagda-tools` (apt) on the refusing node, beside 0.97.2's libraries. `dagda-migrate --state
       /data/state --node-state /data/state --cluster-key /data/cluster.key --credential macha-custody --credentials-dir
