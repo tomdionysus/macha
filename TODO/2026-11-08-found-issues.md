@@ -291,6 +291,15 @@ Ordered by what they cost a user.
     `heads_revision()`, but it moves on every call to `accept_commit`, changed or not, so used as it is it would rebuild
     the inventory for nothing; the number must move only with the set, and the inventory must carry the one read before
     its walk. On Dagda 0.8.2 a mend closes the gate only between steps; its full effect needs 0.8.5.
+    **Mend written for 0.98.0** (2026-12-11, not yet committed): the number moves once per change of the set; the inventory and
+    the index carry the one read before the walk; a node that is behind answers one more than its own as known.
+    Not covered, and not new: with one usable head the release gate is open while the objects of a head set aside or not
+    readable are protected by their claims and the grace alone.
+32. **A missed notice of a second head at the same generation is not put right by maintenance alone** (read, 2026-12-11;
+    nothing run). A node announces a generation, not a head, and a peer that already stands at that number sees nothing new.
+    The same when the peer cannot be read in the one run the notice caused. The next converging read, membership change or
+    commit puts it right. No loss by itself: the other head's objects stand on their claims and the grace meanwhile. For the
+    release after 0.98.0, unless the coordinator decides otherwise.
 
 ## The live cluster
 
