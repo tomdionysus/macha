@@ -1,6 +1,14 @@
 # Completed and tested
 
-Last updated: 2026-12-10. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
+
+## 2026-12-11 -- 0.98.0 gate: package, on Dagda 0.8.2
+
+Passed at `afe8a930` in a clean `debian:trixie` container on build-3, 03:19Z: `0.98.0+git.gafe8a93` arm64, sha256
+`3e7c6c294531f648ff2451096101b0445772de39d1d535089fb74a908c49b82a`, lintian clean, every ffmpeg dependency at Debian's
+epoch 7. The step itself ended with 1 on a last `chmod` of files the container does not own, since corrected; the package
+was complete before it. The earlier package, of `42364814`, took Raspberry Pi's ffmpeg (epoch 8) and could not be
+installed on Debian. Not the staged file: that is built on Dagda 0.8.5.
 
 ## 2026-12-11 -- 0.98.0 gate: fuzz
 

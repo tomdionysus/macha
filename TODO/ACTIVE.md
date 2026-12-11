@@ -23,15 +23,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       only the sanitizer build option, the lintian override, documents and `LLMS.yaml` changed, no source file.
    2. **Package, and what is next.** `watch.sh <address> <host>
       <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
-      The package must be built again, in a clean Debian container: the one of `42364814` was built on the Pi against
-      Raspberry Pi's ffmpeg (epoch 8) and cannot be installed on Debian. `gate.sh package` now uses a `debian:trixie`
-      container with the stack's versions installed on that Pi, from `$G/stackdebs` when debs are there and apt
-      otherwise; **passed at `afe8a930`** (2026-12-11 03:19Z, build-3,
-      `0.98.0+git.gafe8a93`, sha256 `3e7c6c29...`, lintian ok, every ffmpeg dependency at Debian's epoch 7). The step
-      itself ended with 1 on a last `chmod` of files the container does not own, since corrected; the package was
-      complete before it. The deb is in `build/gate-098/debs` here. It is built again on 0.8.5, from nothing
-      (`CCACHE=off`), and that one is tested and staged. On a Pi with older stack packages name the versions:
-      `STACK="libdannan-dev=0.14.1 libdagda-dev=0.8.2"`; on a new Pi copy `gate.sh` and `macha.bundle` there first.
+      The package step passed at `afe8a930` in a clean `debian:trixie` container (COMPLETED.md); the deb is in
+      `build/gate-098/debs` here. It is built again on 0.8.5, from nothing (`CCACHE=off`), and that one is tested and
+      staged. `gate.sh package` takes the stack's packages from `$G/stackdebs` when debs are there and apt otherwise, at
+      the versions installed on that Pi; where those are older name them: `STACK="libdannan-dev=0.14.1
+      libdagda-dev=0.8.2"`. On a new Pi copy `gate.sh` and `macha.bundle` there first.
       **Watch it with `package-watch.sh <address> <host>` and the upgrade test with `upgrade-watch.sh`**, in the
       background: the scheduler gives two minutes' notice to yield to a priority session, and these stop the job and
       release the claim by themselves. **The sixth upgrade run began at 03:22Z on build-3** (claim `upgrade`, until
@@ -90,18 +86,15 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
       (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
    8. **The upgrade test, before the tag** (the coordinator, 2026-12-11; nothing like it existed): is 0.98.0 safe on a
-      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **Five runs, none past
-      0.97.2.** The fifth (01:29:41Z to 01:34:43Z) passed all of stage 1 on three 0.97.2 nodes, then 0.98.0's package
-      would not install (item 2's fault, the gate's and not Macha's). **The sixth runs on build-3 since
-      03:22:47Z**: one core,
-      in `/home/maintainer/gate-098/upgrade` with that deb, log `logs/upgrade.log`, ending in `== upgrade exit=`; copy the
-      script there first. Added since the fifth: a start whose log has `retention journal recovered` fails it. It also
-      compares the custody file's sha256 at every start, prints the deb's sha256, and takes debs that apt does not have yet
-      (`--new-libs`, for Dagda 0.8.5). The new script is in `upgrade/` on build-2 and build-3. While it waits for the collector it writes and removes a small file
-      (Open items), so a pass does not show that the collector finishes by itself. The coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in
-      `../macha-stack` (with its section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`. The first two
-      runs ended on the script's own faults (a listing raced its own deletes; the collector looks again only after
-      `no_progress_backoff_ms`, five minutes by default, now 5 s in the test) and say nothing about Macha.
+      store 0.97.2 wrote on Dagda 0.5.0, and can a node go back? **The sixth run is on, on build-3
+      since 03:22:47Z**: one core, in `/home/maintainer/gate-098/upgrade`, log `logs/upgrade.log`, ending in
+      `== upgrade exit=`. By 03:33Z: the upgrade one node at a time, the collector and each node read alone all passed on
+      0.98.0, and stage 4 (one node back) had begun. The five before it ended on faults of the script or the gate, none
+      of Macha's. A start whose log has `retention journal recovered` fails the test; the custody file's sha256 is
+      compared at every start; `--new-libs` takes debs that apt does not have yet (for Dagda 0.8.5). The collector is
+      woken by a small file at each look (Open items), so a pass does not show that it finishes by itself. The
+      coordinator gets each result. Not committed until it passes: `tools/upgrade-test.py` in `../macha-stack` (with its
+      section in `docs/packaging.md`), kept in the tree for every release, named in `docs/` and `LLMS.yaml`.
       - Three `debian:trixie` containers (`--device /dev/fuse`, `SYS_ADMIN`), replicas 3, each one's state on a Docker
         volume, the released `macha` 0.97.2 and `dannan-tools` 0.12.4 from apt, the new libraries installed beside.
         `collect_garbage: true`, a short `garbage_grace_ms`, small extents. Only stores it makes; volumes removed after.
@@ -111,7 +104,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
         restart; (4) read every file on each node with its peers stopped and its cache emptied; (5) one node back to
         0.97.2 with two on 0.98.0, changes both ways, then all three back, and (4) again; (6) with a node gone while
         debts to it stand, open that store with 0.97.2: a clean refusal, ignored debts, or damage.
-      - It also settles whether dannan-tools 0.14.1 reads custody made by 0.12.4 (`dannan-custody show`).
+      - Whether dannan-tools 0.14.1 reads custody made by 0.12.4 (`dannan-custody show`) is **still open**: the sixth run
+        printed "does NOT read it", but the cause it gave is `state path ... already in use`, as the script asked while
+        macha ran. Corrected in the script (the node is stopped for it); the run on 0.8.5 answers it.
       - Found by reading, for (6): Dagda 0.5.0 has no owed-copies journal (it came in 0.6.0), so 0.97.2 should ignore
         the debts, not refuse them as the CHANGELOG's 0.98.0 downgrade line says. Correct that line to what the test
         shows, with the cost (owed copies are not pursued until the node is on 0.8 again). Dagda confirmed
