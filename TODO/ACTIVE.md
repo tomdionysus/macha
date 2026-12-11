@@ -40,7 +40,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
        `store_node_->stop()` only after that.
     3. *The same pattern elsewhere, by search (every future, async call and detached thread in `src/`).* Clean: hydration
        (waits for all), ingest, `commit_call`, `metadata_manager.cpp` 691 and 1350 (an abandoned RPC owns its promise and
-       its payload). To finish: the two detached threads in `playback.cpp` (3431, 3789).
+       its payload). Playback's two
+       detached threads are counted and waited for at its stop. Nothing found.
     Then 40 runs alone without a failure, and the new cases under ASan and TSan with the rest.
   - **Case 2, `namespace_service/test_the_control_collector_keeps_an_unclaimed_namespace`** (5 of 45 alone). **The setup's
     edit in `../macha-stack` is not to be committed before the coordinator's question is answered:** when a claim is
@@ -53,7 +54,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     - Such a claim is not kept for ever by itself: the next release step drops it, as the head's clock covers its dot.
     - **Possible fault, not proven:** while one node of the roster is absent the debt is never paid, so each settlement
       claims again on the nodes present and fetches an object one of them has just swept; two nodes may keep giving it
-      back to each other. To be put to Dagda as a question, with the code's places.
+      back to each other. Put to Dagda as a question on 2026-12-11,
+      and to the coordinator; both answers are awaited.
     - The test's own state is artificial: its objects are live and the claim owed is a wanted one; only the wipe made it
       unexpected. So the setup's edit looks right, with a comment that says so. Proof owed: 45 short runs (`timeout 2.2`)
       without a failure, then whole runs. No retries and no longer waits.

@@ -273,6 +273,11 @@ Ordered by what they cost a user.
     acknowledged write; The maintainer (2026-12-07): fix `fsync` for
     creates and renames on `fix/fsync-metadata`; the acknowledgement batching stays. Fixed there (`775cf661`):
     `fsync` on any handle and `fsyncdir` wait for namespace publication and fail with a terminal block's error.
+30. **A failed writer leaves puts running** (run, 2026-12-11; the mend goes into 0.98.0): `~WriteHandle` drained its
+    background puts through a loop that stops at the first failure, so the puts behind it outlived the handle and could
+    write into a store that was stopping (segfault, 1 in 13 runs of `test_publication_writer_failure_stays_invisible`
+    alone). The destructor now cancels its own puts and waits for every one that runs. Reached in the product by a FUSE
+    publication that fails, then is dropped or replayed.
 
 ## The live cluster
 
