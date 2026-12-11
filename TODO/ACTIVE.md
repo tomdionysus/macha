@@ -257,8 +257,14 @@ Its files and history were checked first and four private names folded out; the 
     (`src/cluster/message_routes.hpp`) answers an unbound type 501, which `submit_ingest` (`cluster_jobs.cpp:482`) turns
     into 409 `node_not_ingest_capable`.
   - Fix: until the node has started, an unbound type is answered `503 node_starting`; after it, 501 as now. "Started" is after
-    `services->start()` (`service.cpp:585`), since the torrent plugin binds its routes there. Decide what a failed start
-    answers. `Retry-After` on the API's answer, as other "try later" answers have.
+    `services->start()` (`service.cpp:585`), since the torrent plugin binds its routes there. A failed start ends the
+    process and systemd starts it again, so it goes on answering `node_starting`.
+  - Design (2026-12-11): `MessageRoutes` gets `starting()`, called in `Service::start` before the node listens, and
+    `started()`; without them an unbound type is 501, as stand-ins and tests expect. `submit_ingest` gets an outcome
+    `starting`, and the API answers HTTP `503 node_starting` with `Retry-After`, apart from `node_unreachable`.
+  - Read: the job action, the torrent action and the torrent intent already turn any error reply into `503
+    node_unreachable`; the torrent job list took the 501 as "no torrent plugin" until its next poll, and with the 503
+    keeps what it last knew. No other caller in `src/` looks at the refusal's code.
   - Tests: node 1 held in recovery by the stage hook, submit through node 2 gives 503, then 202 once it has started; a
     peer that really cannot ingest (`tests/stand_in_peer.hpp`) keeps the 409.
   - Callers to check: macha-core, the command line, peers that forward an ingest, the torrent coordinator and the job list.
