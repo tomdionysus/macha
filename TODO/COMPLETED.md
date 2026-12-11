@@ -8,7 +8,9 @@ The workflow files' own commands at `1ec7d6c5`, in fresh `debian:trixie` contain
 checkout, format, SPDX, release build and tests (605 + 32 + 21); clang-tidy (64 minutes, 07:22Z); coverage (42 minutes, 08:05Z;
 605 + 32 + 21, 85.6% of lines, 95.6% of functions); CodeQL's build (14 minutes, 08:19Z; `init` and `analyze` cannot run
 there). Two runs were stopped by my watcher, not by a fault: the first when its claim ran out, the first sanitizer run
-to yield build-2. The sanitizer part and the `deb` steps are in ACTIVE.md until they end.
+to yield build-2. The `deb` workflow's steps at the 0.97.2 tag: build, tests
+(605 + 32 + 21), version check and lintian (45 minutes, build-1, 09:49Z; the upload step left out). The sanitizer part
+(build-3, 09:14Z): 604 of 605, 32 and 21 passed, no sanitizer report; its one failure is found-issues 25, open in ACTIVE.md.
 
 ## 2026-12-11 -- The author-change fix (a file being written lost its tail)
 

@@ -47,10 +47,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       32 + 21), clang-tidy, coverage, and CodeQL's build; the counts are in COMPLETED.md. **`ci-asan` ended 09:14Z with one
       case of 605 failed** (32 and 21 passed, no sanitizer report): a defect of Macha's since 0.91.1, found-issues 25,
       not caused by the repin or the workflow. Which release takes its fix is the maintainer's to say; after it, only this
-      configuration is run again. **Running:** `deb` (the 0.97.2 tag; builds, tests and lints, uploads nothing) on
-      build-1, claim `hosted-deb` to 10:04Z; an earlier run yielded build-2 after its build and first 605 cases passed. Logs `logs/hosted-<name>.log`. To run one again:
+      configuration is run again. `deb` passed at 09:49Z. Nothing of the
+      rehearsal is running. Logs `logs/hosted-<name>.log`. To run one again:
       `hosted/run.sh <name>` on the Pi, then `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>" [claim]`.
-      When `deb` has passed and `ci-asan` is settled, the rehearsal is done; only CodeQL's analysis is first tried on GitHub.
+      When `ci-asan` is settled, the rehearsal is done; only CodeQL's analysis is first tried on GitHub.
    4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
       corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
       (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
