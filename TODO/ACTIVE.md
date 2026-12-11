@@ -26,7 +26,7 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
   **Written, not compiled, not committed** (2026-12-11, in `../macha-stack`, on top of `719f2595`): the flag
   `MetadataReplica::collection_held()` is settled in `settle_collection_hold_locked` (metadata.cpp), asked by
   `MachaReachability` in `known_generation`, `release_head`, `release` and `within_control_epoch`; Status has
-  `diagnostics.metadata.collection_held` and `heads_not_counted`; docs and CHANGELOG are written with it (not yet `LLMS.yaml`).
+  `diagnostics.metadata.collection_held` and `heads_not_counted`; docs, CHANGELOG and `LLMS.yaml` are written with it.
   No stored format changed. Tests in `tests/test_maintenance_trace.cpp`: `test_a_head_set_aside_holds_claims_and_objects`,
   `test_an_unreadable_head_holds_claims_and_objects`, `test_collection_goes_on_once_a_head_set_aside_is_dropped`; more checks in
   `tests/test_storage_metadata.cpp`. **Next:** a queue entry named `gate` waits for 2 cores on any build Pi. Then build; the red
@@ -42,10 +42,8 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
 - **At the repin to Dagda 0.8.5:** put `test_a_head_accepted_during_a_sweep_keeps_what_it_names` (local,
   `build/gate-098/mid-sweep-case.cpp`) into `tests/test_maintenance_trace.cpp`, before "A viewer arriving while a repair step
   runs". Red on 0.8.2 as expected (build-5, once), since 0.8.2 does not ask again between deletes; it is not passed yet.
-- **Text for 0.98.0:** "Known limit" lines in `CHANGELOG.md`: the missed notice; claims owed to a peer lost with their author (case 2,
-  for a peer that does not know the head); collection stops while a damaged head stands; case 3. A sentence at `garbage_grace_ms` in
-  `docs/configuration.md`, the rule in `docs/operations.md`, the reason `node_starting` in `docs/api.md` and `LLMS.yaml`; check that
-  `test_an_abandoned_writer_cancels_no_other_publication` names its rule in its comment.
+- **Text for 0.98.0: written** beside the rule (four known limits in `CHANGELOG.md`, the rule in `docs/operations.md`, `metadata.md`,
+  `storage.md`, `garbage_grace_ms` in `configuration.md`, `node_starting` in `api.md`, `LLMS.yaml`). The writer test's comment names its rule.
 - **A condition of the live install** (the coordinator; nothing on the live nodes now): before each stop write down the node's accepted
   head and its clock; after the start the head in use must cover them before any write is let in; unreadable head: stop the node,
   write nothing. Find which existing command or log line shows them and whether writes can be kept out until then; tell the
