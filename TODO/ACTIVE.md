@@ -12,7 +12,7 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In hand (2026-12-11 15:00Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
+**In hand (2026-12-11 15:15Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
 the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
 `COMPLETED.md`, "0.98.0's last mends".
 - **First, the small rule (the coordinator, 2026-12-11; the last source change of 0.98.0).** While an accepted head is set aside or
@@ -23,18 +23,16 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
     Status if that needs no stored format;
   - forced tests, red first, once each: one per kind of head (the claim stays and the object stays), and one that collection goes
     on once the head is usable or dropped. No stored format changes.
-  **Design, worked out by reading, no line written yet.** One flag on `MetadataReplica` (`collection_held()`, true at construction),
-  settled in `note_heads_locked` (so under `m_`, at each change of the set) and in `mark_recovered`. Held while the set is empty,
-  recovery is required, or an accepted head is unreadable, set aside, or (with more than one head) in the persisted
-  set-aside times, which gives the reason right after a restart. So those times load before the first note, and `set_aside` and
-  `expire_set_aside` note after they change them. The two WARNs go there too.
-  `MachaReachability` asks it through `MetadataServer`: `release_head()` answers none, `known_generation()` answers "behind" (Dagda
-  asks it before each CONTROL delete, and from 0.8.5 before each DATA delete), `release()` answers incomplete,
-  `within_control_epoch()` refuses. `known_collection_generation()` stays as it is. Several usable heads keep today's gate.
-  To check: that a held pass does not make the maintenance loop spin; that `diagnostics()` may read the flag; whether repair's
-  reclaim of surplus copies deletes by claims. Tests: `tests/test_maintenance_trace.cpp`, beside
-  `test_a_node_that_is_behind_deletes_nothing`, with `accept_sibling_head` (`tests/test_support.hpp:76`) and `replica.set_aside`;
-  for the unreadable head `flip_history_frame` as in `tests/test_storage_metadata.cpp:1020`.
+  **Written, not compiled, not committed** (2026-12-11, in `../macha-stack`, on top of `719f2595`): the flag
+  `MetadataReplica::collection_held()` is settled in `settle_collection_hold_locked` (metadata.cpp), asked by
+  `MachaReachability` in `known_generation`, `release_head`, `release` and `within_control_epoch`; Status has
+  `diagnostics.metadata.collection_held` and `heads_not_counted`; docs and CHANGELOG are written with it (not yet `LLMS.yaml`).
+  No stored format changed. Tests in `tests/test_maintenance_trace.cpp`: `test_a_head_set_aside_holds_claims_and_objects`,
+  `test_an_unreadable_head_holds_claims_and_objects`, `test_collection_goes_on_once_a_head_set_aside_is_dropped`; more checks in
+  `tests/test_storage_metadata.cpp`. **Next:** a queue entry named `gate` waits for 2 cores on any build Pi. Then build; the red
+  run is the same tree with `src/ledger/macha_reachability.cpp` as at `719f2595` (the first two tests must fail), the green run
+  with the new one, then the ordinary suite once. To look at: that a held pass does not spin the maintenance loop, and whether
+  repair's reclaim of surplus copies deletes by claims.
 - **Then, on that source, once each:** release build and the ordinary suite; ASan with UBSan; lint; tidy; TSan with `-fsigned-char`
   (`gate.sh`'s `tsan` step needs the flag; a failure is read for which of the two it is). One claim per step. The ASan run on
   `719f2595` was stopped while it built its dependencies, on the coordinator's word: no result. Ship a new `macha.bundle` first.
@@ -52,11 +50,8 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
   head and its clock; after the start the head in use must cover them before any write is let in; unreadable head: stop the node,
   write nothing. Find which existing command or log line shows them and whether writes can be kept out until then; tell the
   coordinator and put it in `docs/packaging.md`.
-- **`node_starting` in the clients** (the coordinator's terms): one retry, not a loop, only for that reason, after `Retry-After` with an
-  upper bound, then the present message. Read: safe for a mutation, since the
-  reply is sent only when the peer has no handler for the request, so nothing has begun; and `Access-Control-Expose-Headers` names
-  `Retry-After` already (`src/http/http.cpp:1493`). Not a condition of 0.98.0. Write it into the
-  plan of each client Macha looks after and name the others to the coordinator, React Native and Tizen included.
+- **`node_starting` in the clients**: reported to the coordinator on 2026-12-11 (safe for one retry, header already exposed). Macha looks
+  after none of the clients, so it has no client plan to write it into; the coordinator takes the five to Tom. Not a condition.
 
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
