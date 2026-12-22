@@ -58,6 +58,17 @@ using namespace std::chrono_literals;
 
 namespace macha::test_support {
 
+// An entropy source whose bytes count up from 0 across its draws, so each draw
+// differs and a test can say what it gets.
+inline Entropy counting_entropy() {
+    return [next = std::make_shared<uint8_t>(0)](size_t count) {
+        Bytes out(count);
+        for (auto& byte : out)
+            byte = (*next)++;
+        return out;
+    };
+}
+
 class CapturingLogger final : public Logger {
     LogLevel level_;
 

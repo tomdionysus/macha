@@ -64,27 +64,21 @@ std::string content_range(const ByteRange& range, uint64_t size) {
            std::to_string(range.offset + range.length - 1) + "/" + std::to_string(size);
 }
 
-// Not in the parts' bytes in practice: a FNV-1a digest of what the response
-// covers, behind a fixed prefix. Deterministic, so no randomness is needed.
-std::string byteranges_boundary(const std::vector<ByteRange>& ranges, uint64_t size,
-                                std::string_view mime) {
-    uint64_t hash = 0xcbf29ce484222325ULL;
-    const auto mix = [&hash](uint64_t value) {
-        for (int i = 0; i < 8; ++i) {
-            hash ^= (value >> (i * 8)) & 0xff;
-            hash *= 0x100000001b3ULL;
-        }
-    };
-    mix(size);
-    for (const auto& range : ranges) {
-        mix(range.offset);
-        mix(range.length);
+// 128 bits drawn for each response behind a fixed prefix: a file cannot hold a
+// boundary no one could know when it was written.
+std::string byteranges_boundary(const Entropy& entropy) {
+    static constexpr char digits[] = "0123456789abcdef";
+    constexpr size_t boundary_bytes = 16;
+    const auto drawn = entropy(boundary_bytes);
+    if (drawn.size() != boundary_bytes)
+        throw std::runtime_error("entropy source returned " + std::to_string(drawn.size()) +
+                                 " bytes, wanted 16");
+    std::string boundary = "macha-byteranges-";
+    for (const auto byte : drawn) {
+        boundary.push_back(digits[byte >> 4]);
+        boundary.push_back(digits[byte & 0x0f]);
     }
-    for (const char c : mime)
-        mix(static_cast<unsigned char>(c));
-    std::array<char, 17> hex{};
-    std::snprintf(hex.data(), hex.size(), "%016llx", static_cast<unsigned long long>(hash));
-    return std::string("macha-byteranges-") + hex.data();
+    return boundary;
 }
 
 // A multipart/byteranges body: each part's header text, then its bytes from the
@@ -243,7 +237,8 @@ RangeRequest parse_range(const HttpRequest& request, uint64_t size) {
 
 HttpResponse ranged_response(
     const HttpRequest& request, uint64_t size, std::string mime,
-    const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body) {
+    const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body,
+    const Entropy& entropy) {
     const auto range = parse_range(request, size);
     if (range.unsatisfiable) {
         auto response = http_error(416, "bad_range", "requested byte range is not satisfiable");
@@ -265,7 +260,7 @@ HttpResponse ranged_response(
         response.headers["Content-Range"] = content_range(only, size);
         return response;
     }
-    const auto boundary = byteranges_boundary(range.ranges, size, mime);
+    const auto boundary = byteranges_boundary(entropy);
     response.stream =
         std::make_shared<ByteRangesBody>(range.ranges, size, mime, boundary, make_body);
     response.content_type = "multipart/byteranges; boundary=" + boundary;

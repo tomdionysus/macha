@@ -1021,7 +1021,8 @@ HttpResponse CatalogueApi::media_content(const HttpRequest& request, const std::
     auto response = ranged_response(request, source->size, file_mime(name),
                                     [read](uint64_t offset, uint64_t length) {
                                         return std::make_shared<ReaderBody>(read, offset, length);
-                                    });
+                                    },
+                                    entropy_);
     if (response.status == 416)
         return response;
     // A media id names its bytes, so the content never changes.
@@ -1104,7 +1105,8 @@ HttpResponse CatalogueApi::media_conversion(const HttpRequest& request, const st
             ranged_response(request, source->size, file_mime("book." + format),
                             [read](uint64_t offset, uint64_t length) {
                                 return std::make_shared<ReaderBody>(read, offset, length);
-                            });
+                            },
+                            entropy_);
         if (response.status == 416)
             return response;
         response.headers["Cache-Control"] = "private, max-age=31536000, immutable";
