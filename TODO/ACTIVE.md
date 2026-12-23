@@ -74,7 +74,11 @@ coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
 - Owed: announce to Core and every client
   before the release; docs/api.md's "Clients sort for display themselves" line goes; tests from the spec, red first.
 
-**Artwork at six widths (the maintainer, 2026-12-22, direct; ships with the catalogue lists).** "Make it 6 sizes 160 -
+**Artwork at six widths: moved to a shared media library (the maintainer via the coordinator, 2026-12-23).** A new stack
+library below Macha and Hearth takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
+first; it waits for the maintainer to open its session. Do not build the resizer in Macha; until the move (at a minor),
+artwork lists only the original. Macha's needs list went to the coordinator 2026-12-23. The design below is the input.
+**Original ruling (the maintainer, 2026-12-22, direct).** "Make it 6 sizes 160 -
 1920"; "Generate a resize engine with a priority queue and hints. The ingest prompts it, as does views of a season etc, as do
 requests."
 - Widths 160, 320, 480, 720, 1280, 1920 for every role, aspect kept, never upscaled; each one its own content-addressed
