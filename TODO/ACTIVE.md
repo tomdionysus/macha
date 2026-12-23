@@ -59,10 +59,9 @@ workflows and the install documents. Next, in order:
      how a node of the previous version answers it during a rolling upgrade, as for MCAT0024 shards.
 
 **Owed:**
-- 0.97.3 in the apt repository. The publish of 2026-12-23 21:35Z carried only up to 0.97.2, because the deb had
-  not been staged; its four files are now in `tomcully-apt/incoming/macha/0.97.3/`, hashes checked. The maintainer
-  publishes again, then Macha rechecks the index. Also remove the `../macha-main` and `../macha-release`
-  worktrees.
+- node-e still runs 0.97.2. The 0.97.3 deploy was put to the maintainer as three nodes and node-e was left out by
+  oversight, not by a decision. Its deploy waits for the maintainer's yes.
+- Remove the `../macha-main` and `../macha-release` worktrees.
 - Next after the root password: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
 
 **Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the

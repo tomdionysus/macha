@@ -16,6 +16,8 @@ After the deploy the apt repository answered 404: tomcully-com's mount namespace
 restarts and the coordinator's `PartOf=`/`After=macha.service` drop-in on all three nodes; the packaging note is on
 `feature/stack-config`. Dependency update closed by the coordinator: Macha bundles no third-party code; actions bumped
 (checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
+In the apt repository since the index of 2026-12-23 21:48:51Z: signature good, `Packages` matches it, and the served arm64 deb
+has the staged SHA-256 (`978de89e...`).
 
 ## 0.98.0's last mends (2026-12-11, `719f2595`)
 
