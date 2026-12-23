@@ -25,11 +25,11 @@ project:
     cataloguing and playing.
   kind: service
   status: beta
-  version: "0.97.2"
+  version: "0.97.3"
   license: GPL-3.0-or-later
   repository: https://github.com/tomdionysus/macha
   manifest: https://raw.githubusercontent.com/tomdionysus/macha/HEAD/LLMS.yaml
-  checked_against: "0.97.2"
+  checked_against: "0.97.3"
   intent:
     goals:
       - Every node is an equal peer that accepts writes and serves the whole library on its own.
@@ -252,6 +252,13 @@ standards:
     url: https://www.rfc-editor.org/rfc/rfc9112
     relationship: implements
     conformance: The only HTTP version served. HTTP/2 and TLS need a proxy in front of the node.
+  - name: MIME multipart
+    title: "Multipurpose Internet Mail Extensions (MIME) Part Two: Media Types"
+    publisher: IETF
+    identifier: RFC 2046
+    url: https://www.rfc-editor.org/rfc/rfc2046
+    relationship: implements
+    conformance: Partial. multipart/byteranges answers to several ranges, each separated by a boundary drawn from 16 random bytes, so it cannot be foreseen.
   - name: HLS
     title: HTTP Live Streaming
     publisher: IETF
