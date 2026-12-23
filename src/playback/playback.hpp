@@ -30,10 +30,11 @@ class PlaybackManager {
     // listing (its availability); reads only, never waits.
     using MediaFacts = std::function<void(Json::Object& entry, std::string_view media_id)>;
     // `time`: what sessions' idle clocks and a failed start's retention are
-    // measured by.
+    // measured by. `entropy`: what multipart/byteranges boundaries are drawn from.
     PlaybackManager(
         FileSystem&, TranscodeRateBook&, RetainedMemoryLedger&, CatalogueManager&,
-        const CatalogueApiConfig&, StreamingConfig, std::shared_ptr<MediaEngine> = {},
+        const CatalogueApiConfig&, StreamingConfig, Entropy entropy,
+        std::shared_ptr<MediaEngine> = {},
         std::function<size_t(const std::vector<std::string>&)> request_media_profiles = {},
         MediaInformationService* media_information = nullptr, MediaFacts media_facts = {},
         const TimeSource& time = steady_time_source());

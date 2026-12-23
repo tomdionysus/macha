@@ -1,7 +1,7 @@
 [Unit]
 Description=Macha distributed filesystem and media server
 Documentation=file://@CMAKE_INSTALL_FULL_DOCDIR@/README.md
-After=network-online.target
+After=network-online.target time-sync.target
 Wants=network-online.target
 ConditionPathExists=@MACHA_CONFIG_FILE@
 

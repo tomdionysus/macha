@@ -5509,7 +5509,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_warm_read_defers_remote_refresh
     frontend->stop();
 
     CatalogueHintQueue catalogue2_hints(cluster.path() / "catalogue2-hints");
-    CatalogueApi api(catalogue2, catalogue2_hints);
+    CatalogueApi api(catalogue2, catalogue2_hints, counting_entropy());
     auto status_response = api.handle({.method = "GET",
                                        .path = "/api/v1/catalogue/status",
                                        .query = {},
@@ -6146,7 +6146,7 @@ MACHA_FAST_TEST("hydration_catalogue", test_a_page_resumes_after_its_cursor_and_
 
 MACHA_TEST("hydration_catalogue", test_catalogue_lists_page_in_key_order) {
     CatalogueNode node("catalogue-paging");
-    CatalogueApi api(node.catalogue(), node.hints());
+    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy());
     for (int i = 0; i < 25; ++i)
         (void)node.upsert("movie:" + std::to_string(100 + i), CatalogueKind::movie,
                           "Paging " + std::string(1, static_cast<char>('z' - i)));
@@ -6231,7 +6231,7 @@ MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could
     };
     std::vector<std::string> asked;
     CatalogueApi api(
-        node.catalogue(), node.hints(),
+        node.catalogue(), node.hints(), counting_entropy(),
         [&](const std::vector<std::string>& ids) -> size_t {
             // Background profiling takes only this one.
             return ids == std::vector<std::string>{"macha:queued"} ? 1 : 0;
@@ -6389,7 +6389,7 @@ MACHA_TEST("hydration_catalogue", test_the_segments_route_serves_a_medias_chapte
     MediaProbeResult plain = chaptered;
     plain.chapters.clear();
     CatalogueApi api(
-        node.catalogue(), node.hints(), [](const std::vector<std::string>&) -> size_t { return 0; },
+        node.catalogue(), node.hints(), counting_entropy(), [](const std::vector<std::string>&) -> size_t { return 0; },
         [&](const std::string& id) -> std::optional<MediaProbeResult> {
             if (id == "macha:chaptered")
                 return chaptered;
@@ -6430,7 +6430,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
     // artwork is display-only; artwork URLs are signed, stable, capability
     // exempt and refuse tampering or expiry; media indexes are served immutably.
     CatalogueNode node("catalogue-api");
-    CatalogueApi api(node.catalogue(), node.hints());
+    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy());
     const auto call = [&](CatalogueApi& on, std::string method, std::string path,
                           std::string body = {},
                           std::map<std::string, std::string, std::less<>> headers = {}) {
@@ -6583,7 +6583,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
                                            album.revision);
         CHECK(Config{}.catalogue.api.artwork_capability_ttl == std::chrono::hours(24 * 30));
         const std::chrono::milliseconds ttl = std::chrono::hours(24);
-        CatalogueApi signing(node.catalogue(), node.hints(), {}, {}, ttl);
+        CatalogueApi signing(node.catalogue(), node.hints(), counting_entropy(), {}, {}, ttl);
         const auto artwork_url = [&](CatalogueApi& on) {
             const auto response =
                 call(on, "GET", "/api/v1/catalogue/items/album%3Asigned-url-test");
@@ -6672,7 +6672,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
         CHECK(!api.capability_request(with({})));
         // A correctly signed but expired URL is refused: expiry itself is
         // enforced. Minted through the real signing path with a 1 ms TTL.
-        CatalogueApi short_lived(node.catalogue(), node.hints(), {}, {}, 1ms);
+        CatalogueApi short_lived(node.catalogue(), node.hints(), counting_entropy(), {}, {}, 1ms);
         const auto expired = signed_request(artwork_url(short_lived));
         std::this_thread::sleep_for(20ms);
         CHECK(!api.capability_request(expired));
@@ -6699,7 +6699,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
             CHECK(std::string(loaded->begin(), loaded->end()) == body);
         }
         int calls = 0;
-        CatalogueApi index_api(node.catalogue(), node.hints(), {}, {}, std::chrono::hours(24 * 30),
+        CatalogueApi index_api(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(24 * 30),
                                {}, [&](const std::string& id) -> std::optional<Bytes> {
                                    ++calls;
                                    if (id == media_id)
@@ -6909,7 +6909,7 @@ MACHA_HEAVY_TEST("hydration_catalogue", test_catalogue_sync_search_and_artwork_g
         },
         10s));
 
-    CatalogueApi api(s3.catalogue(), s3.catalogue_hints());
+    CatalogueApi api(s3.catalogue(), s3.catalogue_hints(), counting_entropy());
     CHECK(!s3.catalogue().definitely_absent(show.id));
     CHECK(s3.catalogue().definitely_absent("show:does-not-exist"));
     auto missing_clear =
@@ -7527,7 +7527,7 @@ MACHA_TEST("hydration_catalogue",
     // The API: filters by author and series, reference checks, the book's
     // fields in its JSON, the author's effective artwork, the profile
     // answer and the content route.
-    CatalogueApi api(node.catalogue(), node.hints(), {}, {}, std::chrono::hours(1), {}, {}, {},
+    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {}, {},
                      [&](const std::string& media_id) -> std::optional<MediaContentSource> {
                          auto found = fs.find_media(media_id);
                          if (!found)
@@ -7974,9 +7974,9 @@ MACHA_TEST("hydration_catalogue", test_books_are_converted_through_the_catalogue
                                       return handle->read(offset, into);
                                   }};
     };
-    CatalogueApi api(node.catalogue(), node.hints(), {}, {}, std::chrono::hours(1), {}, {}, {},
+    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {}, {},
                      content, &conversions);
-    CatalogueApi without(node.catalogue(), node.hints(), {}, {}, std::chrono::hours(1), {}, {}, {},
+    CatalogueApi without(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {}, {},
                          content);
     const auto call = [](CatalogueApi& on, std::string method, std::string path,
                          std::map<std::string, std::string, std::less<>> query = {},

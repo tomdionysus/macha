@@ -20,6 +20,8 @@ class CatalogueApi {
   private:
     CatalogueManager& catalogue_;
     CatalogueHintQueue& hints_;
+    // Draws each multipart/byteranges boundary.
+    Entropy entropy_;
     // A media id's file for the content route; absent in fixtures without a
     // filesystem.
     MediaContent media_content_;
@@ -50,7 +52,7 @@ class CatalogueApi {
 
   public:
     using AvailabilitySource = std::function<std::shared_ptr<const AvailabilitySnapshot>()>;
-    CatalogueApi(CatalogueManager& catalogue, CatalogueHintQueue& hints,
+    CatalogueApi(CatalogueManager& catalogue, CatalogueHintQueue& hints, Entropy entropy,
                  std::function<size_t(const std::vector<std::string>&)> request_media_profiles = {},
                  std::function<std::optional<MediaProbeResult>(const std::string&)>
                      resolve_media_profile = {},
@@ -59,7 +61,8 @@ class CatalogueApi {
                  std::function<std::optional<Bytes>(const std::string&)> keyframe_index = {},
                  AvailabilitySource availability = {}, MediaContent media_content = {},
                  MediaConversions* conversions = nullptr)
-        : catalogue_(catalogue), hints_(hints), media_content_(std::move(media_content)),
+        : catalogue_(catalogue), hints_(hints), entropy_(std::move(entropy)),
+          media_content_(std::move(media_content)),
           conversions_(conversions), request_media_profiles_(std::move(request_media_profiles)),
           resolve_media_profile_(std::move(resolve_media_profile)),
           artwork_capability_ttl_(artwork_capability_ttl), media_size_(std::move(media_size)),

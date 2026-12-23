@@ -41,11 +41,14 @@ class LetterBody final : public HttpBodySource {
 };
 
 HttpResponse respond(std::optional<std::string> range, uint64_t size = 10,
-                     uint64_t short_after = UINT64_MAX) {
-    return ranged_response(with_range(std::move(range)), size, "text/plain",
-                           [short_after](uint64_t offset, uint64_t length) {
-                               return std::make_shared<LetterBody>(offset, length, short_after);
-                           });
+                     uint64_t short_after = UINT64_MAX,
+                     const Entropy& entropy = counting_entropy()) {
+    return ranged_response(
+        with_range(std::move(range)), size, "text/plain",
+        [short_after](uint64_t offset, uint64_t length) {
+            return std::make_shared<LetterBody>(offset, length, short_after);
+        },
+        entropy);
 }
 
 // The whole stream, read `step` bytes at a time.
@@ -189,10 +192,32 @@ MACHA_FAST_TEST("http_ranges", test_several_ranges_are_served_as_multipart_byter
     REQUIRE(response.stream->read(expected.size() - 9, tail) == 9);
     CHECK(std::string(tail.begin(), tail.end()) == expected.substr(expected.size() - 9));
     CHECK(response.stream->read(expected.size(), tail) == 0);
+}
 
-    // The same request gets the same boundary; a different one another.
-    CHECK(respond("bytes=4-5,0-1,-1").content_type == response.content_type);
-    CHECK(respond("bytes=4-6,0-1").content_type != response.content_type);
+MACHA_FAST_TEST("http_ranges", test_the_multipart_boundary_cannot_be_foreseen) {
+    // A boundary the body can contain breaks the parts apart where it appears, and
+    // anyone who can foresee it can put it in a file. Each response draws its own.
+    const auto entropy = counting_entropy();
+    const auto first = respond("bytes=4-5,0-1,-1", 10, UINT64_MAX, entropy);
+    const auto second = respond("bytes=4-5,0-1,-1", 10, UINT64_MAX, entropy);
+    CHECK(first.status == 206);
+    CHECK(first.content_type ==
+          "multipart/byteranges; boundary=macha-byteranges-000102030405060708090a0b0c0d0e0f");
+    CHECK(second.content_type ==
+          "multipart/byteranges; boundary=macha-byteranges-101112131415161718191a1b1c1d1e1f");
+}
+
+MACHA_FAST_TEST("http_ranges", test_a_short_entropy_draw_is_refused) {
+    const Entropy short_draw = [](size_t) { return Bytes(15); };
+    bool refused = false;
+    try {
+        respond("bytes=0-1,4-5", 10, UINT64_MAX, short_draw);
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+    // A single range needs no boundary, so draws nothing.
+    CHECK(respond("bytes=0-1", 10, UINT64_MAX, short_draw).status == 206);
 }
 
 MACHA_FAST_TEST("http_ranges", test_a_short_part_read_ends_the_multipart_read_there) {

@@ -1872,9 +1872,9 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                     if (rc == AVERROR_INVALIDDATA) {
                         if (!pipe.invalid_packet_reported) {
                             pipe.invalid_packet_reported = true;
-                            Log::warn("libav decoder dropping invalid packets media=" +
-                                      source.media_id +
-                                      " stream=" + std::to_string(pipe.input_index));
+                            Log::warn(
+                                "libav decoder dropping invalid packets media=" + source.media_id +
+                                " stream=" + std::to_string(pipe.input_index));
                         }
                         av_packet_unref(packet.get());
                         continue;
