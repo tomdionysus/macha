@@ -53,12 +53,12 @@ jobs:
           cmake --install /opt/dagda-build --prefix /usr/local
           ldconfig
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: c-cpp
           build-mode: manual
@@ -68,6 +68,6 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMACHA_BUILD_TESTS=OFF
           cmake --build build -j "$(nproc)"
 
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:c-cpp"
