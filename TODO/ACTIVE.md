@@ -26,6 +26,18 @@ founding node's accounts (`seed_founding_accounts`). Next, in order:
 3. The suite once. Tests that build a founding `Config` without `config_for` may need `seed_founding_accounts`.
 4. Push to both remotes. CodeQL #2 stays open until this reaches `develop`.
 
+**Also in progress: the catalogue lists' first slice, uncommitted in the working tree and never compiled.** Kept out of any
+commit until item 1's change is built and pushed. `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
+ICU keys, one kind's items in the title and year sorts, prefix filter, offset and cursor pages) with
+`tests/test_catalogue_order.cpp` (10 cases from the spec). ICU is added to `CMakeLists.txt`, `debian/control`, both
+workflows and the install documents. Next, in order:
+1. Install `libicu-dev` on the machine that gives cores (it is not checked which have it); build, run
+   `--filter catalogue_order`, mend, then commit. No red run has been made: show one by breaking a rule once (say, year
+   ties descending), then restore it.
+2. `added_ns` on each item (a catalogue format change) and its two sorts; `title_from`; the cursor's text form with the
+   collation version and its bounds; the order cached per snapshot in `CatalogueManager` and charged to the ledger.
+3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
+
 **Done 2026-12-23:** 0.97.3 released, deployed (live-a, live-b, live-c at 0.97.3) and on GitHub; the apt 404 after the
 deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by restarts and the coordinator's
 `PartOf=`/`After=macha.service` drop-in on all three; the packaging note is on this branch. Dependency update closed by the
@@ -627,6 +639,9 @@ Its files and history were checked first and four private names folded out; the 
   its hash is stored. Reason: no cleartext password at rest.
 - 2026-12-23, with Core: catalogue list ties stay ascending (sort_title, id) under `-year` and `-added`.
 - 2026-12-23, with the coordinator: tell each other before acting on a shared host.
+- 2026-12-23, Macha: a `title_prefix` holding a digit is not one binary-search range, as the accepted design said. Digits
+  collate as numbers, so 1, 10 and 100 are apart; the text before the first digit gives the range and the titles in it are
+  compared as written. Reason: "1" must find "10 Lamps". The API as announced does not change.
 
 - **0.97.3 is released as a patch** (the maintainer, 2026-12-22, question dialog: "Yes, release 0.97.3"): the boundary fix
   and the unit ordering, without waiting for 0.98.0. Deploying it waits for his separate yes.
