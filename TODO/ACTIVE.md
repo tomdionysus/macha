@@ -29,7 +29,7 @@ founding node's accounts (`seed_founding_accounts`). Next, in order:
 **Also in progress: the catalogue lists' first slice, uncommitted in the working tree and never compiled.** Kept out of any
 commit until item 1's change is built and pushed. `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
 ICU keys, one kind's items in the title, year and added sorts, prefix filter, `title_from`, offset and cursor pages, the
-cursor's text form) with `tests/test_catalogue_order.cpp` (17 cases from the spec); `added_ns` on each item (shard format
+cursor's text form) with `tests/test_catalogue_order.cpp` (21 cases from the spec); `added_ns` on each item (shard format
 MCAT0024, set only by `CatalogueManager`), with cases in `test_hydration_catalogue.cpp` and `test_invariants.cpp`. ICU is added to `CMakeLists.txt`, `debian/control`, both
 workflows and the install documents. Next, in order:
 1. Install `libicu-dev` on the machine that gives cores (it is not checked which have it); build, run
@@ -48,7 +48,8 @@ workflows and the install documents. Next, in order:
      is a real number and comes first. Under `series=` the number is the book's index in that series, none last. It is
      refused (400) without `parent` or `series`, and has no reversed form. Defaults: `number` under `parent` and `series`,
      but `year` when the parent is an artist and under `author`; `title` elsewhere. Every other sort is accepted with
-     any of the three. No `limit` still answers the whole list in one page (Core relies on it).
+     any of the three. The sort and the filters are written in `CatalogueOrder` with 4 cases, not compiled; the defaults
+     and the refusals are the route's. No `limit` still answers the whole list in one page (Core relies on it).
    - The articles live in the catalogue's manifest (`CatalogueManifest`, `src/catalogue/catalogue.cpp`), with the time they
      were set: no other cluster-stored setting exists, the root then covers them, and `commit` already swaps the root
      against the one expected. `CatalogueSnapshot` and `CatalogueView` carry them, so `CatalogueOrders` takes them from the
