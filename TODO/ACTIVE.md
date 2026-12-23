@@ -42,13 +42,17 @@ workflows and the install documents. Next, in order:
    To settle: older shards are read and take the new format only when next written, so the MCAT0023 reader stays until
    every shard is rewritten once; and a rescan that gives a file a new item id dates it as newly added.
 3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
-   Two points found on reading `src/api/catalogue_api.cpp`, to settle before the routes are written:
+   Two points found on reading `src/api/catalogue_api.cpp`:
    - `items?parent=` holds seasons, episodes or tracks, which the agreed sorts (title, year, added) would put in the wrong
-     order. Proposed to Core: `sort=number` (season, disc, episode, track number, then title and id), the default when
+     order. Asked Core 2026-12-23, answer awaited: `sort=number` (season, disc, episode, track number, then title and id), the default when
      `parent` is given and refused without it; `title` stays the default elsewhere.
-   - No cluster-stored setting exists to model the articles on. Proposed: in the catalogue's manifest, so the root covers
-     them, a list and its articles never disagree, and a change reaches every node as any catalogue commit does. It is a
-     manifest format change and needs a merge rule for two nodes changing it at once.
+   - The articles live in the catalogue's manifest (`CatalogueManifest`, `src/catalogue/catalogue.cpp`), with the time they
+     were set: no other cluster-stored setting exists, the root then covers them, and `commit` already swaps the root
+     against the one expected. `CatalogueSnapshot` and `CatalogueView` carry them, so `CatalogueOrders` takes them from the
+     view. `merge_catalogue_snapshots`: a side that alone changed them wins; both changed, the later time wins, ties by
+     content. It never refuses, since a refusal would leave the items' merge undone too. A manifest format change:
+     check every reader of the manifest first (`src/ledger/macha_reachability.cpp`, the metadata dump tool), and
+     how a node of the previous version answers it during a rolling upgrade, as for MCAT0024 shards.
 
 **Done 2026-12-23:** 0.97.3 released, deployed (live-a, live-b, live-c at 0.97.3) and on GitHub; the apt 404 after the
 deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by restarts and the coordinator's
