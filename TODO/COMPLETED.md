@@ -8,7 +8,9 @@ The multipart/byteranges boundary comes from 16 bytes of the injected entropy so
 0.97.2's boundary hashed the size and ranges, so content could contain it (RFC 2046). The unit orders
 `After=time-sync.target`. Red on build-1: `http_ranges` 7 of 8 (`test_the_multipart_boundary_cannot_be_foreseen`); green on
 build-2: 9 of 9, then the suite once, 607 + 32 + 21. arm64 deb built on build-6 in a trixie container, lintian clean, version
-0.97.3, unit ordering checked in the package. Tag `0.97.3` on `main` (`d88ac844`, LLMS.yaml passes its checker).
+0.97.3, unit ordering checked in the package. Tag `0.97.3` on `main` (`d88ac844`, LLMS.yaml passes its checker). CI's format check needed a whitespace-only
+commit (`10c3d34b`); then CI and CodeQL green on `develop` and `main`. Deployed to live-a, live-b, live-c on 2026-12-23
+(each status ok at 0.97.3); GitHub release made.
 
 ## 0.98.0's last mends (2026-12-11, `719f2595`)
 

@@ -12,16 +12,18 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**0.97.3 released (2026-12-23), on the maintainer's yes (2026-12-22, question dialog; deploy is a separate yes).** Tag
-`0.97.3` on `main` (`d88ac844`); `develop` at `d073a44e`; both and the tag pushed to origin and `forge`. Still owed, in order:
-- The maintainer signs and publishes `build/debs/0.97.3/macha_0.97.3_arm64.deb` (sha256 `978de89e...557394f`) to the apt
-  repository.
-- Read GitHub CI and CodeQL on `develop` and `main` (runs `51249344789`, `51249344819`, `51249344737`, `51249344840`) when they
-  end; a failure is P0.
-- Merge `develop` into `feature/stack-config`; remove the `../macha-main` and `../macha-release` worktrees.
-- Tell the coordinator (LDC) the unit takes `After=time-sync.target` only: consumers of that target order after it and do not
-  pull it in (systemd.special(7)).
-- Ask the maintainer: deploy 0.97.3 to the live nodes; a GitHub release object, if that is wanted.
+**0.97.3 released and deployed (2026-12-23).** Tag `0.97.3` (`d88ac844`); CI's format check failed on seven files, fixed
+whitespace-only (`10c3d34b`, merged to `main` as `f3142c19`); CI then green on `develop` and `main`, CodeQL green. Deployed
+from `build/debs/0.97.3/macha_0.97.3_arm64.deb` (sha256 checked) by `apt-get install ./...`: live-a 15:38, live-b, live-c,
+each `"status":"ok"` at 0.97.3. GitHub release made (notes `build/release-0.97.3.md`). `develop` merged into
+`feature/stack-config` (`8f6c3751`, pushed).
+- **Open, reported to the coordinator, waiting on the maintainer:** after the deploy `tomcully.com/apt/` answers 404.
+  `tomcully-com.service` (on live-a and live-b) binds a path under `/mnt/machamedia` (`ReadWritePaths`), so its mount
+  namespace pins the FUSE connection alive when it started; Macha's restart killed that connection and the service sees
+  ENOTCONN. Any Macha restart does this. Remedies offered: restart `tomcully-com` now; durably `BindsTo=`/`PartOf=
+  macha.service` in its unit; a packaging-doc note. Fix nothing until the coordinator or the maintainer says.
+- Still owed: the maintainer signs and publishes the deb to the apt repository; remove the `../macha-main` and
+  `../macha-release` worktrees; then the dependency updates (low priority, below).
 
 **Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
 coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
