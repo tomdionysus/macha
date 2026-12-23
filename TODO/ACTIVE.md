@@ -64,7 +64,9 @@ coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
   (`effective_catalogue_artwork`); book entries carry `references: [{id, kind, title}]` (authors, series); a shard item is
   the `/items` entry less availability and artwork tokens, with `added_ns`; shards are served gzip when asked; a superseded
   shard id answers `404 stale_shard` and Core rereads the list; order: the key is `sort_title` (articles dropped), ICU with
-  numeric collation, no year sorts last both ways, ties by `sort_title` then id. Measured on live-a 2026-12-22: 12,456
+  numeric collation, no year sorts last both ways, ties by `sort_title` then id, always
+  ascending, also under `-year` and `-added` (agreed with Core 2026-12-23; a red test and a line in `docs/api.md`); only
+  `-title` reverses fully, id included. Measured on live-a 2026-12-22: 12,456
   items; today's whole `/items` list is 16.9 MB JSON, 3.4 MB gzip; API JSON is not compressed today.
 - Articles (answered to Core 2026-12-22): only the first whole word, matched case-insensitively as written (no accent
   folding), one word only and never the last; an entry ending in an apostrophe (`'` or U+2019, as `l'`) matches with no space after it; the
