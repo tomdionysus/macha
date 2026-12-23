@@ -17,9 +17,10 @@ changelog line in `c3f7a8f7`, committed locally and not pushed: nothing has been
 <state_path> <key_file> init` asks for the password and stores only its hash; the `Accounts` constructor throws, naming
 that command, on a founding node (no bootstrap) with an empty table; `config_for` in `tests/test_support.hpp` seeds a
 founding node's accounts (`seed_founding_accounts`). Next, in order:
-1. Two cores on any build machine (`claim-board wait`, in the background). The `macha-stack` tree is on build-2; the
-   build machines now carry libdannan-dev 0.14.2 and libdagda-dev 0.8.6, newer than this branch's 0.13.1 and 0.6.1, so
-   check which prefixes that tree uses before building.
+1. Two cores on any build machine (`claim-board wait`, in the background). No machine has this branch's Dannan 0.13.1
+   and Dagda 0.6.1 (the 0.14 port on `feature/stack-0.14` is not merged here), so both are built from their tags into a
+   private prefix. `build/scratch/rootpw/` holds the three source archives and `run.sh` (`deps`, `red`, `green`, `suite`;
+   copy it to `/home/maintainer/macha-rootpw`, nice 19).
 2. Red once: take the throw out of the remote copy of `accounts.cpp`, build, and see
    `test_founding_node_without_accounts_refuses_to_start` fail; restore it, force the rebuild, see it pass.
 3. The suite once. Tests that build a founding `Config` without `config_for` may need `seed_founding_accounts`.
