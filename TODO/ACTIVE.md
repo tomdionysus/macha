@@ -81,12 +81,6 @@ coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
 - Owed: announce to Core and every client
   before the release; docs/api.md's "Clients sort for display themselves" line goes; tests from the spec, red first.
 
-**Genesis root password set by the operator (the maintainer, 2026-12-23, direct; CodeQL #2).** The founding node no
-longer generates root's password or writes it in clear to `<state_path>/initial-root-password`. Before first start the
-operator runs a `macha-users` command that reads the password from the terminal and stores only its hash in the state
-directory; genesis creates root from it and removes it. A founding node without it refuses to start, saying which command
-to run. Red tests first; `docs/install-linux.md`, `docs/packaging.md` and the CHANGELOG follow. Goes on this branch, 0.98.0.
-
 **Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
 Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
 first; it waits for the maintainer to open its session. Do not build the resizer in Macha; until the move (at a minor),
