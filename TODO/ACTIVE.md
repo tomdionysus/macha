@@ -74,8 +74,8 @@ coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
 - Owed: announce to Core and every client
   before the release; docs/api.md's "Clients sort for display themselves" line goes; tests from the spec, red first.
 
-**Artwork at six widths: moved to a shared media library (the maintainer via the coordinator, 2026-12-23).** A new stack
-library below Macha and Hearth takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
+**Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
+Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
 first; it waits for the maintainer to open its session. Do not build the resizer in Macha; until the move (at a minor),
 artwork lists only the original. Macha's needs list went to the coordinator 2026-12-23. The design below is the input.
 **Original ruling (the maintainer, 2026-12-22, direct).** "Make it 6 sizes 160 -
