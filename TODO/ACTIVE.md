@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-11, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-23, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -12,10 +12,77 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**STOPPED (2026-12-11, about 15:35Z).** The maintainer's order, passed on by the coordinator: "Ok, stop all agents except
-tomcully.com". Start nothing, and push, tag, merge, stage and deploy nothing, until the maintainer says so here or the coordinator
-passes on the maintainer's word. Nothing of ours runs, no claim, no wait.
-- **Cut off:** the ordinary suite of the small rule's tree on build-5 (`build/gate-098/hold-tests.sh`), at 441 passed and 3 failed,
+**0.97.3 released (2026-12-23), on the maintainer's yes (2026-12-22, question dialog; deploy is a separate yes).** Tag
+`0.97.3` on `main` (`d88ac844`); `develop` at `d073a44e`; both and the tag pushed to origin and `forge`. Still owed, in order:
+- The maintainer signs and publishes `build/debs/0.97.3/macha_0.97.3_arm64.deb` (sha256 `978de89e...557394f`) to the apt
+  repository.
+- Read GitHub CI and CodeQL on `develop` and `main` (runs `51249344789`, `51249344819`, `51249344737`, `51249344840`) when they
+  end; a failure is P0.
+- Merge `develop` into `feature/stack-config`; remove the `../macha-main` and `../macha-release` worktrees.
+- Tell the coordinator (LDC) the unit takes `After=time-sync.target` only: consumers of that target order after it and do not
+  pull it in (systemd.special(7)).
+- Ask the maintainer: deploy 0.97.3 to the live nodes; a GitHub release object, if that is wanted.
+
+**Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
+coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
+- `GET /api/v1/catalogue/items?type=&sort=title|year|added|-title|-year|-added&title_prefix=&limit=&cursor=`: answers
+  `total` (the filtered count) and a keyset cursor (sort key + id, so pages hold across catalogue changes). Orders are
+  built once per catalogue snapshot (per kind, per key, ICU sort keys), charged to the memory ledger; a prefix is a
+  binary-search range, so `total` is free. Newest N per kind is `sort=-added&limit=N` per rail.
+- Every list entry carries `ancestors: [{id, kind, title}]`, nearest first (track: album, artist; episode: season, show).
+- `GET /api/v1/catalogue/search` keeps relevance order and gains `total`; it uses the same ICU folding.
+- Date added needs a stored `added_ns` per item (a catalogue format change; merge keeps the earliest; existing items take
+  `updated_ns` once at migration, no legacy reader kept after).
+- Change feed: `GET /api/v1/catalogue/shards` lists `root` and the 64 `{index, id}`; `GET /api/v1/catalogue/shards/<id>`
+  answers that shard's items (catalogue data only, no availability or artwork tokens), immutable, cached forever.
+- Articles: no cluster-stored setting exists yet; it needs a cluster-stored, admin-set value (`GET/PUT
+  /api/v1/manage/...`); check what `feature/stack-config` (the config reader) gives before designing it.
+- In-title filtering ("matrix" finds "The Matrix Reloaded"): **Core filters its shard cache** (the maintainer, 2026-12-22,
+  direct); the server offers only `title_prefix` and ranked search.
+- Accepted by the coordinator with three conditions, each with a red test before code: (1) the cursor carries the ICU
+  collation version, and a cursor from another version is refused plainly (`400 stale_cursor`, the client restarts the
+  list), never skipping or repeating items. Pinning ICU across the cluster was rejected: a mismatched node would refuse to
+  start, against degraded operation. (2) Bounded readers: the cursor is opaque and length-bounded, and a malformed one is
+  `400 bad_cursor`; stated maxima for `limit` (1000), `title_prefix` (256 bytes) and ancestors' depth (4); exactly 64
+  shards. (3) Shard ids are SHA-256 of the stored object (`object_id`, `src/crypto.cpp`), a cryptographic hash, named in
+  the docs.
+- Sent: the design to the coordinator (accepted) and the phone (recorded in its plan 765c569).
+- `offset=` (relayed from the maintainer by the phone, 2026-12-22): a 0-based position in the same sort, instead of
+  `cursor`, for a scrollbar jump; the snapshot's order is an array, so a window costs an index at any offset. Answers
+  `total` and a keyset `next_cursor` from there. Every list page carries `root` (the snapshot's address) and `offset` (its first item's position, free for `cursor` and
+  `title_from` too), so a client knows
+  which pages fit together. Past the end: `200` with no items and `total`. With `cursor`: `400
+  bad_query`. Not a whole number: `400 bad_offset`. Red test: a window at 99,900 of 100,000 within the list budget.
+- Answered to Core (2026-12-22): the shard list carries `articles` (readable by `media_viewer`), and server search drops a
+  leading article; `items?ids=` takes up to 100 ids and answers full entries; `title_from=` starts a title-sorted list at a
+  title (the A-Z strip); ancestors carry `year`, and a track's `effective_artwork` already falls back to its album's
+  (`effective_catalogue_artwork`); book entries carry `references: [{id, kind, title}]` (authors, series); a shard item is
+  the `/items` entry less availability and artwork tokens, with `added_ns`; shards are served gzip when asked; a superseded
+  shard id answers `404 stale_shard` and Core rereads the list; order: the key is `sort_title` (articles dropped), ICU with
+  numeric collation, no year sorts last both ways, ties by `sort_title` then id. Measured on live-a 2026-12-22: 12,456
+  items; today's whole `/items` list is 16.9 MB JSON, 3.4 MB gzip; API JSON is not compressed today.
+- Articles (answered to Core 2026-12-22): only the first whole word, matched case-insensitively as written (no accent
+  folding), one word only and never the last; an entry ending in an apostrophe (`'` or U+2019, as `l'`) matches with no space after it; the
+  setting starts as `the`, `a`, `an`, so nothing moves at the upgrade.
+- Owed: announce to Core and every client
+  before the release; docs/api.md's "Clients sort for display themselves" line goes; tests from the spec, red first.
+
+**Artwork at six widths (the maintainer, 2026-12-22, direct; ships with the catalogue lists).** "Make it 6 sizes 160 -
+1920"; "Generate a resize engine with a priority queue and hints. The ingest prompts it, as does views of a season etc, as do
+requests."
+- Widths 160, 320, 480, 720, 1280, 1920 for every role, aspect kept, never upscaled; each one its own content-addressed
+  artwork object, replicated like the original. Decode and scale with the ffmpeg libraries already linked.
+- The engine: one priority queue, deduplicated by (object, width). Request hints first (viewer class), then view hints (a
+  season, show, album or list page names the artwork on it), then ingest, paced as ingest; existing artwork backfills at
+  ingest class.
+- Each artwork entry lists `sizes: [{width, height}]` for the sizes made, plus the original's own `width` and `height` on the entry. Core asks only listed sizes, so view hints drive making them. The URL is the same signed URL
+  with `w=<width>`; the MAC covers id and expiry only (`artwork_capability_mac`), so one signature serves every size and an
+  older node ignores `w` and sends the original. A made size is `immutable` with its own object id as ETag. A size not yet
+  made answers the next size up that exists, else the original, not immutable (short max-age), and adds a request hint.
+- Tests from the spec, red first: the queue order and dedup, never upscaling, the fallback, the signature over every size.
+
+**The small rule (resumed).**
+- **Cut off:** the ordinary suite of the small rule's tree on build-5, since retired (`build/gate-098/hold-tests.sh`), at 441 passed and 3 failed,
   without a result; the runtime and torrent suites had not begun.
 - **Shown:** the tree compiles (0 warnings). The three new tests fail alike on the old and the new `macha_reachability.cpp`,
   before they reach the rule, so **neither the red nor the green run counts and the rule is unproven**:
@@ -23,7 +90,31 @@ passes on the maintainer's word. Nothing of ours runs, no claim, no wait.
   unreadable, because the start cut the damaged last history frame off ("metadata history recovered ... discarded_bytes=320").
 - **Next:** find by reading why `set_aside` refuses there and what a start does with a head whose record was cut off (does the
   hold stand then?); mend the tests' set-up, or the rule if that shows a gap; then red, green and the suite, once each. The
-  build trees are kept on build-5 in `gate-098/heads-green`, logs in `gate-098/logs/hold*`.
+  build trees and logs were on build-5 and are gone with it (its disk is node-e's now): rebuild on build-1 or build-3.
+
+**Outbound-only nodes must hold extents (the maintainer, 2026-12-19, direct): "macha needs to sync extents to nodes that are
+outbound only".** It is not true today. In automatic mode `resolve_hosts_extents` (`src/cluster/dannan_bridge.cpp`) gives
+`hosts_extents = storage configured && inbound_capable`, so a node behind carrier NAT is never a DATA owner or fallback holder,
+and a node whose inbound probe flips to false loses the role and drains its backends. Only an explicit `hosts_extents: yes`
+keeps it, with the warning "reachable from inbound-capable peers only". Found on node-e (site-e): no extents until its inbound
+flipped true at 18:28Z. To do: automatic mode follows configured storage alone; an outbound-only owner is filled and read over
+the lanes it opens (dial_request), and placement keeps at least one inbound-capable copy so two outbound-only nodes are never the
+only holders; forced tests for the outbound-only owner and for the inbound flip not draining. Behind the stop and 0.98.0.
+
+**Found on node-e, 2026-12-19, at one restart (the maintainer agreed they join the TODO).** Behind the stop and 0.98.0:
+- **A stop that never ends.** `systemctl restart macha` at 18:47Z: SIGTERM ran past the unit's stop timeout and systemd killed
+  the process. Find what the stop waits on (a FUSE or peer call with no bound?); a stop finishes within its budget.
+- **A start that cannot clear a dead FUSE mount.** The kill left `/mnt/machamedia` as "Transport endpoint is not connected". Each
+  new start logged "cannot unmount stale Macha FUSE mount ... Operation not permitted" (the service runs as `macha`) and exited;
+  39 restarts until root ran `umount -l`. A start must settle its own dead mount without root (`fusermount3 -uz` is allowed
+  to the mount's owner), or run without the mount and say so; never loop.
+- **Local start waits on peers.** After a restart, the FUSE subsystem's constructor (`FuseFrontend::State::initialise_namespace`)
+  walks the namespace and fetches every CONTROL object it lacks from peers one at a time (`ensure_control_local`,
+  `ControlObjectFetch::pull`); the torrent coordinator's first pass waits in `discover_accepted_heads`. On node-e the mount and
+  the torrent listener were still absent 10 minutes on, the store growing about 2 MB a minute. The catalogue scanner waited the
+whole time on a mutex in `FileSystem::find_media`, very likely held by that walk across its remote fetches, so cataloguing
+(and artwork requests, 40 to 120 s each) stopped with it: no lock may be held across a peer call. Against "local always fast":
+  mount at once and fill behind, and the torrent engine starts without the namespace.
 
 **In hand (2026-12-11 15:15Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
 the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
@@ -75,7 +166,7 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
 0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
    Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
    suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
-   `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1, build-2 and build-5 (logs
+   `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1 and build-2 (logs
    in `logs/` there). On build-3, whose own Dagda is older,
    only steps that run in a container (package, the upgrade test). In order:
    1. Done (COMPLETED.md): coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint, tidy, fuzz and ASan+UBSan at
@@ -99,8 +190,8 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
       Both workflows are restored on `feature/stack-0.14`, arm64 runner, packages from apt, `develop` and
       `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
       debian:trixie container on a claimed Pi (Docker is on all four) before develop is pushed, and the `deb`
-      workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1,
-      build-2 and build-5, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
+      workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1
+      and build-2, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
       make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
       and report both to the coordinator. `ci/stack-packages` is superseded. **State
       2026-12-11 08:25Z, all at `1ec7d6c5`:** passed are install, checkout, format, SPDX, release build and tests (605 +
@@ -302,8 +393,8 @@ Its files and history were checked first and four private names folded out; the 
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
 - **The author-change fix is in 0.98.0**: squashed onto `feature/stack-0.14` at `89d7203e` (2026-12-11, both servers).
   **Owed, once each, a claim per step, on Dagda 0.8.2, after the starting-node fix is in (not before):** `gate.sh tidy` (any Pi), `gate.sh lint`, `gate.sh asan`
-  (build-2 or build-5, which hold `deps-asan`), `gate.sh tsan` (build-1, `deps-tsan`). `macha.bundle` and `gate.sh` are
-  on all four Pis. Not fuzz (no target reads a changed file), not coverage. Then delete `fix/author-change` and
+  (build-2, which holds `deps-asan`), `gate.sh tsan` (build-1, `deps-tsan`). `macha.bundle` and `gate.sh` are
+  on build-1, build-2 and build-3. Not fuzz (no target reads a changed file), not coverage. Then delete `fix/author-change` and
   `test/author-rotation` from both servers and the worktree `../macha-author`.
 - **A starting node taken for an old one** (found-issues 25): **goes into 0.98.0** (the maintainer, 2026-12-11, relayed).
   - Cause: a node is an active member before `NodeServices` binds its ingest routes, and `MessageRoutes::dispatch`
@@ -488,10 +579,46 @@ Its files and history were checked first and four private names folded out; the 
 - **Owed:** the 0.97.0 notice to the web and phone clients (`CLIENT-CONTRACTS.md`); where the Dagda 0.3.3 debs go;
   unchecked carry-overs: the media-kind import hint, truncated pack records, `*.pre-migration.*` archives, the
   replica journal reader with no writer, the metadata `journal.log` reader with no writer (legacy to drop).
+- **Live streams** (the maintainer, 2026-12-20: "Investigate the possibility of adding live sporting events and other
+  realtime streams to macha"; investigated read-only, nothing started, behind the 0.98.0 stop). His choices, 2026-12-21:
+  first sources IPTV/HLS URLs and own cameras (SRT/RTMP push); recording and pausing live in phase 1. Today every layer
+  is VOD: `MediaInput` is seekable with a known size (`media_engine.hpp:110`), `hls_vod_playlist` is closed with
+  ENDLIST (`media_segments.cpp:323`), one session per viewer. Reused: the libav pipeline, `MediaSegmentStore`
+  (progressive publish, `wait_object`, spill, memory ledger), HTTP sessions and viewer-class pacing. Phase 1: a
+  live-input port with HLS-pull and SRT/RTMP adapters (each with a fake); one shared channel session (ingest, rolling
+  buffer, many viewers); a live playlist (sliding window, media sequence, PROGRAM-DATE-TIME, no ENDLIST; seek relative
+  to the window); recording into the store as a growing object closed into a library item, pause = playlist over the
+  recording (first check whether the store takes a growing object). Copy and remux only: the Pi 5 has no H.264
+  encoder. Live ingest is real-time and cannot be paced: it needs its own reserved class (the I/O control-reserve gap
+  matters here). Later: tuners and XMLTV guide with scheduled recordings; cross-site fan-out and failover (the
+  outbound-only rule); LL-HLS. Sources only without DRM and lawfully received; Macha never circumvents DRM. API
+  change: macha-client needs a live player and guide, announced to every client first.
 - **Reopen on sight:** `credit wait abandoned`; `metadata merge recorded a conflict`; `RPC stalled (control)`; heap
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+
+- **0.97.3 is released as a patch** (the maintainer, 2026-12-22, question dialog: "Yes, release 0.97.3"): the boundary fix
+  and the unit ordering, without waiting for 0.98.0. Deploying it waits for his separate yes.
+- **Artwork at six widths with a resize engine** (the maintainer, 2026-12-22, direct): "Make it 6 sizes 160 - 1920";
+  "a resize engine with a priority queue and hints"; ships with the catalogue lists. Widths 160/320/480/720/1280/1920
+  were my pick inside his range. Reason: grid cards download full posters.
+- **In-title filtering lives in Core's shard cache** (the maintainer, 2026-12-22, direct). Reason: Core already holds
+  the shards, and a server contains-filter scans the whole list per page.
+- **Cursors carry the collation version** (agreed with the coordinator, 2026-12-22). Reason: pinning ICU across the
+  cluster would stop a mismatched node starting, against degraded operation.
+- **The server sorts, pages and searches catalogue lists** (the maintainer, 2026-12-22, direct, on the phone client's report
+  that lists load whole and freeze): "All of it and a cache". This replaces the 2026-09-24 "clients sort" ruling for
+  ordering only; viewer text, buckets and index strips stay the clients'. Sort keys title (articles dropped), year, date
+  added; title prefix filter; free-text search; total count; ancestors' names on entries; newest N per kind. Articles: a
+  **configured list, stored in the cluster and adminable**. Collation: **full ICU** (libicu becomes a dependency).
+  Change feed: **by shard id** (the 64 content-addressed shards; no tombstones, no clocks). Order: after 0.97.3, before
+  0.98.0.
+- **Live streams' first scope** (the maintainer, 2026-12-21): IPTV/HLS URLs and own cameras first; recording and pause
+  in phase 1, because the store is Macha's strength. See Open items, "Live streams".
+- **All sites post-quantum** (the maintainer, 2026-12-20: "Definitely get all our sites post quantum"): servers force
+  X25519MLKEM768 when the client can (`X25519MLKEM768/X25519`), ACME accounts P-256. Done on all four nodes
+  (2026-12-21). The node-e plan, with real names, is untracked under `build/`.
 
 - **The small rule goes into 0.98.0** (the coordinator, 2026-12-11), because case 1 loses acknowledged changes. Case 3 goes to the next
   release with the restore fault, in one design: it needs a damaged newest record, and its cure touches when the author's record is

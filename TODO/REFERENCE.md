@@ -38,16 +38,14 @@ Never build on a live node.
   `-t`, no `--delete`); install a missing -dev package at 1 core, nice 19, with a board note. Wait only when none
   has the cores, with `claim-board wait`. Claim per step, only the cores used, release when it ends. No builds on
   the Mac (but the macOS package for 0.98.0).
-- build-1 `root@192.0.2.169`, build-2 `.170`, build-3 `.202` (Pi 5, 16 GB, Debian 13 arm64); build-5
-  `root@192.0.2.227` (8 GB: -j3 for Macha).
+- build-1 `root@192.0.2.169`, build-2 `.170`, build-3 `.202` (Pi 5, 16 GB, Debian 13 arm64). build-5 (`.227`) left the
+  build cluster for good in 2026-12: its hardware is node-e. Never use `.227`.
 - build-2: prefixes in `/home/maintainer/deps/` (`prefix-dannan-0.13.0`, `prefix-dagda-0.5.1`, older), the stack
   tree `/home/maintainer/macha-stack` (`build-stack`, against 0.13.0). The 0.98.0 branch builds ran on build-1 in
   `/home/maintainer/macha-repin/build-0.98`.
-- build-5: Macha's -dev packages, `/home/maintainer/deps/prefix-dannan-0.12.4-plain` and
-  `prefix-dagda-0.5.0-plain`; tree `/home/maintainer/macha-ranges` (build dir `build/` with a compile database).
 - **The deb:** from a tag, in a debian:trixie container, with `build/pi/macha_deb_container.sh` copied to
   `/home/maintainer/` and the tag pushed into `/home/maintainer/macha-deb` from the Mac (the Pis have no GitHub
-  access); stack debs in `/home/maintainer/stackdebs`. Set up on build-2 and build-5. Staged in
+  access); stack debs in `/home/maintainer/stackdebs`. Set up on build-2. Staged in
   `tomcully-apt/incoming/macha/<version>/`; signing and publishing are the maintainer's.
 - Scripts in `build/pi/`: `macha_repin_build.sh` (`J`), `macha_package.sh`, `deps_repin.sh`, `macha_sanitize.sh`,
   `macha_coverage.sh`. Tests: `build/macha-tests --jobs N` (and `-runtime`, `-torrent`), or `--serial [--verbose]

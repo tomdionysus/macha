@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
 
+## 2026-12-23 -- 0.97.3: unforeseeable multipart boundaries; the unit starts after the clock is set
+
+The multipart/byteranges boundary comes from 16 bytes of the injected entropy source (a short draw fails the response);
+0.97.2's boundary hashed the size and ranges, so content could contain it (RFC 2046). The unit orders
+`After=time-sync.target`. Red on build-1: `http_ranges` 7 of 8 (`test_the_multipart_boundary_cannot_be_foreseen`); green on
+build-2: 9 of 9, then the suite once, 607 + 32 + 21. arm64 deb built on build-6 in a trixie container, lintian clean, version
+0.97.3, unit ordering checked in the package. Tag `0.97.3` on `main` (`d88ac844`, LLMS.yaml passes its checker).
+
 ## 0.98.0's last mends (2026-12-11, `719f2595`)
 
 Suites once on build-5, Dannan 0.14.1 and Dagda 0.8.2, 0 warnings: `macha-tests` 621 of 623, `macha-tests-runtime` 32 of 32,
