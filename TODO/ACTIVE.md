@@ -579,6 +579,12 @@ Its files and history were checked first and four private names folded out; the 
 - **Owed:** the 0.97.0 notice to the web and phone clients (`CLIENT-CONTRACTS.md`); where the Dagda 0.3.3 debs go;
   unchecked carry-overs: the media-kind import hint, truncated pack records, `*.pre-migration.*` archives, the
   replica journal reader with no writer, the metadata `journal.log` reader with no writer (legacy to drop).
+- **Dependency updates** (the maintainer via the coordinator, 2026-12-23: "At a low priority, update common packages and
+  dependencies to their latest versions"): Macha's own third-party dependencies and GitHub Actions versions, audit
+  before and after, on a branch with the usual gate; not Dannan, Dagda or the hosts' OS packages; report to the
+  coordinator; a reachable fixed CVE goes to the coordinator at once. After the 0.97.3 deploy.
+- **Live inputs are plugins** (the maintainer, 2026-12-23; out of process; generic HTTP plugin first): plan in
+  `2026-12-23-live-input-plugins.md`. Order: after the catalogue lists and artwork, before the rest of 0.98.0.
 - **Live streams** (the maintainer, 2026-12-20: "Investigate the possibility of adding live sporting events and other
   realtime streams to macha"; investigated read-only, nothing started, behind the 0.98.0 stop). His choices, 2026-12-21:
   first sources IPTV/HLS URLs and own cameras (SRT/RTMP push); recording and pausing live in phase 1. Today every layer

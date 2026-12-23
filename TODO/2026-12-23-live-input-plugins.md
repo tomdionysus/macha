@@ -1,0 +1,75 @@
+# Live inputs as plugins (plan, 2026-12-23)
+
+The maintainer, 2026-12-23: "Inputs should be plugin based. A plugin may involve a live catalogue/channel source,
+including text and graphics." Nothing is built. This replaces the fixed adapters (HLS pull, SRT/RTMP) in the live
+streams entry in `ACTIVE.md`: they become the first plugins.
+
+## What a plugin is
+
+A plugin is a source of channels. It gives Macha three things, and Macha does everything after that (ingest,
+the rolling buffer, the live playlist, recording, pause, pacing, the API):
+
+- **A channel catalogue:** channels with id, name, number, group, logo, and a guide (programmes with start, end,
+  title, description, category, artwork). It can change at any time; the plugin pushes changes, and Macha keeps
+  the last good copy when the plugin is down.
+- **Text and graphics:** per channel or per programme, timed or standing. Examples: a score line, a tournament
+  table, a ticker, a lower third, a logo. Each is data (text with a kind, or an image with its size), never
+  burned into the video: the Pi 5 cannot encode, so Macha copies and remuxes only. Clients draw them. A plugin
+  can also name a WebVTT or timed-metadata track inside the stream, which Macha passes through.
+- **A stream on request:** given a channel id, the plugin answers with a stream Macha's libav pipeline reads: a URL
+  (HLS, MPEG-TS over HTTP, SRT, RTMP) or a byte pipe of MPEG-TS. Macha opens it only while someone watches or
+  records.
+
+Built-in plugins, first: `hls-url` (an M3U playlist with optional XMLTV guide), `push` (own cameras by SRT/RTMP).
+
+## Where a plugin runs (decided)
+
+Out of process (the maintainer, 2026-12-23, question dialog: "Own process"). Each plugin is its own program, started
+and stopped by Macha, speaking a small versioned protocol (JSON lines over a Unix socket, stream bytes on a pipe or as
+a URL). A crashing or hanging plugin costs only its own channels; it can be written in any language; it runs in its
+own systemd sandbox with no access to the store.
+
+## Inside Macha (IoC)
+
+- Port `LiveSource` (catalogue, graphics feed, open stream), one adapter that runs an out-of-process plugin, and a
+  fake for tests. The composition root reads the configured plugins and builds one adapter per plugin; nothing
+  else names a process or socket.
+- The channel session, live playlist and recorder take a `LiveSource&` and know nothing of plugins.
+- The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
+  paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
+  change feed so clients follow a score without polling.
+- Plugins are configured in the cluster and adminable, like the article list.
+
+## Sources and responsibility
+
+The maintainer, 2026-12-23: a Camel Live plugin "needs to work with the interface camel uses. The DRM subject is on
+the user, not us, same as torrent." What a user points a plugin at is the user's responsibility, as with torrents.
+Macha itself never circumvents DRM or other technical access controls: a plugin reads what a source openly serves.
+
+## Camel Live: not planned (held for the maintainer)
+
+Read 2026-12-23 (public pages only, no browser): camel1.tv serves its match list as server-rendered HTML (teams,
+league, round, status, score in each match link; team logos through `/api/imgproxy/s`); no list API, player or stream
+URL was visible without running its scripts. Its own About text says its broadcast signals are "collected by users or
+aggregated from search engines" and "sourced from the Internet". That makes it an aggregator of other parties'
+streams of rights-held leagues (Premier League, LaLiga, Champions League), not a broadcaster. Unlike BitTorrent, a
+general protocol, a plugin written for this one site exists only to pull those streams. Claude declined to plan it and
+said so to the maintainer; the generic `hls-url` plugin and the plugin protocol stay planned.
+
+## Generic HTTP plugins (the maintainer, 2026-12-23: "Build generic plugins for HTTP based sources")
+
+One plugin program, `macha-live-http`, configured per source; nothing in it names a site.
+- **Channels:** an M3U/M3U8 channel list by URL (`#EXTINF` with `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`), or
+  a JSON document by URL with a field mapping (JSON Pointer per field), or an HTML page with a CSS-selector mapping.
+  Refreshed on an interval with ETag/If-Modified-Since; the last good list is kept.
+- **Guide:** XMLTV by URL (gzip accepted), matched on `tvg-id`; or the same JSON/HTML mapping per programme.
+- **Text and graphics:** a JSON or HTML endpoint per channel polled at its own interval (score, status, table), mapped
+  to Macha's graphic kinds; images by URL, fetched through Macha's artwork path.
+- **Streams:** HLS (live media playlists, master playlist variant choice), MPEG-TS over HTTP, and Icecast/HTTP audio;
+  per-source headers (User-Agent, Referer, cookies from config); AES-128 HLS segments as the playlist serves them.
+- **Tests:** a fake HTTP server in the plugin's tests serving each format, including a live playlist that slides.
+
+## Order
+
+The maintainer, 2026-12-23 (question dialog): after the catalogue lists and artwork, ahead of the rest of 0.98.0. The
+channel list reuses their sort, paging and change feed. Red tests first, starting from the fake `LiveSource`.
