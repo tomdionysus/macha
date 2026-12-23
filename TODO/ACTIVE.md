@@ -46,8 +46,11 @@ deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by r
 `PartOf=`/`After=macha.service` drop-in on all three; the packaging note is on this branch. Dependency update closed by the
 coordinator: Macha bundles no third-party code (its libraries are Debian packages, out of scope); actions bumped
 (checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
-- Still owed: the maintainer signs and publishes the 0.97.3 deb to the apt repository; remove the `../macha-main` and
-  `../macha-release` worktrees.
+- Still owed: 0.97.3 in the apt repository. The publish of 2026-12-23 21:35Z carried only up to 0.97.2, because the deb was
+  never staged: it is in `build/debs/0.97.3/macha_0.97.3_arm64.deb` (sha256 `978de89e...557394f`) and not in
+  `tomcully-apt/incoming/macha/0.97.3/`. The coordinator said to change nothing; on its word or the maintainer's, stage it
+  there, then the maintainer publishes and Macha rechecks the index. Also remove the `../macha-main` and `../macha-release`
+  worktrees.
 - Next after the root password: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
 
 **Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
