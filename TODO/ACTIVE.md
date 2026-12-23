@@ -28,14 +28,17 @@ founding node's accounts (`seed_founding_accounts`). Next, in order:
 
 **Also in progress: the catalogue lists' first slice, uncommitted in the working tree and never compiled.** Kept out of any
 commit until item 1's change is built and pushed. `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
-ICU keys, one kind's items in the title and year sorts, prefix filter, offset and cursor pages) with
-`tests/test_catalogue_order.cpp` (10 cases from the spec). ICU is added to `CMakeLists.txt`, `debian/control`, both
+ICU keys, one kind's items in the title, year and added sorts, prefix filter, `title_from`, offset and cursor pages, the
+cursor's text form) with `tests/test_catalogue_order.cpp` (14 cases from the spec); `added_ns` on each item (shard format
+MCAT0024, set only by `CatalogueManager`), with cases in `test_hydration_catalogue.cpp` and `test_invariants.cpp`. ICU is added to `CMakeLists.txt`, `debian/control`, both
 workflows and the install documents. Next, in order:
 1. Install `libicu-dev` on the machine that gives cores (it is not checked which have it); build, run
    `--filter catalogue_order`, mend, then commit. No red run has been made: show one by breaking a rule once (say, year
    ties descending), then restore it.
-2. `added_ns` on each item (a catalogue format change) and its two sorts; `title_from`; the cursor's text form with the
-   collation version and its bounds; the order cached per snapshot in `CatalogueManager` and charged to the ledger.
+2. The order cached per snapshot in `CatalogueManager` and charged to the ledger; the order version given to cursors is the
+   collation version and the articles together, since a change to either moves items.
+   To settle: older shards are read and take the new format only when next written, so the MCAT0023 reader stays until
+   every shard is rewritten once; and a rescan that gives a file a new item id dates it as newly added.
 3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
 
 **Done 2026-12-23:** 0.97.3 released, deployed (live-a, live-b, live-c at 0.97.3) and on GitHub; the apt 404 after the
