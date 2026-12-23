@@ -1,6 +1,6 @@
 # Completed and tested
 
-Last updated: 2026-12-11. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-23. Documents named below without a path are in `archive/`.
 
 ## 2026-12-23 -- 0.97.3: unforeseeable multipart boundaries; the unit starts after the clock is set
 
@@ -11,6 +11,11 @@ build-2: 9 of 9, then the suite once, 607 + 32 + 21. arm64 deb built on build-6 
 0.97.3, unit ordering checked in the package. Tag `0.97.3` on `main` (`d88ac844`, LLMS.yaml passes its checker). CI's format check needed a whitespace-only
 commit (`10c3d34b`); then CI and CodeQL green on `develop` and `main`. Deployed to live-a, live-b, live-c on 2026-12-23
 (each status ok at 0.97.3); GitHub release made.
+
+After the deploy the apt repository answered 404: tomcully-com's mount namespace held the dead FUSE connection. Fixed by
+restarts and the coordinator's `PartOf=`/`After=macha.service` drop-in on all three nodes; the packaging note is on
+`feature/stack-config`. Dependency update closed by the coordinator: Macha bundles no third-party code; actions bumped
+(checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
 
 ## 0.98.0's last mends (2026-12-11, `719f2595`)
 

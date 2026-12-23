@@ -58,12 +58,8 @@ workflows and the install documents. Next, in order:
      check every reader of the manifest first (`src/ledger/macha_reachability.cpp`, the metadata dump tool), and
      how a node of the previous version answers it during a rolling upgrade, as for MCAT0024 shards.
 
-**Done 2026-12-23:** 0.97.3 released, deployed (live-a, live-b, live-c at 0.97.3) and on GitHub; the apt 404 after the
-deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by restarts and the coordinator's
-`PartOf=`/`After=macha.service` drop-in on all three; the packaging note is on this branch. Dependency update closed by the
-coordinator: Macha bundles no third-party code (its libraries are Debian packages, out of scope); actions bumped
-(checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
-- Still owed: 0.97.3 in the apt repository. The publish of 2026-12-23 21:35Z carried only up to 0.97.2, because the deb had
+**Owed:**
+- 0.97.3 in the apt repository. The publish of 2026-12-23 21:35Z carried only up to 0.97.2, because the deb had
   not been staged; its four files are now in `tomcully-apt/incoming/macha/0.97.3/`, hashes checked. The maintainer
   publishes again, then Macha rechecks the index. Also remove the `../macha-main` and `../macha-release`
   worktrees.
@@ -81,8 +77,7 @@ coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
   `updated_ns` once at migration, no legacy reader kept after).
 - Change feed: `GET /api/v1/catalogue/shards` lists `root` and the 64 `{index, id}`; `GET /api/v1/catalogue/shards/<id>`
   answers that shard's items (catalogue data only, no availability or artwork tokens), immutable, cached forever.
-- Articles: no cluster-stored setting exists yet; it needs a cluster-stored, admin-set value (`GET/PUT
-  /api/v1/manage/...`); check what `feature/stack-config` (the config reader) gives before designing it.
+- Articles: stored in the catalogue's manifest (step 3 above), read and set by an admin (`GET/PUT /api/v1/manage/...`).
 - In-title filtering ("matrix" finds "The Matrix Reloaded"): **Core filters its shard cache** (the maintainer, 2026-12-22,
   direct); the server offers only `title_prefix` and ranked search.
 - Accepted by the coordinator with three conditions, each with a red test before code: (1) the cursor carries the ICU
@@ -655,6 +650,14 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- 2026-12-23, Macha: the articles setting lives in the catalogue's manifest; when two nodes change it at once the later
+  change wins. Reason: a list and its articles never disagree, and a refused merge would hold up the items' merge too.
+- 2026-12-23, with Core: a set's children go by number (`sort=number`); an artist's albums and an author's books by year.
+  Reason: title order is wrong for episodes and tracks, and albums have no numbers.
+- 2026-12-23, Macha: the order cache is `CatalogueOrders`, held by `NodeServices` beside `CatalogueManager`, not in it.
+  Reason: the manager's constructor and its tests stay as they are, and the cache's tests need no store.
+- 2026-12-23, Macha: the articles' format change is not begun until the lists written so far compile and pass. Reason: it
+  builds on them.
 - 2026-12-23, the maintainer: Taliesin, a new shared media library, takes the MediaEngine port, the libav adapter, the
   bounds and the image resizer; Macha does not build the resizer. Reason: one implementation for Macha and Hearth.
 - 2026-12-23, the maintainer: CodeQL #2 is fixed in code, not dismissed; the operator sets root's first password, only
@@ -666,7 +669,7 @@ Its files and history were checked first and four private names folded out; the 
   compared as written. Reason: "1" must find "10 Lamps". The API as announced does not change.
 
 - **0.97.3 is released as a patch** (the maintainer, 2026-12-22, question dialog: "Yes, release 0.97.3"): the boundary fix
-  and the unit ordering, without waiting for 0.98.0. Deploying it waits for his separate yes.
+  and the unit ordering, without waiting for 0.98.0. Released and deployed 2026-12-23.
 - **Artwork at six widths with a resize engine** (the maintainer, 2026-12-22, direct): "Make it 6 sizes 160 - 1920";
   "a resize engine with a priority queue and hints"; ships with the catalogue lists. Widths 160/320/480/720/1280/1920
   were my pick inside his range. Reason: grid cards download full posters.
