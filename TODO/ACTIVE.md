@@ -21,7 +21,8 @@ each `"status":"ok"` at 0.97.3. GitHub release made (notes `build/release-0.97.3
   `tomcully-com.service` (on live-a and live-b) binds a path under `/mnt/machamedia` (`ReadWritePaths`), so its mount
   namespace pins the FUSE connection alive when it started; Macha's restart killed that connection and the service sees
   ENOTCONN. Any Macha restart does this. Remedies offered: restart `tomcully-com` now; durably `BindsTo=`/`PartOf=
-  macha.service` in its unit; a packaging-doc note. Fix nothing until the coordinator or the maintainer says.
+  macha.service` in its unit; a packaging-doc note. **Restarted on the maintainer's yes (2026-12-23); `/apt/` answers 200
+  again.** The durable fix in `tomcully-com`'s unit is still open.
 - Still owed: the maintainer signs and publishes the deb to the apt repository; remove the `../macha-main` and
   `../macha-release` worktrees; then the dependency updates (low priority, below).
 
