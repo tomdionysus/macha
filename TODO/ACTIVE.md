@@ -43,9 +43,12 @@ workflows and the install documents. Next, in order:
    every shard is rewritten once; and a rescan that gives a file a new item id dates it as newly added.
 3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
    Two points found on reading `src/api/catalogue_api.cpp`:
-   - `items?parent=` holds seasons, episodes or tracks, which the agreed sorts (title, year, added) would put in the wrong
-     order. Asked Core 2026-12-23, answer awaited: `sort=number` (season, disc, episode, track number, then title and id), the default when
-     `parent` is given and refused without it; `title` stays the default elsewhere.
+   - Order within a set (settled with Core 2026-12-23): `sort=number` orders by season, disc, episode, track number, then
+     `sort_title`, then id. A missing season, episode or track number goes last, a missing disc counts as disc 1, season 0
+     is a real number and comes first. Under `series=` the number is the book's index in that series, none last. It is
+     refused (400) without `parent` or `series`, and has no reversed form. Defaults: `number` under `parent` and `series`,
+     but `year` when the parent is an artist and under `author`; `title` elsewhere. Every other sort is accepted with
+     any of the three. No `limit` still answers the whole list in one page (Core relies on it).
    - The articles live in the catalogue's manifest (`CatalogueManifest`, `src/catalogue/catalogue.cpp`), with the time they
      were set: no other cluster-stored setting exists, the root then covers them, and `commit` already swaps the root
      against the one expected. `CatalogueSnapshot` and `CatalogueView` carry them, so `CatalogueOrders` takes them from the
