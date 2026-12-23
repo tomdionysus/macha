@@ -235,10 +235,10 @@ RangeRequest parse_range(const HttpRequest& request, uint64_t size) {
     return result;
 }
 
-HttpResponse ranged_response(
-    const HttpRequest& request, uint64_t size, std::string mime,
-    const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body,
-    const Entropy& entropy) {
+HttpResponse
+ranged_response(const HttpRequest& request, uint64_t size, std::string mime,
+                const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body,
+                const Entropy& entropy) {
     const auto range = parse_range(request, size);
     if (range.unsatisfiable) {
         auto response = http_error(416, "bad_range", "requested byte range is not satisfiable");
