@@ -12,21 +12,26 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**0.97.3 released and deployed (2026-12-23).** Tag `0.97.3` (`d88ac844`); CI's format check failed on seven files, fixed
-whitespace-only (`10c3d34b`, merged to `main` as `f3142c19`); CI then green on `develop` and `main`, CodeQL green. Deployed
-from `build/debs/0.97.3/macha_0.97.3_arm64.deb` (sha256 checked) by `apt-get install ./...`: live-a 15:38, live-b, live-c,
-each `"status":"ok"` at 0.97.3. GitHub release made (notes `build/release-0.97.3.md`). `develop` merged into
-`feature/stack-config` (`8f6c3751`, pushed).
-- **Open, reported to the coordinator, waiting on the maintainer:** after the deploy `tomcully.com/apt/` answers 404.
-  `tomcully-com.service` (on live-a and live-b) binds a path under `/mnt/machamedia` (`ReadWritePaths`), so its mount
-  namespace pins the FUSE connection alive when it started; Macha's restart killed that connection and the service sees
-  ENOTCONN. Any Macha restart does this. Remedies offered: restart `tomcully-com` now; durably `BindsTo=`/`PartOf=
-  macha.service` in its unit; a packaging-doc note. **Restarted on the maintainer's yes (2026-12-23); `/apt/` answers 200
-  again.** Durable fix done by the coordinator on the maintainer's word: a drop-in `PartOf=` + `After=macha.service`
-  (`restart-with-macha.conf`) on live-a, live-b, live-c; tomcully.com takes it into its unit. The packaging note is in
-  `docs/packaging.md` on this branch, for 0.98.0. Act only on a yes given in this session or passed on by the coordinator.
-- Still owed: the maintainer signs and publishes the deb to the apt repository; remove the `../macha-main` and
-  `../macha-release` worktrees; then the dependency updates (low priority, below).
+**In progress (2026-12-23): the operator sets root's first password (CodeQL #2; see its entry below).** Found so far:
+`create_initial_accounts` (`src/auth/users.cpp` ~610) is called from `Accounts::start` (`src/auth/accounts.cpp` ~66,
+founding node = no bootstrap) and `tools/users_admin.cpp` `init` (~141); tests in `tests/test_users.cpp` (~462, ~623,
+~662). The cluster key is the operator's plain file (`load_cluster_keys`), so `macha-users init` works before first start;
+it must run as the `macha` user so the daemon can rewrite `users/users.bin`. A startup throw from a service fails
+startup with its message (`Service::initialise_services`). Plan: `create_initial_accounts(UserStore&, root_password, by)`
+with no file and no generated password (drop `generate_password`); `init` prompts (echo off, twice, min length);
+`Accounts::start` on a founding node with an empty table throws, naming `sudo -u macha macha-users <state_path>
+<key_file> init`. Check first which test fixtures boot a founding node with no accounts (they then need root made first).
+Docs: install-linux.md (~286), install-macos.md (~212), quickstart.md (~213), management.md (~211), SECURITY.md (43),
+packaging.md, CHANGELOG. CodeQL #2 stays open until this reaches develop.
+
+**Done 2026-12-23:** 0.97.3 released, deployed (live-a, live-b, live-c at 0.97.3) and on GitHub; the apt 404 after the
+deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by restarts and the coordinator's
+`PartOf=`/`After=macha.service` drop-in on all three; the packaging note is on this branch. Dependency update closed by the
+coordinator: Macha bundles no third-party code (its libraries are Debian packages, out of scope); actions bumped
+(checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
+- Still owed: the maintainer signs and publishes the 0.97.3 deb to the apt repository; remove the `../macha-main` and
+  `../macha-release` worktrees; merge `develop` (the actions bump) into this branch.
+- Next after the root password: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
 
 **Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
 coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
@@ -620,6 +625,12 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- 2026-12-23, the maintainer: Taliesin, a new shared media library, takes the MediaEngine port, the libav adapter, the
+  bounds and the image resizer; Macha does not build the resizer. Reason: one implementation for Macha and Hearth.
+- 2026-12-23, the maintainer: CodeQL #2 is fixed in code, not dismissed; the operator sets root's first password, only
+  its hash is stored. Reason: no cleartext password at rest.
+- 2026-12-23, with Core: catalogue list ties stay ascending (sort_title, id) under `-year` and `-added`.
+- 2026-12-23, with the coordinator: tell each other before acting on a shared host.
 
 - **0.97.3 is released as a patch** (the maintainer, 2026-12-22, question dialog: "Yes, release 0.97.3"): the boundary fix
   and the unit ordering, without waiting for 0.98.0. Deploying it waits for his separate yes.
