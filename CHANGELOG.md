@@ -8,7 +8,6 @@
   circuits for peers that cannot reach each other directly (Dannan's relay, on by default). A founding node no one can
   dial is still refused at start, and a peer is still never forgotten before it could be declared dead (`forget_after`
   at least twice `dead_after`), each now set by Macha itself.
-
 - Docs: [Packaging](docs/packaging.md) tells a sandboxed service that binds a path under the FUSE mount to restart
   with `macha.service` (`PartOf=`, `After=`); otherwise it keeps the connection that ended with the last Macha process.
 
