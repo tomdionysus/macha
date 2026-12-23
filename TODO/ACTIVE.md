@@ -59,8 +59,6 @@ workflows and the install documents. Next, in order:
      how a node of the previous version answers it during a rolling upgrade, as for MCAT0024 shards.
 
 **Owed:**
-- node-e still runs 0.97.2. The 0.97.3 deploy was put to the maintainer as three nodes and node-e was left out by
-  oversight, not by a decision. Its deploy waits for the maintainer's yes.
 - Remove the `../macha-main` and `../macha-release` worktrees.
 - Next after the root password: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
 
@@ -148,6 +146,7 @@ the lanes it opens (dial_request), and placement keeps at least one inbound-capa
 only holders; forced tests for the outbound-only owner and for the inbound flip not draining. Behind the stop and 0.98.0.
 
 **Found on node-e, 2026-12-19, at one restart (the maintainer agreed they join the TODO).** Behind the stop and 0.98.0:
+(The restart of 2026-12-23 for 0.97.3 showed none of these: a two-second stop, mounted within seven seconds.)
 - **A stop that never ends.** `systemctl restart macha` at 18:47Z: SIGTERM ran past the unit's stop timeout and systemd killed
   the process. Find what the stop waits on (a FUSE or peer call with no bound?); a stop finishes within its budget.
 - **A start that cannot clear a dead FUSE mount.** The kill left `/mnt/machamedia` as "Transport endpoint is not connected". Each

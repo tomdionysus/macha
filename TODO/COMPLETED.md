@@ -18,6 +18,8 @@ restarts and the coordinator's `PartOf=`/`After=macha.service` drop-in on all th
 (checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
 In the apt repository since the index of 2026-12-23 21:48:51Z: signature good, `Packages` matches it, and the served arm64 deb
 has the staged SHA-256 (`978de89e...`).
+node-e, left out of the first deploy by oversight, was upgraded from that repository at 22:06Z on the maintainer's yes: all
+four nodes online at 0.97.3, status ok.
 
 ## 0.98.0's last mends (2026-12-11, `719f2595`)
 
