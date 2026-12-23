@@ -9,6 +9,9 @@
   dial is still refused at start, and a peer is still never forgotten before it could be declared dead (`forget_after`
   at least twice `dead_after`), each now set by Macha itself.
 
+- Docs: [Packaging](docs/packaging.md) tells a sandboxed service that binds a path under the FUSE mount to restart
+  with `macha.service` (`PartOf=`, `After=`); otherwise it keeps the connection that ended with the last Macha process.
+
 ## 0.97.3: unforeseeable multipart boundaries; the unit starts after the clock is set
 
 - API: each `multipart/byteranges` response separates its parts with a boundary drawn from 16 random bytes. In

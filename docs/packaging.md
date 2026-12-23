@@ -40,6 +40,21 @@ custody ([Install on Linux](install-linux.md)). Then `sudo systemctl enable --no
 The web client is served from `/usr/share/macha/dashboard` when `web.root` is not set and that
 directory exists; the client's own package puts it there.
 
+### Services that use the mount
+
+Each start of `macha.service` mounts a new FUSE connection, and the old one ends with the process.
+A sandboxed service that names a path under the mount (`ReadWritePaths=`, `ReadOnlyPaths=`,
+`BindPaths=` and the like) binds the mount into its own namespace when it starts, and keeps that
+connection: after a Macha restart it reads `Transport endpoint is not connected`. Give such a
+service a drop-in so it restarts with Macha:
+
+```ini
+# /etc/systemd/system/<service>.service.d/restart-with-macha.conf
+[Unit]
+PartOf=macha.service
+After=macha.service
+```
+
 ## Moving a node from a tarball install
 
 A node installed before the package keeps its configuration in `/etc/macha/macha.yaml` and runs as

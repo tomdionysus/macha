@@ -22,7 +22,9 @@ each `"status":"ok"` at 0.97.3. GitHub release made (notes `build/release-0.97.3
   namespace pins the FUSE connection alive when it started; Macha's restart killed that connection and the service sees
   ENOTCONN. Any Macha restart does this. Remedies offered: restart `tomcully-com` now; durably `BindsTo=`/`PartOf=
   macha.service` in its unit; a packaging-doc note. **Restarted on the maintainer's yes (2026-12-23); `/apt/` answers 200
-  again.** The durable fix in `tomcully-com`'s unit is still open.
+  again.** Durable fix done by the coordinator on the maintainer's word: a drop-in `PartOf=` + `After=macha.service`
+  (`restart-with-macha.conf`) on live-a, live-b, live-c; tomcully.com takes it into its unit. The packaging note is in
+  `docs/packaging.md` on this branch, for 0.98.0. Act only on a yes given in this session or passed on by the coordinator.
 - Still owed: the maintainer signs and publishes the deb to the apt repository; remove the `../macha-main` and
   `../macha-release` worktrees; then the dependency updates (low priority, below).
 
