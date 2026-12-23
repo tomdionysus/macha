@@ -40,7 +40,7 @@ Every API route requires a session bearer token from `POST /api/v1/session`. The
 
 Roles are capabilities rather than a ladder: `view_status` sees cluster health, `media_viewer` reads and plays media, `importer` acquires, `manager` changes files/namespaces/catalogue matches and resets cluster identity associations, `manage_users` administers accounts. `importer`, `manager` and `manage_users` each imply `media_viewer`, which implies `view_status`; nothing else implies anything. `view_status` is grantable alone, so health can be exposed without exposing media.
 
-The node that founds a cluster creates `root` (every role) and `anonymous` (`media_viewer`) once, on first start, and writes root's generated password to `<state_path>/initial-root-password` with mode 0600. Read it, sign in, change the password, delete the file. Neither account can be renamed or deleted. Anonymous access is controlled by editing the `anonymous` account's roles, not by configuration -- this is what decides what an unauthenticated television can reach.
+The node that founds a cluster starts only once its operator has run `macha-users <state_path> <cluster.key> init`, which asks for root's password and creates `root` (every role) and `anonymous` (`media_viewer`). Only the password's hash is stored; it is never generated or written down in clear. Neither account can be renamed or deleted. Anonymous access is controlled by editing the `anonymous` account's roles, not by configuration -- this is what decides what an unauthenticated television can reach.
 
 ### Losing the root password
 

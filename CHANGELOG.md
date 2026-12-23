@@ -8,6 +8,11 @@
   circuits for peers that cannot reach each other directly (Dannan's relay, on by default). A founding node no one can
   dial is still refused at start, and a peer is still never forgotten before it could be declared dead (`forget_after`
   at least twice `dead_after`), each now set by Macha itself.
+- Accounts: root's first password is set by the operator, never generated. Before a new cluster's founding node
+  first starts, `macha-users <state_path> <cluster.key> init` asks for it (twice, echo off, at least 8 characters)
+  and stores only its hash; a founding node with no accounts refuses to start and names that command. The node no
+  longer writes a generated password in clear to `<state_path>/initial-root-password`. Upgrading changes nothing for
+  a cluster that already has accounts; delete any `initial-root-password` file left from an earlier first start.
 - Docs: [Packaging](docs/packaging.md) tells a sandboxed service that binds a path under the FUSE mount to restart
   with `macha.service` (`PartOf=`, `After=`); otherwise it keeps the connection that ended with the last Macha process.
 

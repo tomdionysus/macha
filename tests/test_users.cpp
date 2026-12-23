@@ -444,14 +444,12 @@ MACHA_FAST_TEST("users", test_user_and_session_encodings) {
     CHECK(mixed[1].user_id == "u1");
 }
 
-// The first accounts: root and anonymous, created once, with root's password
-// only in a 0600 file. A table with no accounts refuses even anonymous access
-// until macha-users init creates them, with no restart.
+// The first accounts: root, with the password its operator chose, and anonymous,
+// created once. A table with no accounts refuses even anonymous access until
+// macha-users init creates them.
 MACHA_FAST_TEST("users", test_initial_accounts) {
     TempDir dir;
     const auto state = dir.path() / "state";
-    TestCluster cluster;
-    const auto& keys = cluster.keys();
     UserStore store(16, state / "users" / "users.bin", {});
     SessionConfig session;
     session.allow_anonymous = true;
@@ -459,61 +457,85 @@ MACHA_FAST_TEST("users", test_initial_accounts) {
     PasswordCredentialValidator validator(store, session, work);
     CHECK(validator.validate(Json(Json::Object{})).outcome == CredentialOutcome::disabled);
 
-    auto genesis = create_initial_accounts(store, keys, state, node_id(1));
+    // Too short for the policy every other account meets: nothing is created.
+    bool refused_short = false;
+    try {
+        (void)create_initial_accounts(store, "seven77", node_id(1));
+    } catch (const std::invalid_argument&) {
+        refused_short = true;
+    }
+    CHECK(refused_short);
+    CHECK(store.all().empty());
+
+    auto genesis = create_initial_accounts(store, "operator-chosen", node_id(1));
     REQUIRE(genesis.has_value());
     CHECK(validator.validate(Json(Json::Object{})).outcome == CredentialOutcome::ok);
     CHECK(genesis->root.username == root_username);
     CHECK(genesis->anonymous.username == anonymous_username);
     // No recovery key is issued, and root carries no envelope.
-    CHECK(genesis->recovery_key.empty());
     CHECK(!genesis->root.recovery.present());
     CHECK(genesis->root.roles.size() == 5);
     // media_viewer as granted, plus the view_status it implies.
     CHECK(genesis->anonymous.roles.size() == 2);
     CHECK(user_has_role(genesis->anonymous, role_media_viewer));
     CHECK(user_has_role(genesis->anonymous, role_view_status));
-    CHECK(store.verify(root_username, genesis->password).ok);
+    CHECK(store.verify(root_username, "operator-chosen").ok);
     const std::array<uint8_t, 32> no_hash{};
     const std::array<uint8_t, 16> no_salt{};
     CHECK(genesis->anonymous.kdf == 0);
     CHECK(genesis->anonymous.password_hash.bytes == no_hash);
     CHECK(genesis->anonymous.salt == no_salt);
-
-    // Retypable: no vowels and no look-alike characters.
-    CHECK(genesis->password.size() >= 20);
-    for (const char c : genesis->password)
-        CHECK(std::string("aeiou015lIOS").find(c) == std::string::npos);
-
-    // The operator's only copy, readable by nobody else, naming macha-users as
-    // the way back rather than a recovery key.
-    REQUIRE(std::filesystem::exists(genesis->path));
-    const auto mode = std::filesystem::status(genesis->path).permissions();
-    CHECK((mode & std::filesystem::perms::group_all) == std::filesystem::perms::none);
-    CHECK((mode & std::filesystem::perms::others_all) == std::filesystem::perms::none);
-    {
-        std::ifstream input(genesis->path);
-        const std::string text((std::istreambuf_iterator<char>(input)),
-                               std::istreambuf_iterator<char>());
-        CHECK(text.find(genesis->password) != std::string::npos);
-        CHECK(text.find("macha-users") != std::string::npos);
-        CHECK(text.find("recovery key") == std::string::npos);
+    // The password is kept nowhere in clear: the state directory holds only the sealed table.
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(state)) {
+        if (!entry.is_regular_file())
+            continue;
+        CHECK(entry.path() == state / "users" / "users.bin");
+        std::ifstream input(entry.path(), std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(input)),
+                                std::istreambuf_iterator<char>());
+        CHECK(bytes.find("operator-chosen") == std::string::npos);
     }
 
     // Once only: a non-empty table gets no second root.
-    CHECK(!create_initial_accounts(store, keys, state, node_id(1)).has_value());
+    CHECK(!create_initial_accounts(store, "operator-chosen", node_id(1)).has_value());
     // Root, the sole manage_users holder, cannot be removed.
     CHECK(!store.remove(genesis->root.id, node_id(1)).has_value());
     CHECK(store.find(genesis->root.id).has_value());
     // Tombstones count as accounts, so a deletion never re-enables creation.
     REQUIRE(store.remove(genesis->anonymous.id, node_id(1)).has_value());
-    CHECK(!create_initial_accounts(store, keys, state, node_id(1)).has_value());
+    CHECK(!create_initial_accounts(store, "operator-chosen", node_id(1)).has_value());
     UserStore deleted_only(16);
     auto gone =
         deleted_only.create("gone", "long-enough-pw", {std::string(role_media_viewer)}, node_id(1));
     REQUIRE(gone.has_value());
     REQUIRE(deleted_only.remove(gone->id, node_id(1)).has_value());
-    CHECK(!create_initial_accounts(deleted_only, keys, dir.path() / "deleted-only", node_id(1))
-               .has_value());
+    CHECK(!create_initial_accounts(deleted_only, "operator-chosen", node_id(1)).has_value());
+}
+
+// A founding node never invents root's password: with no accounts it refuses to
+// start and names the command that sets one. A joining node starts empty and
+// waits for the table to replicate.
+MACHA_FAST_TEST("users", test_founding_node_without_accounts_refuses_to_start) {
+    TestCluster cluster;
+    auto config = cluster.node_config("n1");
+    std::filesystem::remove_all(users_table_path(config.state_path).parent_path());
+    std::string refusal;
+    try {
+        BareNode node(config, cluster.keys());
+    } catch (const std::runtime_error& error) {
+        refusal = error.what();
+    }
+    CHECK(refusal.find("macha-users " + config.state_path.string() + " " +
+                       config.key_file.string() + " init") != std::string::npos);
+    CHECK(!std::filesystem::exists(config.state_path / "initial-root-password"));
+
+    seed_founding_accounts(config);
+    BareNode founded(config, cluster.keys());
+    CHECK(founded.users().verify(root_username, test_root_password).ok);
+
+    auto joining = cluster.node_config("n2", 0, {{"127.0.0.1", config.port}});
+    BareNode joiner(joining, cluster.keys());
+    CHECK(joiner.users().all().empty());
 }
 
 // What each credential mints: anonymous is an ordinary account whose roles
@@ -619,10 +641,7 @@ MACHA_FAST_TEST("users", test_password_login_mints_a_bound_session) {
 MACHA_FAST_TEST("users", test_password_work_is_one_limit_for_sign_in_and_account_changes) {
     TestCluster cluster;
     BareNode node(cluster.node_config("n1"), cluster.keys());
-    TempDir dir;
-    auto genesis =
-        create_initial_accounts(node.users(), cluster.keys(), dir.path(), node.node_id());
-    REQUIRE(genesis.has_value());
+    const auto genesis = std::optional<InitialAccounts>(founding_accounts(node.users()));
     REQUIRE(node.users()
                 .create("gail", "long-enough-pw", {std::string(role_media_viewer)}, node.node_id())
                 .has_value());
@@ -658,10 +677,7 @@ MACHA_FAST_TEST("users", test_password_work_is_one_limit_for_sign_in_and_account
 MACHA_FAST_TEST("users", test_users_api) {
     TestCluster cluster;
     BareNode node(cluster.node_config("n1"), cluster.keys());
-    TempDir dir;
-    auto genesis =
-        create_initial_accounts(node.users(), cluster.keys(), dir.path(), node.node_id());
-    REQUIRE(genesis.has_value());
+    const auto genesis = std::optional<InitialAccounts>(founding_accounts(node.users()));
     UsersApi api(node, node.accounts());
     const auto parse = [](const HttpResponse& response) {
         return Json::parse(json_body(response));

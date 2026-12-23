@@ -33,12 +33,18 @@ Accounts::Accounts(const Config& cfg, const NodeIdentity& identity, NodeRuntime&
     : cfg_(cfg), identity_(identity), node_(node), routes_(routes),
       sessions_(cfg.session.anonymous_ttl, cfg.session.max_sessions,
                 cfg.state_path / "sessions" / "sessions.bin"),
-      users_(cfg.session.max_users, cfg.state_path / "users" / "users.bin",
-             hkdf_sha256(
-                 identity.keys.master, {},
-                 std::span<const uint8_t>(reinterpret_cast<const uint8_t*>("macha/users/v1"), 14))),
+      users_(cfg.session.max_users, users_table_path(cfg.state_path),
+             users_seal_key(identity.keys)),
       password_work_(cfg.session.max_concurrent_password_checks),
       gossip_ttl_(std::max(cfg.dead_after * 2, std::chrono::milliseconds(60000))) {
+    // A node with no bootstrap peers founds the cluster (the same test MetadataReplica uses
+    // for genesis authority). Its operator sets root's password before it first starts, so
+    // no password is ever generated or written down here.
+    if (cfg_.bootstrap.empty() && users_.all().empty())
+        throw std::runtime_error(
+            "this node founds a new cluster but has no accounts; set root's password first, "
+            "with the node stopped, as the macha user: macha-users " +
+            cfg_.state_path.string() + " " + cfg_.key_file.string() + " init");
     bind_routes();
 }
 
@@ -49,12 +55,9 @@ Accounts::~Accounts() {
 }
 
 void Accounts::start() {
-    // A node with no bootstrap peers founds the cluster (the same test
-    // MetadataReplica uses for genesis authority): the only moment an account
-    // may be created without one to authorise it. A joining node with
-    // bootstrap peers and an empty user table cannot authenticate anything
+    // A joining node with an empty user table cannot authenticate anything
     // (403 everywhere), so it says so loudly.
-    if (!cfg_.bootstrap.empty() && users_.all().empty()) {
+    if (users_.all().empty()) {
         Log::warn("accounts: this node holds no user accounts, so nothing can sign in and "
                   "every API route will refuse with 403");
         Log::warn("accounts: if this cluster has just been upgraded, stop one node and run: "
@@ -62,17 +65,6 @@ void Accounts::start() {
                   cfg_.state_path.string() + " <cluster.key> init");
         Log::warn("accounts: if it has not, this node has simply not received the user table "
                   "yet and will converge shortly");
-    }
-    if (cfg_.bootstrap.empty()) {
-        if (auto initial =
-                create_initial_accounts(users_, identity_.keys, cfg_.state_path, identity_.id)) {
-            // The password is in the 0600 file, never in a log line.
-            Log::warn("accounts: created the '" + initial->root.username + "' and '" +
-                      initial->anonymous.username + "' accounts for this new cluster");
-            Log::warn("accounts: the generated " + initial->root.username + " password is in " +
-                      initial->path.string() + " -- sign in, change it, delete that file");
-            propagate_users();
-        }
     }
     if (gossip_.joinable())
         return;

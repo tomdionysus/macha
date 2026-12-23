@@ -194,6 +194,14 @@ for n in 1 2; do
 done
 ```
 
+Node 1 has no bootstrap peers, so it founds the cluster, and it refuses to
+start until root has a password. Set one; it is asked for twice, with echo off,
+and only its hash is stored:
+
+```bash
+sudo ./build/macha-users demo/node1/state demo/cluster.key init
+```
+
 Start node 1, then node 2 in separate terminals:
 
 ```bash
@@ -210,7 +218,7 @@ curl http://127.0.0.1:7438/api/v1/health
 curl http://127.0.0.1:7440/api/v1/health
 ```
 
-Node 1 has no bootstrap peers, so it founds the cluster and creates the `root` and `anonymous` accounts on first start. Root's generated password is written to `demo/node1/state/initial-root-password` (mode 0600, owned by the user that started the node). Read it, sign in, change the password and delete the file. Node 2 joins and receives the accounts by replication. See [Management](management.md#bootstrapping-and-recovery).
+Node 1 holds the `root` and `anonymous` accounts; node 2 joins and receives them by replication. Sign in as `root` with the password you set. See [Management](management.md#bootstrapping-and-recovery).
 
 With `replicas: 1`, the 2 GiB node does not cap the 8 GiB node. DATA objects have one desired authoritative owner and may fall through to the other node when their preferred owner cannot admit them. A metadata commit is accepted on the node that takes it and sent to the other at once; with one node stopped, the other keeps reading and writing, and repair delivers what the stopped node missed when it returns.
 

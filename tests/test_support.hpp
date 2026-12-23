@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "auth/users.hpp"
 #include "catalogue/catalogue.hpp"
 #include "cluster/call_deadline.hpp"
 #include "cluster/store_node.hpp"
@@ -281,6 +282,28 @@ inline void give_custody(Config& c) {
     REQUIRE(out.good());
 }
 
+inline constexpr std::string_view test_root_password = "test-root-password";
+
+// A founding node refuses to start without accounts; this is `macha-users init` for it.
+// Does nothing for a joining node or a table that already holds accounts.
+inline void seed_founding_accounts(const Config& c) {
+    if (!c.bootstrap.empty())
+        return;
+    const auto path = users_table_path(c.state_path);
+    std::filesystem::create_directories(path.parent_path());
+    UserStore users(c.session.max_users, path, users_seal_key(load_cluster_keys(c.key_file)));
+    (void)create_initial_accounts(users, test_root_password, NodeId{});
+}
+
+// The accounts seed_founding_accounts made, for tests that need their records.
+inline InitialAccounts founding_accounts(const UserStore& users) {
+    auto root = users.find_by_username(root_username);
+    auto anonymous = users.find_by_username(anonymous_username);
+    REQUIRE(root.has_value());
+    REQUIRE(anonymous.has_value());
+    return InitialAccounts{std::move(*root), std::move(*anonymous)};
+}
+
 inline Config config_for(const std::filesystem::path& path, const std::filesystem::path& key,
                          uint16_t port, std::vector<Endpoint> bootstrap = {},
                          ConfigProfile profile = ConfigProfile::functional) {
@@ -333,6 +356,7 @@ inline Config config_for(const std::filesystem::path& path, const std::filesyste
         c.heartbeat = 50ms;
     }
     give_custody(c);
+    seed_founding_accounts(c);
     return c;
 }
 

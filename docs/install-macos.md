@@ -153,7 +153,7 @@ bootstrap peers founds the cluster). Every node uses the same secret
 cluster-key file: create it once on the first node
 (`umask 077 && openssl rand -hex 32 > macha.key`) and copy it to the others.
 Create `state_path` as an empty directory and create nothing inside it but key
-custody (below); Macha creates the metadata store, cache, spool and mount
+custody and, on the first node, root's password (below); Macha creates the metadata store, cache, spool and mount
 directories. Create each DATA backend `path` as an empty directory, normally a
 subdirectory of the disk's volume: a non-empty directory without the store's
 backend marker is refused. See [Configuration](configuration.md) for the
@@ -173,6 +173,19 @@ sudo sh -c 'umask 077 && dannan-custody init --state /var/lib/macha \
 sudo dannan-custody show --state /var/lib/macha --credential macha-custody \
   --credentials-dir /usr/local/etc/macha/credentials
 ```
+
+The first node of a new cluster, the one with no `bootstrap` peers, needs
+root's password before it first starts, and refuses to start without it,
+naming this command. It asks for the password twice, with echo off, stores
+only its hash, and creates the `root` and `anonymous` accounts; nodes that
+join through `bootstrap` receive them by replication. Give it the
+configuration's `state_path` and `key_file`:
+
+```bash
+sudo macha-users /var/lib/macha /path/to/macha.key init
+```
+
+See [Management](management.md#bootstrapping-and-recovery).
 
 ```yaml
 custody:
@@ -206,13 +219,6 @@ Verify that the node is serving (the sample configuration binds the API to
 ```bash
 curl http://127.0.0.1:7438/api/v1/health
 ```
-
-The first node of a new cluster, the one with no `bootstrap` peers, creates
-the `root` and `anonymous` accounts on first start and writes root's
-generated password to `<state_path>/initial-root-password`, mode 0600. Read
-it, sign in, change the password and delete the file. Nodes that join through
-`bootstrap` receive the accounts by replication. See
-[Management](management.md#bootstrapping-and-recovery).
 
 ## Run with launchd
 

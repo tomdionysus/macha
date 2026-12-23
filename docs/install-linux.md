@@ -200,7 +200,7 @@ sudo sh -c 'umask 077 && openssl rand -hex 32 > /etc/macha.key'
 ```
 
 Create `state_path` as an empty directory. Create nothing inside it but key
-custody (below); Macha creates the metadata store, cache, spool and mount
+custody and, on the first node, root's password (below); Macha creates the metadata store, cache, spool and mount
 directories itself, and a state directory holding a store without its layout
 marker is refused.
 
@@ -262,6 +262,20 @@ the mount must wait until it is mounted, for example with
 not enough, since the service starts before the mount is up. Run `chattr -i`
 on the directory before removing it.
 
+**The first node of a new cluster**, the one with no `bootstrap` peers, needs
+root's password before it first starts, and refuses to start without it, naming
+this command. Run it as the `macha` user, which the daemon runs as, so the
+table stays writable by it; it asks for the password twice, with echo off, and
+stores only its hash:
+
+```bash
+sudo -u macha macha-users /var/lib/macha /etc/macha.key init
+```
+
+It creates the `root` and `anonymous` accounts. Nodes that join through
+`bootstrap` receive them by replication. See
+[Management](management.md#bootstrapping-and-recovery).
+
 ## Start the service
 
 ```bash
@@ -282,14 +296,6 @@ Check that the node is serving (the sample configuration binds the API to
 ```bash
 curl http://127.0.0.1:7438/api/v1/health
 ```
-
-The first node of a new cluster, the one with no `bootstrap` peers, creates
-the `root` and `anonymous` accounts on first start and writes root's
-generated password to `<state_path>/initial-root-password` (with the sample
-configuration, `/var/lib/macha/initial-root-password`), mode 0600. Read it,
-sign in, change the password and delete the file. Nodes that join through
-`bootstrap` receive the accounts by replication. See
-[Management](management.md#bootstrapping-and-recovery).
 
 If `systemctl` cannot find the unit, confirm that the configured installation
 prefix was `/usr`, then inspect the path printed by `cmake --install`. The

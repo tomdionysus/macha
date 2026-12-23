@@ -208,15 +208,15 @@ A password change, a role change or a deletion retires every session that accoun
 
 ### Bootstrapping and recovery
 
-A node founding a new cluster creates both accounts on first start and writes root's generated password to `<state_path>/initial-root-password`, mode 0600.
-
-A node with bootstrap peers is joining rather than founding, so it creates neither. If the cluster it joins holds no accounts, it starts with an empty user table, which means nothing can sign in - the node says so at startup and reports `diagnostics.auth.accounts_initialised: false` in `GET /api/v1/status/diagnostics`. Stop one node and run:
+Root's first password is chosen by the operator, never generated, and only its hash is stored. Before a new cluster's founding node (the one with no bootstrap peers) first starts, run, as the user the daemon runs as:
 
 ```
 macha-users <state_path> <cluster.key> init
 ```
 
-This performs exactly what a founding node performs. Start the node and the accounts replicate to the rest of the cluster.
+It asks for the password twice with echo off, refuses one shorter than 8 characters, and creates `root` and `anonymous`. A founding node with no accounts refuses to start and names this command.
+
+A node with bootstrap peers is joining rather than founding, so it starts with whatever user table it holds. If the cluster it joins holds no accounts, its table stays empty, which means nothing can sign in - the node says so at startup and reports `diagnostics.auth.accounts_initialised: false` in `GET /api/v1/status/diagnostics`. Stop one node, run `init` there, and start it: the accounts replicate to the rest of the cluster.
 
 If root's password is lost and no `manage_users` account can sign in, reset it the same way, with the node stopped:
 

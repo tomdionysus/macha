@@ -199,10 +199,6 @@ class UserStore {
     const std::array<uint8_t, 32> seal_key_;
 };
 
-// A high-entropy password safe to retype: no vowels (spells nothing) and no
-// characters confusable in a terminal font.
-std::string generate_password();
-
 inline constexpr std::string_view root_username = "root";
 // The account a credential-less session is bound to; its roles are what an
 // unauthenticated visitor may do, edited like any user's. It has no password
@@ -229,20 +225,20 @@ struct UserMutability {
 // Exposed to clients so their validation matches the server's.
 inline constexpr size_t min_password_length = 8;
 
+// A node's replica of the cluster user table, sealed under a key derived from the cluster key.
+std::filesystem::path users_table_path(const std::filesystem::path& state_path);
+std::array<uint8_t, 32> users_seal_key(const ClusterKeys&);
+
 struct InitialAccounts {
     UserRecord root;
     UserRecord anonymous;
-    std::string password;       // root's; exists only here and in the file below
-    std::string recovery_key;   // shown once; Macha keeps only the envelope
-    std::filesystem::path path; // where the operator can read both back
 };
 
-// Creates root and anonymous once, on the founding node. nullopt on a joining
-// node (bootstrap peers configured) or when the table holds anything,
-// tombstones included. The password goes to `state_path/initial-root-password`
-// (mode 0600), never the log; the caller says where it is.
-std::optional<InitialAccounts> create_initial_accounts(UserStore&, const ClusterKeys&,
-                                                       const std::filesystem::path& state_path,
+// Creates root, with the operator's password, and anonymous: once, before a new
+// cluster's founding node first starts (`macha-users init`). Only the password's
+// hash is kept. nullopt when the table holds anything, tombstones included.
+// Throws std::invalid_argument for a password shorter than min_password_length.
+std::optional<InitialAccounts> create_initial_accounts(UserStore&, std::string_view root_password,
                                                        const NodeId& by);
 
 } // namespace macha

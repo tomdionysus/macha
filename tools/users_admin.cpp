@@ -8,6 +8,10 @@
 //   macha-users <state_path> <cluster.key> create <username> [--roles a,b]
 //   macha-users <state_path> <cluster.key> passwd <username>
 //   macha-users <state_path> <cluster.key> delete <username>
+//   macha-users <state_path> <cluster.key> init
+//
+// `init` sets root's password before a new cluster's founding node first starts;
+// that node refuses to start without it.
 //
 // The password is read from the terminal with echo off, never from argv,
 // which every process can see and shell history keeps.
@@ -35,13 +39,6 @@ using namespace macha;
 
 namespace {
 constexpr std::array<uint8_t, 8> magic{'M', 'A', 'C', 'H', 'U', 'S', 'R', '1'};
-
-std::array<uint8_t, 32> seal_key(const ClusterKeys& keys) {
-    static constexpr std::string_view label = "macha/users/v1";
-    return hkdf_sha256(
-        keys.master, {},
-        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(label.data()), label.size()));
-}
 
 std::vector<UserRecord> load(const std::filesystem::path& path,
                              const std::array<uint8_t, 32>& key) {
@@ -111,8 +108,8 @@ int usage() {
                  "  create <username> [--roles manage_users,manager,importer,media_viewer]\n"
                  "  passwd <username>\n"
                  "  delete <username>\n"
-                 "  init                 create root and anonymous on a cluster that\n"
-                 "                       has no accounts yet (e.g. after upgrading)\n\n"
+                 "  init                 set root's password and create root and anonymous,\n"
+                 "                       before a new cluster's founding node first starts\n\n"
                  "The node must be stopped: a running daemon rewrites this file\n"
                  "from its own in-memory copy and would discard the change.\n";
     return 2;
@@ -126,8 +123,8 @@ int main(int argc, char** argv) {
         const std::filesystem::path state_path = argv[1];
         const auto keys = load_cluster_keys(argv[2]);
         const std::string command = argv[3];
-        const auto key = seal_key(keys);
-        const auto path = state_path / "users" / "users.bin";
+        const auto key = users_seal_key(keys);
+        const auto path = users_table_path(state_path);
 
         auto users = load(path, key);
         auto live = [&](std::string_view username) {
@@ -139,21 +136,23 @@ int main(int argc, char** argv) {
         };
 
         if (command == "init") {
-            // The same call that founds a new cluster, so the accounts match a fresh
-            // one. Refuses if the table holds anything, tombstones included.
+            // Refuses if the table holds anything, tombstones included. Only the
+            // password's hash is stored.
             UserStore store_view(4096, path, key);
-            auto created = create_initial_accounts(store_view, keys, state_path, NodeId{});
-            if (!created)
+            if (!store_view.all().empty())
                 throw std::runtime_error(
                     "this node already has accounts; use `create` to add one, or `passwd` "
                     "to reset a password");
+            std::cerr << "Choose root's password (at least " << min_password_length
+                      << " characters).\n";
+            const auto password = prompt_new_password();
+            durable_create_directories(path.parent_path());
+            auto created = create_initial_accounts(store_view, password, NodeId{});
+            if (!created || !std::filesystem::exists(path))
+                throw std::runtime_error("could not write " + path.string());
             std::cout << "Created the " << created->root.username << " and "
-                      << created->anonymous.username << " accounts.\n\n"
-                      << "  username: " << created->root.username << "\n"
-                      << "  password: " << created->password << "\n\n"
-                      << "Also written to " << created->path.string() << " (mode 0600).\n"
-                      << "Start this node and the accounts replicate to the rest of the\n"
-                      << "cluster. Sign in, change the password, and delete that file.\n";
+                      << created->anonymous.username << " accounts.\n"
+                      << "Start this node and they replicate to the rest of the cluster.\n";
             return 0;
         }
 

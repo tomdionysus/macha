@@ -590,43 +590,35 @@ bool recovery_key_matches(const RecoveryEnvelope& envelope, const ClusterKeys& k
     }
 }
 
-std::string generate_password() {
-    // Retyped from a terminal: no vowels, no 0/o, 1/l, and no 5 beside s.
-    // 27 symbols over 20 characters is ~95 bits.
-    static constexpr std::string_view alphabet = "2346789bcdfghjkmnpqrstvwxyz";
-    static constexpr size_t groups = 4;
-    static constexpr size_t per_group = 5;
-    const auto bytes = random_bytes(groups * per_group);
-    std::string out;
-    out.reserve(groups * (per_group + 1));
-    for (size_t i = 0; i < groups * per_group; ++i) {
-        if (i && i % per_group == 0)
-            out.push_back('-');
-        out.push_back(alphabet[bytes[i] % alphabet.size()]);
-    }
-    return out;
+std::filesystem::path users_table_path(const std::filesystem::path& state_path) {
+    return state_path / "users" / "users.bin";
 }
 
-std::optional<InitialAccounts> create_initial_accounts(UserStore& users, const ClusterKeys& keys,
-                                                       const std::filesystem::path& state_path,
+std::array<uint8_t, 32> users_seal_key(const ClusterKeys& keys) {
+    static constexpr std::string_view label = "macha/users/v1";
+    return hkdf_sha256(
+        keys.master, {},
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(label.data()), label.size()));
+}
+
+std::optional<InitialAccounts> create_initial_accounts(UserStore& users,
+                                                       std::string_view root_password,
                                                        const NodeId& by) {
-    // all(), not list(): a tombstone counts, so deleting root never makes the
-    // next restart mint a fresh one.
+    if (root_password.size() < min_password_length)
+        throw std::invalid_argument("root's password must be at least " +
+                                    std::to_string(min_password_length) + " characters");
+    // all(), not list(): a tombstone counts, so deleting root never re-enables creation.
     if (!users.all().empty())
         return std::nullopt;
 
-    auto password = generate_password();
-    auto root = users.create(root_username, password, all_roles(), by);
+    // No recovery key is issued: the operator has a shell, where
+    // `macha-users passwd root` does the job without a standing
+    // unauthenticated path to root.
+    auto root = users.create(root_username, std::string(root_password), all_roles(), by);
     if (!root) {
         Log::warn("could not create the root account");
         return std::nullopt;
     }
-    // No recovery key is issued: the operator has a shell, where
-    // `macha-users passwd root` does the job without a standing
-    // unauthenticated path to root. The recovery machinery is for a deployment
-    // where the operator has no shell.
-    (void)keys;
-    const std::string recovery_key;
     // No password: see anonymous_username.
     auto anonymous =
         users.create_without_password(anonymous_username, {std::string(role_media_viewer)}, by);
@@ -634,32 +626,7 @@ std::optional<InitialAccounts> create_initial_accounts(UserStore& users, const C
         Log::warn("could not create the anonymous account");
         return std::nullopt;
     }
-
-    const auto path = state_path / "initial-root-password";
-    std::string contents = "Macha genesis administrator\n\n";
-    contents += "  username: " + root->username + "\n";
-    contents += "  password: " + password + "\n\n";
-    contents += "This account was created once, when this node founded the cluster.\n";
-    contents += "Sign in, change the password, and then delete this file.\n\n";
-    contents += "If this password is lost and no account holding manage_users can sign\n";
-    contents += "in, reset it on any node, with the node stopped:\n\n";
-    contents += "  macha-users <state_path> <cluster.key> passwd root\n";
-    try {
-        // Created 0600 and synced with its directory: the accounts it names are durable, so
-        // a crash must not leave them without it.
-        durable_create_directories(state_path);
-        durable_replace_file(path, contents);
-    } catch (const std::exception& error) {
-        // The account exists regardless; without the file the password is
-        // unknowable, so say so.
-        Log::error("genesis root account created, but its password could not be written to " +
-                   path.string() + ": " + error.what() +
-                   " -- recover with: macha-users <state_path> <cluster.key> passwd root");
-        return std::nullopt;
-    }
-
-    return InitialAccounts{std::move(*root), std::move(anonymous.value()), std::move(password),
-                           recovery_key, path};
+    return InitialAccounts{std::move(*root), std::move(anonymous.value())};
 }
 
 std::vector<UserRecord> UserStore::records_locked() const {
