@@ -12,17 +12,18 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In progress (2026-12-23): the operator sets root's first password (CodeQL #2; see its entry below).** Found so far:
-`create_initial_accounts` (`src/auth/users.cpp` ~610) is called from `Accounts::start` (`src/auth/accounts.cpp` ~66,
-founding node = no bootstrap) and `tools/users_admin.cpp` `init` (~141); tests in `tests/test_users.cpp` (~462, ~623,
-~662). The cluster key is the operator's plain file (`load_cluster_keys`), so `macha-users init` works before first start;
-it must run as the `macha` user so the daemon can rewrite `users/users.bin`. A startup throw from a service fails
-startup with its message (`Service::initialise_services`). Plan: `create_initial_accounts(UserStore&, root_password, by)`
-with no file and no generated password (drop `generate_password`); `init` prompts (echo off, twice, min length);
-`Accounts::start` on a founding node with an empty table throws, naming `sudo -u macha macha-users <state_path>
-<key_file> init`. Check first which test fixtures boot a founding node with no accounts (they then need root made first).
-Docs: install-linux.md (~286), install-macos.md (~212), quickstart.md (~213), management.md (~211), SECURITY.md (43),
-packaging.md, CHANGELOG. CodeQL #2 stays open until this reaches develop.
+**In progress (2026-12-23): the operator sets root's first password (CodeQL #2).** Written with its tests, docs and
+changelog line in `c3f7a8f7`, committed locally and not pushed: nothing has been compiled or run yet. `macha-users
+<state_path> <key_file> init` asks for the password and stores only its hash; the `Accounts` constructor throws, naming
+that command, on a founding node (no bootstrap) with an empty table; `config_for` in `tests/test_support.hpp` seeds a
+founding node's accounts (`seed_founding_accounts`). Next, in order:
+1. Two cores on any build machine (`claim-board wait`, in the background). The `macha-stack` tree is on build-2; the
+   build machines now carry libdannan-dev 0.14.2 and libdagda-dev 0.8.6, newer than this branch's 0.13.1 and 0.6.1, so
+   check which prefixes that tree uses before building.
+2. Red once: take the throw out of the remote copy of `accounts.cpp`, build, and see
+   `test_founding_node_without_accounts_refuses_to_start` fail; restore it, force the rebuild, see it pass.
+3. The suite once. Tests that build a founding `Config` without `config_for` may need `seed_founding_accounts`.
+4. Push to both remotes. CodeQL #2 stays open until this reaches `develop`.
 
 **Done 2026-12-23:** 0.97.3 released, deployed (live-a, live-b, live-c at 0.97.3) and on GitHub; the apt 404 after the
 deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by restarts and the coordinator's
@@ -30,7 +31,7 @@ deploy (tomcully-com's mount namespace held the dead FUSE connection) fixed by r
 coordinator: Macha bundles no third-party code (its libraries are Debian packages, out of scope); actions bumped
 (checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
 - Still owed: the maintainer signs and publishes the 0.97.3 deb to the apt repository; remove the `../macha-main` and
-  `../macha-release` worktrees; merge `develop` (the actions bump) into this branch.
+  `../macha-release` worktrees.
 - Next after the root password: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
 
 **Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
