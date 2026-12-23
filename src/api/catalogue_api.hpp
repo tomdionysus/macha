@@ -62,8 +62,8 @@ class CatalogueApi {
                  AvailabilitySource availability = {}, MediaContent media_content = {},
                  MediaConversions* conversions = nullptr)
         : catalogue_(catalogue), hints_(hints), entropy_(std::move(entropy)),
-          media_content_(std::move(media_content)),
-          conversions_(conversions), request_media_profiles_(std::move(request_media_profiles)),
+          media_content_(std::move(media_content)), conversions_(conversions),
+          request_media_profiles_(std::move(request_media_profiles)),
           resolve_media_profile_(std::move(resolve_media_profile)),
           artwork_capability_ttl_(artwork_capability_ttl), media_size_(std::move(media_size)),
           keyframe_index_(std::move(keyframe_index)), availability_(std::move(availability)) {}

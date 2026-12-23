@@ -2922,11 +2922,12 @@ struct PlaybackManager::Impl {
 
     HttpResponse bytes_response(const HttpRequest& request, Bytes bytes, std::string mime) {
         auto shared = std::make_shared<const Bytes>(std::move(bytes));
-        return ranged_response(request, shared->size(), std::move(mime),
-                               [shared](uint64_t offset, uint64_t length) {
-                                   return std::make_shared<MemoryBody>(shared, offset, length);
-                               },
-                               entropy);
+        return ranged_response(
+            request, shared->size(), std::move(mime),
+            [shared](uint64_t offset, uint64_t length) {
+                return std::make_shared<MemoryBody>(shared, offset, length);
+            },
+            entropy);
     }
 
     HttpResponse session_stream_response(const HttpRequest& request, std::string_view session_id,

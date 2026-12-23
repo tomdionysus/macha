@@ -6389,7 +6389,8 @@ MACHA_TEST("hydration_catalogue", test_the_segments_route_serves_a_medias_chapte
     MediaProbeResult plain = chaptered;
     plain.chapters.clear();
     CatalogueApi api(
-        node.catalogue(), node.hints(), counting_entropy(), [](const std::vector<std::string>&) -> size_t { return 0; },
+        node.catalogue(), node.hints(), counting_entropy(),
+        [](const std::vector<std::string>&) -> size_t { return 0; },
         [&](const std::string& id) -> std::optional<MediaProbeResult> {
             if (id == "macha:chaptered")
                 return chaptered;
@@ -6699,8 +6700,9 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
             CHECK(std::string(loaded->begin(), loaded->end()) == body);
         }
         int calls = 0;
-        CatalogueApi index_api(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(24 * 30),
-                               {}, [&](const std::string& id) -> std::optional<Bytes> {
+        CatalogueApi index_api(node.catalogue(), node.hints(), counting_entropy(), {}, {},
+                               std::chrono::hours(24 * 30), {},
+                               [&](const std::string& id) -> std::optional<Bytes> {
                                    ++calls;
                                    if (id == media_id)
                                        return node.catalogue().media_index(id);
@@ -7527,19 +7529,19 @@ MACHA_TEST("hydration_catalogue",
     // The API: filters by author and series, reference checks, the book's
     // fields in its JSON, the author's effective artwork, the profile
     // answer and the content route.
-    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {}, {},
-                     [&](const std::string& media_id) -> std::optional<MediaContentSource> {
-                         auto found = fs.find_media(media_id);
-                         if (!found)
-                             return std::nullopt;
-                         auto handle = fs.open_read(found->second, found->first, false);
-                         return MediaContentSource{
-                             found->second.size,
-                             found->first.substr(found->first.find_last_of('/') + 1),
-                             [handle](uint64_t offset, std::span<uint8_t> into) {
-                                 return handle->read(offset, into);
-                             }};
-                     });
+    CatalogueApi api(
+        node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {},
+        {}, [&](const std::string& media_id) -> std::optional<MediaContentSource> {
+            auto found = fs.find_media(media_id);
+            if (!found)
+                return std::nullopt;
+            auto handle = fs.open_read(found->second, found->first, false);
+            return MediaContentSource{found->second.size,
+                                      found->first.substr(found->first.find_last_of('/') + 1),
+                                      [handle](uint64_t offset, std::span<uint8_t> into) {
+                                          return handle->read(offset, into);
+                                      }};
+        });
     const auto call = [&](std::string method, std::string path,
                           std::map<std::string, std::string, std::less<>> query = {},
                           std::string body = {},
@@ -7974,10 +7976,10 @@ MACHA_TEST("hydration_catalogue", test_books_are_converted_through_the_catalogue
                                       return handle->read(offset, into);
                                   }};
     };
-    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {}, {},
-                     content, &conversions);
-    CatalogueApi without(node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {}, {},
-                         content);
+    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy(), {}, {},
+                     std::chrono::hours(1), {}, {}, {}, content, &conversions);
+    CatalogueApi without(node.catalogue(), node.hints(), counting_entropy(), {}, {},
+                         std::chrono::hours(1), {}, {}, {}, content);
     const auto call = [](CatalogueApi& on, std::string method, std::string path,
                          std::map<std::string, std::string, std::less<>> query = {},
                          std::map<std::string, std::string, std::less<>> headers = {}) {

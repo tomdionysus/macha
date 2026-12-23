@@ -125,8 +125,7 @@ class PlaybackNode {
         auto manager = std::make_unique<PlaybackManager>(
             filesystem(), node_.resources().transcode_rates, node_.resources().memory, catalogue(),
             api, std::move(streaming), counting_entropy(), std::move(engine),
-            std::move(request_media_profiles),
-            information, PlaybackManager::MediaFacts{}, time);
+            std::move(request_media_profiles), information, PlaybackManager::MediaFacts{}, time);
         manager->start();
         return manager;
     }
@@ -2557,7 +2556,8 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
         auto pending_then_failed = [&](const std::vector<std::string>&) {
             return ++requests == 1 ? size_t{1} : size_t{0};
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(), pending_then_failed);
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(),
+                                   pending_then_failed);
         REQUIRE(
             catalogue_api
                 .handle(playback_request("GET", "/api/v1/catalogue/media/" + media_id + "/profile"))
