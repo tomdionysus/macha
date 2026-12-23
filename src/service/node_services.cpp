@@ -2,6 +2,7 @@
 #include "service/node_services.hpp"
 
 #include "cluster/call_deadline.hpp"
+#include "crypto.hpp"
 #include "dagda/domain/domain_id.h"
 #include "dagda/node.h"
 #include "fuse/fuse_frontend.hpp"
@@ -68,7 +69,7 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
                             : nullptr),
 #endif
       catalogue_api_(
-          catalogue_, catalogue_hints_,
+          catalogue_, catalogue_hints_, random_bytes,
           [this](const std::vector<std::string>& media_ids) {
               return scanner_.request_media_profiles(media_ids);
           },
@@ -115,7 +116,7 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
                   &cluster_unmatched_),
       streaming_(
           filesystem_, resources_.transcode_rates, resources_.memory, catalogue_,
-          node_.config().catalogue.api, node_.config().streaming, media_engine_,
+          node_.config().catalogue.api, node_.config().streaming, random_bytes, media_engine_,
           [this](const std::vector<std::string>& media_ids) {
               return scanner_.request_media_profiles(media_ids);
           },

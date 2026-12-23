@@ -124,8 +124,8 @@ class PlaybackNode {
              const TimeSource& time = steady_time_source()) {
         auto manager = std::make_unique<PlaybackManager>(
             filesystem(), node_.resources().transcode_rates, node_.resources().memory, catalogue(),
-            api, std::move(streaming), std::move(engine), std::move(request_media_profiles),
-            information, PlaybackManager::MediaFacts{}, time);
+            api, std::move(streaming), counting_entropy(), std::move(engine),
+            std::move(request_media_profiles), information, PlaybackManager::MediaFacts{}, time);
         manager->start();
         return manager;
     }
@@ -2352,7 +2352,7 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
                 return std::nullopt;
             return found->second.size;
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), {}, {},
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(), {}, {},
                                    std::chrono::hours(24 * 30), media_size);
         auto profile_request =
             playback_request("GET", "/api/v1/catalogue/media/" + first_media_id + "/profile");
@@ -2366,7 +2366,7 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
         CHECK(profile.find("format")->asString() == "mov,mp4,m4a,3gp,3g2,mj2");
         CHECK(profile.find("duration_ms")->asUInt64() == 60'000);
         REQUIRE(profile.find("streams")->asArray().size() == 4);
-        CatalogueApi sizeless_api(node.catalogue(), node.hints());
+        CatalogueApi sizeless_api(node.catalogue(), node.hints(), counting_entropy());
         auto sizeless = sizeless_api.handle(profile_request);
         REQUIRE(sizeless.status == 200);
         CHECK(sizeless.headers.at("Cache-Control") == "private, no-cache");
@@ -2507,7 +2507,7 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
             return information->request(media_ids, MediaInformationPriority::requested,
                                         "media-information-api");
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), queue);
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(), queue);
         auto pending = catalogue_api.handle(
             playback_request("GET", "/api/v1/catalogue/media/" + media_id + "/profile"));
         REQUIRE(pending.status == 202);
@@ -2556,7 +2556,8 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
         auto pending_then_failed = [&](const std::vector<std::string>&) {
             return ++requests == 1 ? size_t{1} : size_t{0};
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), pending_then_failed);
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(),
+                                   pending_then_failed);
         REQUIRE(
             catalogue_api
                 .handle(playback_request("GET", "/api/v1/catalogue/media/" + media_id + "/profile"))

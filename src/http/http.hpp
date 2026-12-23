@@ -157,10 +157,13 @@ inline constexpr size_t kMaxRangeSpecs = 64;
 RangeRequest parse_range(const HttpRequest&, uint64_t size);
 // The response to a ranged GET: 200 with the whole body, 206 with one range and
 // Content-Range, 206 multipart/byteranges for several, or 416 bad_range. Each
-// body part comes from `make_body(offset, length)`.
-HttpResponse ranged_response(
-    const HttpRequest&, uint64_t size, std::string mime,
-    const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body);
+// body part comes from `make_body(offset, length)`; a multipart boundary is drawn
+// from `entropy`, so no one can foresee it and place it in a file.
+using Entropy = std::function<Bytes(size_t)>;
+HttpResponse
+ranged_response(const HttpRequest&, uint64_t size, std::string mime,
+                const std::function<std::shared_ptr<HttpBodySource>(uint64_t, uint64_t)>& make_body,
+                const Entropy& entropy);
 // A body read through `read(offset, destination)` over [base, base + size).
 class ReaderBody final : public HttpBodySource {
     std::function<size_t(uint64_t, std::span<uint8_t>)> read_;

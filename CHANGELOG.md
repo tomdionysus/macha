@@ -9,6 +9,18 @@
   dial is still refused at start, and a peer is still never forgotten before it could be declared dead (`forget_after`
   at least twice `dead_after`), each now set by Macha itself.
 
+## 0.97.3: unforeseeable multipart boundaries; the unit starts after the clock is set
+
+- API: each `multipart/byteranges` response separates its parts with a boundary drawn from 16 random bytes. In
+  0.97.2 the boundary was a hash of the body's size and the ranges asked, so anyone could work it out ahead of
+  time. A stored file holding that line could then break the response into parts the client never asked for,
+  against RFC 2046, which requires that a boundary not occur in the content. The case
+  `test_the_multipart_boundary_cannot_be_foreseen` checks that two identical requests get different boundaries,
+  each exactly as drawn. A short draw from the source fails the response rather than weakening the boundary.
+- Packaging: `macha.service` starts after `time-sync.target` (`After=` only), so a node whose clock is set at
+  boot by a time-sync daemon that waits for sync starts with the right time, for certificate checks and its
+  own timestamps. As systemd advises for users of the target, the unit does not pull the target in itself.
+
 ## 0.97.2: seeks across split AC-3 frames play; byte ranges follow RFC 9110
 
 - Playback: a seek in a file whose audio is cut across frames (an AVI muxed with AC-3 split between chunks) plays.

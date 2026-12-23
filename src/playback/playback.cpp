@@ -1001,6 +1001,8 @@ struct PlaybackManager::Impl {
     MediaInformationService* media_information{};
     // Set at construction, before any request.
     PlaybackManager::MediaFacts extra_media_facts;
+    // Draws each multipart/byteranges boundary; set at construction.
+    Entropy entropy;
 
     static size_t probe_resident_weight(const MediaProbeResult& probe) {
         size_t bytes = sizeof(probe) + probe.format.capacity();
@@ -2920,10 +2922,12 @@ struct PlaybackManager::Impl {
 
     HttpResponse bytes_response(const HttpRequest& request, Bytes bytes, std::string mime) {
         auto shared = std::make_shared<const Bytes>(std::move(bytes));
-        return ranged_response(request, shared->size(), std::move(mime),
-                               [shared](uint64_t offset, uint64_t length) {
-                                   return std::make_shared<MemoryBody>(shared, offset, length);
-                               });
+        return ranged_response(
+            request, shared->size(), std::move(mime),
+            [shared](uint64_t offset, uint64_t length) {
+                return std::make_shared<MemoryBody>(shared, offset, length);
+            },
+            entropy);
     }
 
     HttpResponse session_stream_response(const HttpRequest& request, std::string_view session_id,
@@ -2968,7 +2972,8 @@ struct PlaybackManager::Impl {
                             return handle->read(at, into);
                         },
                         offset, length);
-                });
+                },
+                entropy);
         }
         auto slash3 = rest.find('/');
         if (slash3 == std::string_view::npos)
@@ -4333,13 +4338,14 @@ struct PlaybackManager::Impl {
 PlaybackManager::PlaybackManager(
     FileSystem& fs, TranscodeRateBook& transcode_rates, RetainedMemoryLedger& retained_memory,
     CatalogueManager& catalogue, const CatalogueApiConfig& api, StreamingConfig streaming,
-    std::shared_ptr<MediaEngine> engine,
+    Entropy entropy, std::shared_ptr<MediaEngine> engine,
     std::function<size_t(const std::vector<std::string>&)> request_profiles,
     MediaInformationService* media_information, MediaFacts media_facts, const TimeSource& time)
     : impl_(std::make_unique<Impl>(fs, transcode_rates, retained_memory, catalogue, api,
                                    std::move(streaming), std::move(engine),
                                    std::move(request_profiles), media_information, time)) {
     impl_->extra_media_facts = std::move(media_facts);
+    impl_->entropy = std::move(entropy);
 }
 
 PlaybackManager::~PlaybackManager() {
