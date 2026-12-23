@@ -172,7 +172,7 @@ find_package(yaml-cpp QUIET)
 # minor (a patch keeps the minor's ABI; a minor is a new API).
 find_package(dannan 0.13.1 CONFIG REQUIRED)
 # The store: Dagda, the exact release, built on the same Dannan.
-find_package(dagda 0.5.1 CONFIG REQUIRED)
+find_package(dagda 0.6.1 CONFIG REQUIRED)
 
 # Some environments expose a static CURL::libcurl without its transitive link
 # dependencies. Prefer pkg-config's complete imported target when available.

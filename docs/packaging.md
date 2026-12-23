@@ -17,7 +17,7 @@ Macha ships as one Debian package, `macha`, for Debian trixie (arm64 and x86-64)
 | `/etc/macha/macha.yaml.example` | the example, kept for comparison |
 | `/usr/share/doc/macha/` | the documentation |
 
-It depends on `libdannan0.12` (0.12.4 or later, below 0.13) and `libdagda0.5.0` through
+It depends on `libdannan0.13` (0.13.1 or later, below 0.14) and `libdagda0.6.1` through
 `${shlibs:Depends}`, on `fuse3`, and on systemd's sysusers; it recommends `dannan-tools` for
 `dannan-custody`.
 

@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Built on Dannan 0.13.1 (from 0.12.4) and Dagda 0.5.1 (from 0.5.0). Install both first: `libdannan0.13` and
-  `libdagda0.5.1`. A node now forwards circuits for peers that cannot reach each other directly (Dannan's relay,
-  on by default). A founding node no one can dial is still refused at start, and a peer is still never forgotten
-  before it could be declared dead (`forget_after` at least twice `dead_after`), each now set by Macha itself.
+- Built on Dannan 0.13.1 (from 0.12.4) and Dagda 0.6.1 (from 0.5.0). Install both first: `libdannan0.13` (0.13.1 or
+  later) and `libdagda0.6.1`. A write that leaves a replica without its copy is now owed and paid when that node
+  returns, and a split no longer holds a commit, a survey or a stop on a peer that never answers. A node now forwards
+  circuits for peers that cannot reach each other directly (Dannan's relay, on by default). A founding node no one can
+  dial is still refused at start, and a peer is still never forgotten before it could be declared dead (`forget_after`
+  at least twice `dead_after`), each now set by Macha itself.
 
 ## 0.97.2: seeks across split AC-3 frames play; byte ranges follow RFC 9110
 

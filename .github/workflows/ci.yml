@@ -17,7 +17,7 @@ permissions:
 
 env:
   DANNAN_VERSION: "0.13.1"
-  DAGDA_VERSION: "0.5.1"
+  DAGDA_VERSION: "0.6.1"
 
 jobs:
   build-and-test:
