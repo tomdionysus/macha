@@ -58,8 +58,9 @@ contract cases when a node runs 0.98.0: tell it then.
 - "Finish live inputs first": 0.98.0 keeps its order (live inputs, then the release steps), although the phone client wants
   its paged lists on the live nodes; on 0.97.3 the phone falls back to whole lists and locks up. Not a deploy approval: ask
   again when it is released. Tell the phone client (session "Macha Phone Client") as each node reaches 0.98.0; it then checks.
-- "Yes, fix in 0.98.0": a renamed item's sort title follows (`BACKLOG.md`, Catalogue), with tests. Do it as soon as no queued
-  run copies the tree; tell Core when it is in, as it reaches clients.
+- "Yes, fix in 0.98.0": a renamed item's sort title follows (`BACKLOG.md`, Catalogue), with tests. **Written, not
+  yet built or committed** (`catalogue_api.cpp`, its case in `test_hydration_catalogue.cpp`, `docs/api.md`, `CHANGELOG.md`). The
+  queued `ingest-diag.sh` runs that case against the old handler, then the new one. Tell Core when it is on the branch.
 
 **Owed:**
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
