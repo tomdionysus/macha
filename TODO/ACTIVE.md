@@ -12,57 +12,35 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In progress: the catalogue lists.** The ordering is committed locally as `8b7e6098` (not pushed):
-`src/catalogue/catalogue_order.{hpp,cpp}`, `added_ns` on each item (shard format MCAT0024), `CatalogueOrders` held by
-`NodeServices`, the ICU dependency. Built on build-2 on 2026-12-24 without a warning; `--filter catalogue_order` 21 of 21,
-`catalogue` 120 of 120, `invariants` 22 of 22. Next, in order:
-1. The red run, waiting for 1 core on build-2 (`claim-board wait`, fourth in line at 04:57Z). In the build copy only
-   (`/home/maintainer/macha-rootpw/macha`, never in the repository): in `precedes`, `catalogue_order.cpp`, make a
-   `year_descending` tie answer `by_title(b, a)`; build with -j1; `--filter catalogue_order` must fail; restore the file
-   from the repository, delete its object, rebuild, 21 of 21. If it does not fail, a case is missing. Then push to both
-   remotes. That tree is built by `lists.sh` there (`lists.log`); `libicu-dev` was installed on build-2 for it.
-2. The articles in the manifest: written with their tests on 2026-12-24, uncommitted, never compiled (`catalogue.{hpp,cpp}`,
-   `test_catalogue_maintenance.cpp`, `test_hydration_catalogue.cpp`). Build it and run `--filter catalogue` after the red run.
-   `CatalogueManager::set_articles` sets them; `CatalogueView::article_words` gives those set, else the, a, an. As built:
-   - A set list and the time it was set, in `CatalogueSnapshot` and `CatalogueView`; none means the built-in default.
-     The manifest keeps today's bytes (`MCROOT18`) while none is set and takes a new magic only once an admin sets one,
-     so a node of the previous version reads every manifest until then; both are read.
-   - Places to carry it: `encode_/decode_catalogue_manifest`, `load_view`, `CatalogueView::of` and `merged`,
-     `CatalogueDraft` and `prepare` (both forms), `publish`, `merge_catalogue_snapshots`. `publish` must take the prepared
-     articles, not the old manifest's, and an articles-only change touches no shard. The other readers
-     (`converge_control_replicas`, `retention_objects`, `maintenance_objects`) use only the shards.
-   - Checked: `src/ledger/macha_reachability.cpp` takes only object ids, and no tool decodes the manifest.
-   Older shards are read and take the new format when next written, so the MCAT0023 reader stays until every shard is
-   rewritten once; a rescan that gives a file a new item id dates it as newly added.
-3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
-   - `items`: written with its tests on 2026-12-24, uncommitted, never compiled: `CatalogueApi::list_items`
-     (`src/api/catalogue_api.cpp`), `CatalogueOrders` handed to `CatalogueApi`, `CatalogueManager::installed` made public (the
-     root and view read together), `added_ns`, `ancestors` and `references` on every item. Tests, in
-     `test_hydration_catalogue.cpp`: `test_the_items_route_sorts_filters_and_places_a_page`,
-     `test_the_items_route_answers_named_items`; the paging test now expects title order. Build it after the articles, in a
-     commit of its own; `--filter catalogue`, `media_playback` and `invariants`.
-   - `shards`, not begun: `GET /api/v1/catalogue/shards` and `/shards/<id>` in `CatalogueApi`, from the view's `shard_ids()`
-     and `shards()`. JSON is already served gzip when asked (`src/http/http.cpp`), so nothing is needed for that.
-   - The articles setting, not begun: `GET` and `PUT /api/v1/manage/catalogue/articles` in `ManageApi::dispatch`
-     (`src/api/manage_api.cpp`), over `CatalogueManager::set_articles`; refused words are `400 bad_articles`.
-   - `search`, not begun: `total`, and the same folding as the lists. `score` (`catalogue.cpp`) folds ASCII only, afresh for
-     every item on every query; ICU folding there needs text folded once per view, charged to the memory ledger.
-   - `docs/api.md`, `LLMS.yaml` and the CHANGELOG go with these commits: nothing in them describes the new routes yet.
-   Two points found on reading `src/api/catalogue_api.cpp`:
-   - Order within a set (settled with Core 2026-12-23): `sort=number` orders by season, disc, episode, track number, then
-     `sort_title`, then id. A missing season, episode or track number goes last, a missing disc counts as disc 1, season 0
-     is a real number and comes first. Under `series=` the number is the book's index in that series, none last. It is
-     refused (400) without `parent` or `series`, and has no reversed form. Defaults: `number` under `parent` and `series`,
-     but `year` when the parent is an artist and under `author`; `title` elsewhere. Every other sort is accepted with
-     any of the three. The sort and the filters are written in `CatalogueOrder` with 4 cases, not compiled; the defaults
-     and the refusals are the route's. No `limit` still answers the whole list in one page (Core relies on it).
-   - The articles live in the catalogue's manifest (`CatalogueManifest`, `src/catalogue/catalogue.cpp`), with the time they
-     were set: no other cluster-stored setting exists, the root then covers them, and `commit` already swaps the root
-     against the one expected. `CatalogueSnapshot` and `CatalogueView` carry them, so `CatalogueOrders` takes them from the
-     view. `merge_catalogue_snapshots`: a side that alone changed them wins; both changed, the later time wins, ties by
-     content. It never refuses, since a refusal would leave the items' merge undone too. A manifest format change:
-     check every reader of the manifest first (`src/ledger/macha_reachability.cpp`, the metadata dump tool), and
-     how a node of the previous version answers it during a rolling upgrade, as for MCAT0024 shards.
+**In progress: the catalogue lists.** The ordering (`8b7e6098`) is done and pushed to both remotes: `--filter
+catalogue_order` 21 of 21, `catalogue` 120, `invariants` 22 on build-2; its red run of 2026-12-24 (a reversed `-year`
+tie) failed the one case that covers it, and the restored file passed 21 of 21.
+
+Everything else is written with its tests and docs on 2026-12-24, **uncommitted and never compiled**, waiting for 2 cores
+on build-2 (`claim-board wait`, fourth in line at 05:08Z). Next, in order:
+1. Sync the changed files to `/home/maintainer/macha-rootpw/macha` (`rsync -rlp --checksum`), configure and build there
+   (`lists.sh`), then `--filter catalogue`, `media_playback`, `invariants`. Then a red run for each part, in the build copy only,
+   as `build/scratch/red1.sh` does it: one change, rebuild, the case fails, restore, delete the object, rebuild.
+2. Commit (one commit: the parts share `catalogue.hpp`, `catalogue_api.cpp` and `test_hydration_catalogue.cpp`); push to both
+   remotes.
+3. The red test for a window at 99,900 of 100,000 within the list budget; what a node of the previous version does with
+   MCAT0024 shards and an articles manifest during a rolling upgrade.
+4. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
+   `LLMS.yaml` is brought up to date at the release.
+
+What is written:
+- Articles in the manifest (`catalogue.{hpp,cpp}`): `CatalogueManager::set_articles`, `CatalogueView::article_words`. The
+  manifest keeps today's bytes (`MCROOT18`) until an admin sets a list. Cases in `test_catalogue_maintenance.cpp`.
+- `items`, `shards` and `shards/<id>` (`src/api/catalogue_api.cpp`): cases `test_the_items_route_*` and
+  `test_the_shard_feed_changes_only_where_the_catalogue_did` in `test_hydration_catalogue.cpp`.
+- `GET` and `PUT /api/v1/manage/catalogue/articles` (`src/api/manage_api.cpp`): `test_the_catalogue_articles_are_read_and_set` in
+  `test_invariants.cpp`.
+- Search (`src/catalogue/catalogue_search.{hpp,cpp}`, `tests/test_catalogue_search.cpp`), used by the route and by
+  `CatalogueManager::search`; the ASCII-only `score` and `normalize` are gone from `catalogue.cpp`.
+- `docs/api.md`, `docs/catalogue.md`, `docs/management.md`, the CHANGELOG.
+
+Known: the MCAT0023 reader stays until every shard is rewritten once; a rescan that gives a file a new item id dates it as
+newly added.
 
 **Owed:**
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
@@ -667,6 +645,13 @@ Its files and history were checked first and four private names folded out; the 
   Reason: title order is wrong for episodes and tracks, and albums have no numbers.
 - 2026-12-23, Macha: the order cache is `CatalogueOrders`, held by `NodeServices` beside `CatalogueManager`, not in it.
   Reason: the manager's constructor and its tests stay as they are, and the cache's tests need no store.
+- 2026-12-24, Macha: search keeps no folded text. ASCII is folded as before and only other characters go through ICU, so a
+  query costs what it did and nothing is added to memory; this replaces the plan of text folded once per view. Not
+  measured on a large library whose text is mostly not ASCII.
+- 2026-12-24, Macha: a query's own leading article is dropped only against the start of a title. Reason: within one, "a s"
+  would find every title with an s in it. Equal matches go by title and then id, so pages of a search do not overlap.
+- 2026-12-24, Macha: the articles route answers `set`, false while they are the built-in ones. Reason: an admin page must
+  tell a default from a choice that equals it.
 - 2026-12-24, Macha: a shard's items carry only what their own shard says: no `ancestors`, `references` or
   `effective_artwork` beside no availability and no artwork URL. Reason: a shard is cached for ever under its id, and those
   come from other shards, so they would go stale. The ids are there to join by. Narrower than what Core was told: tell it.
