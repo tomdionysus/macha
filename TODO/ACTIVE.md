@@ -13,20 +13,19 @@ yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
 **In progress (2026-12-24): the operator sets root's first password (CodeQL #2).** Written with its tests, docs and
-changelog line in `c3f7a8f7`, committed locally and not pushed; its first build is running. `macha-users
+changelog line in `c3f7a8f7`, built and tested, and pushed to both remotes on 2026-12-24. `macha-users
 <state_path> <key_file> init` asks for the password and stores only its hash; the `Accounts` constructor throws, naming
 that command, on a founding node (no bootstrap) with an empty table; `config_for` in `tests/test_support.hpp` seeds a
 founding node's accounts (`seed_founding_accounts`). Next, in order:
-1. Running on build-2 since 2026-12-24 00:26Z (claim of 2 cores until 02:56Z), detached, in `/home/maintainer/macha-rootpw`:
-   `run.sh` does `deps` (Dannan 0.13.1 and Dagda 0.6.1 from their tags into a private prefix: this branch does not have
-   the 0.14 port), `red` (the throw taken out of that copy only), `green`, then `suite` once. `run.log` ends in `ALL-DONE`
-   or `STEP-FAILED <step>`.
-2. If a suite case fails because it builds a founding `Config` without `config_for`, it may need `seed_founding_accounts`.
-3. Release the claim as the run ends, pass or fail. Keep the directory while the catalogue lists build on it, then remove it.
-4. Push to both remotes. CodeQL #2 stays open until this reaches `develop`.
+1. Done on build-2, 2026-12-24 02:07Z, in `/home/maintainer/macha-rootpw` (Dannan 0.13.1 and Dagda 0.6.1 from their tags in a
+   private prefix: this branch does not have the 0.14 port): red with the throw taken out, green with it, then the suite:
+   606 of 608, 31 of 32 and 21 of 21. The three failures were test setup: the two `session` cases made the anonymous account
+   the founding node now has, and `node-c` in `test_lifecycle_record.cpp` had no accounts.
+   Both files are mended and pass on build-2 (`--filter session` 16 of 16, `--filter lifecycle_record` 2 of 2).
+2. CodeQL #2 stays open until this reaches `develop`. Keep the directory while the catalogue lists build on it, then
+   remove it.
 
-**Also in progress: the catalogue lists: ordering, number sort, set filters, cursor and cache, uncommitted in the working tree and never compiled.** Kept out of any
-commit until item 1's change is built and pushed. `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
+**Also in progress: the catalogue lists: ordering, number sort, set filters, cursor and cache, uncommitted in the working tree and never compiled.** `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
 ICU keys, one kind's items in the title, year and added sorts, prefix filter, `title_from`, offset and cursor pages, the
 cursor's text form) with `tests/test_catalogue_order.cpp` (21 cases from the spec); `added_ns` on each item (shard format
 MCAT0024, set only by `CatalogueManager`), with cases in `test_hydration_catalogue.cpp` and `test_invariants.cpp`. ICU is added to `CMakeLists.txt`, `debian/control`, both
