@@ -13,6 +13,9 @@
 
 namespace macha {
 
+// Arrays and objects within one another; parse() refuses deeper text.
+inline constexpr std::size_t json_max_depth = 64;
+
 class Json {
   public:
     using Array = std::vector<Json>;
@@ -32,6 +35,7 @@ class Json {
     Json(Array value) : value_(std::move(value)) {}
     Json(Object value) : value_(std::move(value)) {}
 
+    // Throws JsonError for anything but one JSON value.
     static Json parse(std::string_view text);
     [[nodiscard]] std::string dump() const;
 

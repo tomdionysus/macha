@@ -27,6 +27,25 @@ class Parser {
   private:
     std::string_view text_;
     std::size_t pos_ = 0;
+    std::size_t depth_ = 0;
+
+    // One open array or object. The parser recurses, so their depth is bounded.
+    class Level {
+      public:
+        explicit Level(std::size_t& depth) : depth_(depth) {
+            if (depth_ == json_max_depth)
+                throw JsonError("JSON nested too deeply");
+            ++depth_;
+        }
+        ~Level() {
+            --depth_;
+        }
+        Level(const Level&) = delete;
+        Level& operator=(const Level&) = delete;
+
+      private:
+        std::size_t& depth_;
+    };
 
     void skipWs() {
         while (pos_ < text_.size() && (text_[pos_] == ' ' || text_[pos_] == '\n' ||
@@ -185,6 +204,7 @@ class Parser {
     }
 
     Json parseArray() {
+        const Level level(depth_);
         take('[');
         Json::Array out;
         skipWs();
@@ -202,6 +222,7 @@ class Parser {
     }
 
     Json parseObject() {
+        const Level level(depth_);
         take('{');
         Json::Object out;
         skipWs();

@@ -62,6 +62,39 @@ MACHA_TEST("foundations", test_json_unicode_escapes_decode_and_malformed_ones_ar
     CHECK(refused(R"("unterminated)"));
 }
 
+// The parser recurses, so how deep a text may nest is bounded; how much it holds side by side
+// is not.
+MACHA_TEST("foundations", test_json_nested_too_deeply_is_refused) {
+    const auto nested = [](std::string_view open, std::string_view close, size_t depth) {
+        std::string text;
+        for (size_t i = 0; i < depth; ++i)
+            text += open;
+        text += '1';
+        for (size_t i = 0; i < depth; ++i)
+            text += close;
+        return text;
+    };
+    const auto refused = [](const std::string& body) {
+        try {
+            (void)Json::parse(body);
+        } catch (const JsonError&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(!refused(nested("[", "]", json_max_depth)));
+    CHECK(refused(nested("[", "]", json_max_depth + 1)));
+    CHECK(!refused(nested(R"({"a":)", "}", json_max_depth)));
+    CHECK(refused(nested(R"({"a":)", "}", json_max_depth + 1)));
+    CHECK(!refused(nested(R"([{"a":)", "}]", json_max_depth / 2)));
+    CHECK(refused(nested(R"([{"a":)", "}]", json_max_depth / 2 + 1)));
+
+    std::string beside = "[[1]";
+    for (size_t i = 0; i < 2 * json_max_depth; ++i)
+        beside += R"(,[1],{"a":1})";
+    CHECK(!refused(beside + "]"));
+}
+
 // A number's text is a fixed point: dumped, parsed and dumped again it is unchanged. Negative
 // zero is written as 0, since "-0" would read back as the integer 0.
 MACHA_TEST("foundations", test_json_numbers_dump_to_text_that_parses_to_the_same_text) {
