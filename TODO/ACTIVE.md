@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-23, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-24, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -12,21 +12,20 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In progress (2026-12-23): the operator sets root's first password (CodeQL #2).** Written with its tests, docs and
-changelog line in `c3f7a8f7`, committed locally and not pushed: nothing has been compiled or run yet. `macha-users
+**In progress (2026-12-24): the operator sets root's first password (CodeQL #2).** Written with its tests, docs and
+changelog line in `c3f7a8f7`, committed locally and not pushed; its first build is running. `macha-users
 <state_path> <key_file> init` asks for the password and stores only its hash; the `Accounts` constructor throws, naming
 that command, on a founding node (no bootstrap) with an empty table; `config_for` in `tests/test_support.hpp` seeds a
 founding node's accounts (`seed_founding_accounts`). Next, in order:
-1. Two cores on any build machine (`claim-board wait`, in the background). No machine has this branch's Dannan 0.13.1
-   and Dagda 0.6.1 (the 0.14 port on `feature/stack-0.14` is not merged here), so both are built from their tags into a
-   private prefix. `build/scratch/rootpw/` holds the three source archives and `run.sh` (`deps`, `red`, `green`, `suite`;
-   copy it to `/home/maintainer/macha-rootpw`, nice 19).
-2. Red once: take the throw out of the remote copy of `accounts.cpp`, build, and see
-   `test_founding_node_without_accounts_refuses_to_start` fail; restore it, force the rebuild, see it pass.
-3. The suite once. Tests that build a founding `Config` without `config_for` may need `seed_founding_accounts`.
+1. Running on build-2 since 2026-12-24 00:26Z (claim of 2 cores until 02:56Z), detached, in `/home/maintainer/macha-rootpw`:
+   `run.sh` does `deps` (Dannan 0.13.1 and Dagda 0.6.1 from their tags into a private prefix: this branch does not have
+   the 0.14 port), `red` (the throw taken out of that copy only), `green`, then `suite` once. `run.log` ends in `ALL-DONE`
+   or `STEP-FAILED <step>`.
+2. If a suite case fails because it builds a founding `Config` without `config_for`, it may need `seed_founding_accounts`.
+3. Release the claim as the run ends, pass or fail. Keep the directory while the catalogue lists build on it, then remove it.
 4. Push to both remotes. CodeQL #2 stays open until this reaches `develop`.
 
-**Also in progress: the catalogue lists' first slice, uncommitted in the working tree and never compiled.** Kept out of any
+**Also in progress: the catalogue lists: ordering, number sort, set filters, cursor and cache, uncommitted in the working tree and never compiled.** Kept out of any
 commit until item 1's change is built and pushed. `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
 ICU keys, one kind's items in the title, year and added sorts, prefix filter, `title_from`, offset and cursor pages, the
 cursor's text form) with `tests/test_catalogue_order.cpp` (21 cases from the spec); `added_ns` on each item (shard format
@@ -648,6 +647,11 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- 2026-12-24, Macha, told to Dagda: Macha holds no register space, and one it ever opens takes Dagda 0.9.0's default,
+  `keep_both`. Reason: an acknowledged write is never dropped unseen; the metadata's own merge is above Dagda.
+- 2026-12-23: Macha has no Tir Admin plugin, so the maintainer's word that those plugins come first (relayed) moves nothing
+  here. Reason: the server has no admin UI, and the console's contract leaves Macha out. One would be new scope, on the
+  maintainer's direct word; the maintainer has been told.
 - 2026-12-23, Macha: the articles setting lives in the catalogue's manifest; when two nodes change it at once the later
   change wins. Reason: a list and its articles never disagree, and a refused merge would hold up the items' merge too.
 - 2026-12-23, with Core: a set's children go by number (`sort=number`); an artist's albums and an author's books by year.
