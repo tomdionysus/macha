@@ -25,20 +25,26 @@ founding node's accounts (`seed_founding_accounts`). Next, in order:
 2. CodeQL #2 stays open until this reaches `develop`. Keep the directory while the catalogue lists build on it, then
    remove it.
 
-**Also in progress: the catalogue lists: ordering, number sort, set filters, cursor and cache, uncommitted in the working tree and never compiled.** `src/catalogue/catalogue_order.{hpp,cpp}` (dropping a leading article,
-ICU keys, one kind's items in the title, year and added sorts, prefix filter, `title_from`, offset and cursor pages, the
-cursor's text form) with `tests/test_catalogue_order.cpp` (21 cases from the spec); `added_ns` on each item (shard format
-MCAT0024, set only by `CatalogueManager`), with cases in `test_hydration_catalogue.cpp` and `test_invariants.cpp`. ICU is added to `CMakeLists.txt`, `debian/control`, both
-workflows and the install documents. Next, in order:
-1. Install `libicu-dev` on the machine that gives cores (it is not checked which have it); build, run
-   `--filter catalogue_order`, mend, then commit. No red run has been made: show one by breaking a rule once (say, year
-   ties descending), then restore it.
-2. Written, not compiled: `CatalogueOrders` (same files, 3 cases) keeps the orders of the view last asked for, held by
-   `NodeServices` beside `CatalogueManager`, not in it, so its tests need no store. Its bytes add to
-   `memory_catalogue_bytes`, where the catalogue is already counted (outside the in-flight ledger). The order version given
-   to cursors hashes the collation version and the articles, since a change to either moves items.
-   To settle: older shards are read and take the new format only when next written, so the MCAT0023 reader stays until
-   every shard is rewritten once; and a rescan that gives a file a new item id dates it as newly added.
+**In progress: the catalogue lists.** The ordering is committed locally as `8b7e6098` (not pushed):
+`src/catalogue/catalogue_order.{hpp,cpp}`, `added_ns` on each item (shard format MCAT0024), `CatalogueOrders` held by
+`NodeServices`, the ICU dependency. Built on build-2 on 2026-12-24 without a warning; `--filter catalogue_order` 21 of 21,
+`catalogue` 120 of 120, `invariants` 22 of 22. Next, in order:
+1. The red run, waiting for 1 core on build-2 (`claim-board wait`, fourth in line at 04:57Z). In the build copy only
+   (`/home/maintainer/macha-rootpw/macha`, never in the repository): in `precedes`, `catalogue_order.cpp`, make a
+   `year_descending` tie answer `by_title(b, a)`; build with -j1; `--filter catalogue_order` must fail; restore the file
+   from the repository, delete its object, rebuild, 21 of 21. If it does not fail, a case is missing. Then push to both
+   remotes. That tree is built by `lists.sh` there (`lists.log`); `libicu-dev` was installed on build-2 for it.
+2. The articles in the manifest: read through, nothing written yet. The plan for it:
+   - A set list and the time it was set, in `CatalogueSnapshot` and `CatalogueView`; none means the built-in default.
+     The manifest keeps today's bytes (`MCROOT18`) while none is set and takes a new magic only once an admin sets one,
+     so a node of the previous version reads every manifest until then; both are read.
+   - Places to carry it: `encode_/decode_catalogue_manifest`, `load_view`, `CatalogueView::of` and `merged`,
+     `CatalogueDraft` and `prepare` (both forms), `publish`, `merge_catalogue_snapshots`. `publish` must take the prepared
+     articles, not the old manifest's, and an articles-only change touches no shard. The other readers
+     (`converge_control_replicas`, `retention_objects`, `maintenance_objects`) use only the shards.
+   - Still to check: `src/ledger/macha_reachability.cpp` and the metadata dump tool.
+   Older shards are read and take the new format when next written, so the MCAT0023 reader stays until every shard is
+   rewritten once; a rescan that gives a file a new item id dates it as newly added.
 3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
    Two points found on reading `src/api/catalogue_api.cpp`:
    - Order within a set (settled with Core 2026-12-23): `sort=number` orders by season, disc, episode, track number, then
@@ -657,6 +663,8 @@ Its files and history were checked first and four private names folded out; the 
   Reason: title order is wrong for episodes and tracks, and albums have no numbers.
 - 2026-12-23, Macha: the order cache is `CatalogueOrders`, held by `NodeServices` beside `CatalogueManager`, not in it.
   Reason: the manager's constructor and its tests stay as they are, and the cache's tests need no store.
+- 2026-12-24, Macha: the manifest's format changes only once an admin sets the articles. Reason: nodes are upgraded one
+  at a time, and an older node cannot read a new manifest, so it would keep an old catalogue until its own upgrade.
 - 2026-12-23, Macha: the articles' format change is not begun until the lists written so far compile and pass. Reason: it
   builds on them.
 - 2026-12-23, the maintainer: Taliesin, a new shared media library, takes the MediaEngine port, the libav adapter, the
