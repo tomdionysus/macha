@@ -21,11 +21,15 @@ The articles, `items`, `shards`, the articles setting, search and their docs are
 failed exactly the five cases that cover them, and the restored files passed again. Next, in order:
 1. `media_playback` was 19 of 20: `test_an_async_start_answers_at_once_and_reports_its_progress` looked at the old pipeline
    between the replacement's publication and the old one's stop (`playback.cpp`, `run_replacement`), a race in the test. It
-   now waits for the stop; uncommitted until `build/scratch/red3.sh` (that order forced once: the old case fails, the mended
-   one passes) has run on build-2, for which a wait stands for 1 core.
-2. The red test for a window at 99,900 of 100,000 within the list budget; what a node of the previous version does with
-   MCAT0024 shards and an articles manifest during a rolling upgrade.
-3. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
+   now waits for the stop. `build/scratch/red3.sh` forces that order once on build-2 (the old case must fail, the mended one
+   pass, then all of `media_playback`); it was started on 2026-12-24 and releases its claim. Commit the test when it is green.
+2. A case in `test_catalogue_order.cpp` for a window at 99,900 of 100,000: the right items, offset and total. An unfiltered
+   page is an index into the sorted ranks (`CatalogueOrder::page`), so it costs the same at any offset; no time limit is asserted.
+3. What a node on 0.97.3 does with MCAT0024 shards and an articles manifest (MCROOT19) during a rolling upgrade: in hand, by
+   reading `../macha-main` (0.97.3). `load_view` throws on a shard it cannot read. To settle: whether it keeps its last view
+   and recovers once upgraded, whether its garbage collection keeps every object the new root names, and whether it can commit
+   over that root. If any answer is bad, the new shard format is written only once every node reads it.
+4. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
    `LLMS.yaml` is brought up to date at the release.
 
 What is written:
