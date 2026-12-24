@@ -18,14 +18,12 @@ tie) failed the one case that covers it, and the restored file passed 21 of 21.
 
 The articles, `items`, `shards`, the articles setting, search and their docs are committed. On build-2, 2026-12-24:
 `--filter catalogue` 130 of 130, `invariants` 23 of 23; the red run (`build/scratch/red2.sh`, one break in each of five parts)
-failed exactly the five cases that cover them, and the restored files passed again. Next, in order:
-1. `media_playback` was 19 of 20: `test_an_async_start_answers_at_once_and_reports_its_progress` looked at the old pipeline
-   between the replacement's publication and the old one's stop (`playback.cpp`, `run_replacement`), a race in the test. It
-   now waits for the stop. `build/scratch/red3.sh` forces that order once on build-2 (the old case must fail, the mended one
-   pass, then all of `media_playback`); it was started on 2026-12-24 and releases its claim. Commit the test when it is green.
-2. `test_a_window_opens_at_the_end_of_a_large_library` (`test_catalogue_order.cpp`) is written, not yet built or run: a
+failed exactly the five cases that cover them, and the restored files passed again. `media_playback` is 20 of 20: one case
+looked at the old pipeline before `run_replacement` had stopped it, and now waits for the stop; with that order forced once
+(`red3.sh`) the old case failed and the mended one passed. Next, in order:
+1. `test_a_window_opens_at_the_end_of_a_large_library` (`test_catalogue_order.cpp`) is written; `build/scratch/red4.sh` runs it on build-2, red then green: a
    window at 99,900 of 100,000, its items, offset and total. No time limit is asserted.
-3. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
+2. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
    `LLMS.yaml` is brought up to date at the release.
 
 What is written:

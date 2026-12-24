@@ -3344,7 +3344,8 @@ MACHA_TEST("media_playback", test_an_async_start_answers_at_once_and_reports_its
         const auto swapped = body_of(call(f, "GET", id));
         CHECK(swapped.find("generation")->asUInt64() == 2);
         CHECK(swapped.find("seek_ms")->asUInt64() == 30000);
-        CHECK(!first->running.load());
+        // The replacement is published first, then the old pipeline is stopped.
+        REQUIRE(wait_until([&] { return !first->running.load(); }, 2s));
 
         const auto playing = f.engine->last();
         REQUIRE(
