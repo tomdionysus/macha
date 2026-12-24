@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: the channel session
+
+On `feature/stack-config`: `LiveSession` holds one connection to a channel's source for all its viewers, connects again when
+the stream is lost, and ends 30 s after a viewer last asked for something. `LiveIngest` is its port to what reads the stream;
+only a fake implements it so far, so no real stream has been read. Release build on build-2: `live_` 93 of 93, 9 of them new.
+Eleven faults failed 8 of the 9. The ninth, an answer that comes after the session is gone, can only fail under the address
+sanitizer, at the gate. Nothing in the node uses the session yet.
+
 ## 2026-12-24 -- Live inputs: the shared window and the live playlist
 
 On `feature/stack-config`: `LiveWindow` holds a channel's newest segments once for every viewer and gives the HLS live playlist

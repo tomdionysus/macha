@@ -19,10 +19,7 @@ are finished and in `COMPLETED.md`. Next, in order:
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
-   - `LiveSession` and its port `LiveIngest` (`src/live/live_session.*`, `live_ingest.hpp`): written and built on build-2
-     (2026-12-24), `live_` 93 of 93, 9 of them new, not yet committed. The first red copy failed 5 of the 9; the second did
-     not compile and is being run again. When it has: mend the indentation of `tests/test_live_window.cpp` in
-     `CMakeLists.txt`, commit, and move this to COMPLETED.md.
+   - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
    - **Next:** the libav adapter of `LiveIngest`, copy only, cutting within the target duration, with its own read timeout.
      Then the window's bytes on the node's retained-memory ledger (owner `playback_segment`), and the owner that keeps one
      session for each channel being watched.
