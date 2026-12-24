@@ -1,0 +1,18 @@
+[Unit]
+Description=Macha live plugin @MACHA_LIVE_PLUGIN@
+
+[Socket]
+ListenStream=/run/macha-live/@MACHA_LIVE_PLUGIN@.sock
+# Only Macha may start a plugin.
+SocketUser=@MACHA_SERVICE_USER@
+SocketMode=0600
+DirectoryMode=0755
+# Each connection is a plugin of its own, and closing it ends the plugin.
+Accept=yes
+# The empty root the plugins' files are bound into.
+ExecStartPre=/usr/bin/mkdir -p -m 0755 /run/macha-live/root
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

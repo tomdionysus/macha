@@ -1,0 +1,59 @@
+[Unit]
+Description=Macha live plugin @MACHA_LIVE_PLUGIN@ (%i)
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=@MACHA_LIVE_DIR@/macha-live-runner @MACHA_LIVE_DIR@/macha-live-@MACHA_LIVE_PLUGIN@
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# When the runner ends, everything it started goes with it at once.
+KillMode=control-group
+KillSignal=SIGKILL
+
+# A user of its own, with no capability and no way to gain one.
+DynamicUser=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+
+# It sees programs, libraries and what a network client reads, and nothing else:
+# not Macha's state, configuration, credentials, mount or sockets.
+# (TemporaryFileSystem=/ would not do: DynamicUser's own rule for / replaces it.)
+RootDirectory=/run/macha-live/root
+MountAPIVFS=yes
+BindReadOnlyPaths=/usr @MACHA_LIVE_DIR@
+BindReadOnlyPaths=-/bin -/sbin -/lib -/lib64
+BindReadOnlyPaths=-/etc/ld.so.cache -/etc/ssl -/etc/ca-certificates -/etc/localtime
+BindReadOnlyPaths=-/etc/resolv.conf -/etc/hosts -/etc/nsswitch.conf -/etc/gai.conf
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# Playback and the filesystem come first.
+Nice=10
+CPUWeight=20
+IOWeight=20
+TasksMax=64
+LimitNOFILE=1024
+LimitCORE=0
+MemoryMax=256M
+# For each process, where the kernel has no memory controller.
+LimitDATA=256M

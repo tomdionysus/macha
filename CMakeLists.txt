@@ -485,6 +485,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     target_compile_options(macha-recover PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# The main process of a live plugin's systemd unit, so for Linux only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(macha-live-runner tools/live_runner.cpp)
+    target_compile_options(macha-live-runner PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 if(MACHA_BUILD_SERVER)
     add_executable(macha
         src/service/main.cpp
@@ -660,6 +666,12 @@ if(MACHA_BUILD_TESTS)
         tests/test_root_parts.cpp
         tests/test_service_root.cpp
         tests/test_node_services.cpp)
+    if(TARGET macha-live-runner)
+        target_sources(macha-tests PRIVATE tests/test_live_runner.cpp)
+        target_compile_definitions(macha-tests PRIVATE
+            MACHA_LIVE_RUNNER="$<TARGET_FILE:macha-live-runner>")
+        add_dependencies(macha-tests macha-live-runner)
+    endif()
     target_link_libraries(macha-tests PRIVATE macha_core)
     if(MACHA_ENABLE_BOOKS)
         target_sources(macha-tests PRIVATE

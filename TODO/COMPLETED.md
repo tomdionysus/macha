@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: a plugin's sandbox
+
+On `feature/stack-config`: `SocketPluginProcess` and the shared `PluginSocket`, `macha-live-runner`, the systemd templates and
+`tests/live_sandbox_check.sh`. Release build on build-2: `live_plugin` 22 of 22; two faults put into the socket adapter failed
+exactly its two cases. The sandbox check in the real units: 10 of 10, and 0 of 10 with the sandbox taken out. The runner's two
+cases had no red run of their own. The whole suite and the sanitizers wait for the gate.
+
 ## 2026-12-24 -- Live inputs: the source that runs a plugin
 
 On `feature/stack-config`: the `LiveSource` and `PluginProcess` ports, `LivePluginSource` (restarts, requests, protocol; 12

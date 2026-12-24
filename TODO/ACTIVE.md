@@ -14,12 +14,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The plugin's sandbox by systemd socket activation, as the plan file has it (the live kernels have no Landlock). Until it
-   is there a plugin could read the store: nothing may wire one in.
-2. The `macha-live-http` plugin, the channel session (with a fake `LiveSource`), live playlist, recording and API, as the
-   plan file has them. Nothing wires `LivePluginSource` into the node yet; its configuration comes with the API.
+1. The `macha-live-http` plugin, and with it the install of its units and the runner (CMake and `debian/macha.install`).
+2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
+   `LivePluginSource` into the node yet; its configuration comes with the API.
 
-The plugin protocol, the channel directory and the source that runs a plugin are finished and in `COMPLETED.md`. Core will run its
+The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
@@ -578,6 +577,9 @@ Its files and history were checked first and four private names folded out; the 
 - **2026-12-24, Macha: a plugin's sandbox is a systemd unit, one instance a connection.** `macha-live.socket` with
   `Accept=yes`, not a plain child of Macha. Reason: a child has Macha's user, its credentials directory and
   `CAP_LINUX_IMMUTABLE`; the four live kernels are built without Landlock; and Macha needs no new privilege to connect.
+  Each plugin has its own socket and unit from one template, so no name is sent and none is parsed. A small runner is the unit's
+  main process, since systemd then ends the whole unit, a process that left its group included. The root is an empty
+  directory (`RootDirectory`): with `TemporaryFileSystem=/` the probe still read the secret.
 - **2026-12-24, Macha: a failing plugin is never given up.** After its restart budget it rests for the policy's window
   (10 minutes) and is tried again. Reason: no event says that a plugin has mended, and one start in 10 minutes costs little.
 - **2026-12-24, Macha: the live plugin protocol, version 1.** JSON lines: a plugin says `hello`, `channels`, `guide`, `graphics`,

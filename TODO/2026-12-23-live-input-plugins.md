@@ -35,18 +35,19 @@ group at nice 10. Silent for 10 s after its start, a line over 8 MiB, a broken m
 is started again after a backoff, and one that uses up its budget rests 10 minutes and is tried again, never given up.
 An open not answered in 15 s is unavailable.
 
-**Still open: the sandbox, before anything wires a plugin in.** A child of Macha runs as Macha's user, so it could read the
-store and the credentials the unit was given, and it inherits `CAP_LINUX_IMMUTABLE`. Landlock is no answer: the live nodes'
-kernels (6.18.65, read on all four 2026-12-24) are built without it. The way, as decided above, is a systemd sandbox, and
-socket activation gives it with no new privilege for Macha:
-- `macha-live.socket` (`Accept=yes`, a Unix socket only Macha's user may connect to) and `macha-live@.service`
-  (`DynamicUser`, a read-only system, no capability, bounds on memory and tasks). Each connection is one plugin.
-- A `PluginProcess` adapter that connects there; `start()` is the connection, `stop()` closes it. It shares the socket
-  reading and writing with `PosixPluginProcess`.
-- Closing does not end a plugin that hangs. The unit therefore starts a small runner of ours, which runs the plugin with
-  `PosixPluginProcess` and ends its group when the connection closes.
-- To prove on a build Pi, as red and green: the plugin cannot read Macha's state directory or its credentials, holds no
-  capability, and is gone after `stop()` though it ignores the end of its input.
+**The sandbox (built 2026-12-24).** A child of Macha would have its user, its credentials and `CAP_LINUX_IMMUTABLE`, and the live
+kernels are built without Landlock, so a plugin runs in a systemd unit of its own, reached by a socket:
+- `systemd/macha-live.socket.in` and `macha-live@.service.in` are templates, filled in once for each plugin:
+  `/run/macha-live/NAME.sock` starts `macha-live-NAME`. Only Macha's user may connect, and each connection is one plugin.
+- The unit has a user of its own, no capability, and an empty root with only programs, libraries and what a network client reads
+  bound into it. Its network is open, the LAN included, since a source may be there.
+- `SocketPluginProcess` connects; `macha-live-runner`, the unit's main process, gives the plugin the connection and ends when
+  either side does. systemd then kills all that is left. The plugin's standard error goes to the journal.
+- `tests/live_sandbox_check.sh` proves it in the real units, as root on a build Pi: 10 of 10 on build-2, and 0 of 10 with the
+  sandbox taken out ("open"). Not yet run on a live node.
+- live-a and live-b have no memory controller, so `MemoryMax` does nothing there; `LimitDATA` bounds each process instead,
+  and a plugin of several processes may use more in total.
+- The units and the runner are installed with the first plugin: the CMake install and `debian/macha.install`.
 
 ## Inside Macha (IoC)
 
