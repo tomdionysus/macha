@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- node-e applies system updates itself
+
+With the maintainer's direct yes: `20auto-upgrades` and `52unattended-upgrades-macha` as on live-c, the reboot slot at 04:30, and
+`unattended-upgrades` 2.12. The dry run would upgrade one Debian package, haproxy, and refused `dannan-tools` as not an allowed
+origin. All four live nodes now have it. Not yet seen: its first real run, due 2026-12-25 about 06:15 GMT.
+
 ## 2026-12-24 -- Live inputs: a configured hello and the M3U channel list
 
 On `feature/stack-config`: Macha's `hello` carries the source's configuration; `parse_m3u_channels`; the protocol's own checks
