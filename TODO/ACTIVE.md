@@ -14,9 +14,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `macha-live-http` plugin. Written, in test on build-2: the source's configuration in Macha's `hello`, and the M3U
-   channel list reader (`src/live/m3u_channels.*`), with a red run still to do. Then the XMLTV guide, fetching and refreshing,
-   the program, and the install of its units and the runner (CMake and `debian/macha.install`). The JSON and HTML mappings
+1. The `macha-live-http` plugin. The configured `hello` and the M3U channel list reader are finished. Next the XMLTV guide (a
+   streaming parser, since a guide can be larger than the plugin's memory bound), then fetching and refreshing, the program, and the install of its units and the runner (CMake and `debian/macha.install`). The JSON and HTML mappings
    and the graphics come after a first working plugin.
 2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
    `LivePluginSource` into the node yet; its configuration comes with the API.

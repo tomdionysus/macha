@@ -18,10 +18,11 @@ template <class... F> Overloaded(F...) -> Overloaded<F...>;
 
 } // namespace
 
-LivePluginSource::LivePluginSource(std::string name, PluginProcess& process, LiveChannels& channels,
+LivePluginSource::LivePluginSource(std::string name, const Json::Object& config,
+                                   PluginProcess& process, LiveChannels& channels,
                                    const TimeSource& time, Logger& logger, LivePluginTimes times)
-    : name_(std::move(name)), process_(process), channels_(channels), time_(time), logger_(logger),
-      times_(times) {}
+    : name_(std::move(name)), hello_(live_hello_line(config)), process_(process),
+      channels_(channels), time_(time), logger_(logger), times_(times) {}
 
 uint64_t LivePluginSource::open(std::string channel, Opened opened) {
     uint64_t request = 0;
@@ -89,7 +90,7 @@ void LivePluginSource::start_plugin() {
     }
     state_ = State::greeting;
     due_ = time_.now() + times_.hello;
-    send(live_hello_line());
+    send(hello_);
 }
 
 void LivePluginSource::take_requests() {

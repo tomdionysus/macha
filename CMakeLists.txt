@@ -370,6 +370,7 @@ set(MACHA_CORE_SOURCES
     src/live/live_channels.cpp
     src/live/live_plugin_source.cpp
     src/live/live_protocol.cpp
+    src/live/m3u_channels.cpp
     src/live/plugin_socket.cpp
     src/live/posix_plugin_process.cpp
     src/live/socket_plugin_process.cpp
@@ -662,6 +663,7 @@ if(MACHA_BUILD_TESTS)
         tests/test_live_protocol.cpp
         tests/test_posix_plugin_process.cpp
         tests/test_socket_plugin_process.cpp
+        tests/test_m3u_channels.cpp
         tests/test_namespace_entries.cpp
         tests/test_root_parts.cpp
         tests/test_service_root.cpp

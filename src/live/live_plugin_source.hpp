@@ -33,9 +33,11 @@ struct LivePluginTimes {
 // ends, hangs or breaks the protocol costs only its own channels.
 class LivePluginSource final : public LiveSource {
   public:
-    // `name` is the source's in `channels`. All it is handed outlives it.
-    LivePluginSource(std::string name, PluginProcess& process, LiveChannels& channels,
-                     const TimeSource& time, Logger& logger, LivePluginTimes times);
+    // `name` is the source's in `channels`, and `config` goes to the plugin with
+    // each hello. All it is handed by reference outlives it.
+    LivePluginSource(std::string name, const Json::Object& config, PluginProcess& process,
+                     LiveChannels& channels, const TimeSource& time, Logger& logger,
+                     LivePluginTimes times);
 
     uint64_t open(std::string channel, Opened opened) override;
     void close(uint64_t request) override;
@@ -69,6 +71,7 @@ class LivePluginSource final : public LiveSource {
     void not_kept(std::string_view what);
 
     const std::string name_;
+    const std::string hello_;
     PluginProcess& process_;
     LiveChannels& channels_;
     const TimeSource& time_;

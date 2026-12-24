@@ -193,14 +193,30 @@ MACHA_FAST_TEST("live_protocol", test_what_is_no_message_is_refused) {
     CHECK(refused("{\"type\":\"hello\",\"version\":1,\"name\":\"\xff\"}"));
 }
 
+MACHA_FAST_TEST("live_protocol", test_a_plugin_can_make_its_words_fit) {
+    CHECK(live_fitting_text("tides", 5) == "tides");
+    CHECK(live_fitting_text("tides", 4) == "tide");
+    // A character of two bytes is kept whole or left out.
+    CHECK(live_fitting_text("caf\xC3\xA9", 5) == "caf\xC3\xA9");
+    CHECK(live_fitting_text("caf\xC3\xA9", 4) == "caf");
+    CHECK(live_fitting_text("a\xE9z", 16) == "a\xEF\xBF\xBDz");
+    CHECK(live_fitting_text("a\xE9z", 3) == "a");
+    CHECK(live_stream_url("RTMP://quay.example/a"));
+    CHECK(!live_image_url("rtmp://quay.example/a"));
+    CHECK(live_image_url("https://quay.example/a.png"));
+    CHECK(!live_stream_url("file:///etc/passwd"));
+    CHECK(!live_stream_url("https://quay.example/a b"));
+}
+
 MACHA_FAST_TEST("live_protocol", test_what_macha_says_is_one_line_of_json) {
     const auto line_of = [](const std::string& line) {
         REQUIRE(line.find('\n') == line.size() - 1);
         return Json::parse(line);
     };
-    const auto hello = line_of(live_hello_line());
+    const auto hello = line_of(live_hello_line({{"list", "a\nb"}}));
     CHECK(hello.find("type")->asString() == "hello");
     CHECK(hello.find("version")->asUInt64() == live_protocol_version);
+    CHECK(hello.find("config")->find("list")->asString() == "a\nb");
     const auto open = line_of(live_open_line(3, "a\n\"b"));
     CHECK(open.find("type")->asString() == "open");
     CHECK(open.find("request")->asUInt64() == 3);

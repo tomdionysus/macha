@@ -50,25 +50,34 @@ std::string required_text(const Json& object, std::string_view field, size_t max
     return text;
 }
 
-// An absolute URL of one of `schemes`, free of spaces and control characters.
-// Never a file or a bare path: a plugin must not name the node's own files.
-void check_url(std::string_view url, std::string_view field,
-               std::span<const std::string_view> schemes) {
-    const auto colon = url.find("://");
-    if (colon == std::string_view::npos || colon + 3 == url.size())
-        refuse(field, "is not an absolute URL");
-    std::string scheme(url.substr(0, colon));
-    for (auto& c : scheme)
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<char>(c - 'A' + 'a');
-    if (std::ranges::find(schemes, scheme) == schemes.end())
-        refuse(field, "has a scheme that is not allowed");
-    if (std::ranges::any_of(url, [](unsigned char c) { return c <= 0x20 || c == 0x7f; }))
-        refuse(field, "holds a space or a control character");
-}
-
 constexpr std::array<std::string_view, 2> image_schemes{"http", "https"};
 constexpr std::array<std::string_view, 5> stream_schemes{"http", "https", "srt", "rtmp", "rtmps"};
+
+// Why `url` is not an absolute URL of one of `schemes`, free of spaces and
+// control characters; empty when it is. Never a file or a bare path: a plugin
+// must not name the node's own files.
+std::string_view url_fault(std::string_view url,
+                           std::span<const std::string_view> schemes) noexcept {
+    const auto colon = url.find("://");
+    if (colon == std::string_view::npos || colon + 3 == url.size())
+        return "is not an absolute URL";
+    const auto same = [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
+    };
+    if (std::ranges::none_of(schemes, [&](std::string_view scheme) {
+            return std::ranges::equal(url.substr(0, colon), scheme, same);
+        }))
+        return "has a scheme that is not allowed";
+    if (std::ranges::any_of(url, [](unsigned char c) { return c <= 0x20 || c == 0x7f; }))
+        return "holds a space or a control character";
+    return {};
+}
+
+void check_url(std::string_view url, std::string_view field,
+               std::span<const std::string_view> schemes) {
+    if (const auto fault = url_fault(url, schemes); !fault.empty())
+        refuse(field, fault);
+}
 
 std::string image_url(const Json& object, std::string_view field) {
     auto url = text_of(object, field, live_url_max_bytes);
@@ -234,8 +243,35 @@ LiveMessage parse_live_message(std::string_view line) {
     refuse("type", "is not a message this node knows");
 }
 
-std::string live_hello_line() {
-    return line_of({{"type", "hello"}, {"version", live_protocol_version}});
+bool live_image_url(std::string_view url) noexcept {
+    return url.size() <= live_url_max_bytes && url_fault(url, image_schemes).empty();
+}
+
+bool live_stream_url(std::string_view url) noexcept {
+    return url.size() <= live_url_max_bytes && url_fault(url, stream_schemes).empty();
+}
+
+std::string live_fitting_text(std::string_view text, size_t max) {
+    constexpr std::string_view replacement = "\xEF\xBF\xBD";
+    // No more is read than can fit, whatever its size.
+    const auto size = static_cast<int32_t>(std::min(text.size(), max + U8_MAX_LENGTH));
+    std::string out;
+    for (int32_t at = 0; at < size;) {
+        const auto begin = at;
+        UChar32 c = 0;
+        U8_NEXT(text.data(), at, size, c);
+        const auto next =
+            c < 0 ? replacement
+                  : text.substr(static_cast<size_t>(begin), static_cast<size_t>(at - begin));
+        if (out.size() + next.size() > max)
+            break;
+        out += next;
+    }
+    return out;
+}
+
+std::string live_hello_line(const Json::Object& config) {
+    return line_of({{"type", "hello"}, {"version", live_protocol_version}, {"config", config}});
 }
 
 std::string live_open_line(uint64_t request, std::string_view channel) {

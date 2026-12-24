@@ -81,7 +81,7 @@ struct Rig {
     LiveChannels channels{{"quay"}, detail_bytes};
     FakePlugin plugin{time};
     LivePluginTimes times;
-    LivePluginSource source{"quay", plugin, channels, time, logger, times};
+    LivePluginSource source{"quay", {{"list", "tides"}}, plugin, channels, time, logger, times};
     std::vector<LiveOpenResult> answers;
 
     // The first thing it says is there as soon as it is started.
@@ -123,7 +123,7 @@ MACHA_FAST_TEST("live_plugin", test_a_plugin_greets_and_its_channels_are_listed)
     Rig rig;
     rig.says(hello);
     CHECK(rig.plugin.starts == 1);
-    CHECK(rig.plugin.written == live_hello_line());
+    CHECK(rig.plugin.written == live_hello_line({{"list", "tides"}}));
     // Its channels come in two reads, the second with a guide behind them.
     rig.says(two_channels.substr(0, 20));
     CHECK(rig.channels.list().empty());

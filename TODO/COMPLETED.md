@@ -2,12 +2,17 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: a configured hello and the M3U channel list
+
+On `feature/stack-config`: Macha's `hello` carries the source's configuration; `parse_m3u_channels`; the protocol's own checks
+offered to plugins (`live_stream_url`, `live_image_url`, `live_fitting_text`). Release build on build-2: `live_` 52 of 52. Seven
+faults, one of them in the runner, failed the eight cases meant for them. The suite and the sanitizers wait for the gate.
+
 ## 2026-12-24 -- Live inputs: a plugin's sandbox
 
 On `feature/stack-config`: `SocketPluginProcess` and the shared `PluginSocket`, `macha-live-runner`, the systemd templates and
 `tests/live_sandbox_check.sh`. Release build on build-2: `live_plugin` 22 of 22; two faults put into the socket adapter failed
-exactly its two cases. The sandbox check in the real units: 10 of 10, and 0 of 10 with the sandbox taken out. The runner's two
-cases had no red run of their own. The whole suite and the sanitizers wait for the gate.
+exactly its two cases. The sandbox check in the real units: 10 of 10, and 0 of 10 with the sandbox taken out. The whole suite and the sanitizers wait for the gate.
 
 ## 2026-12-24 -- Live inputs: the source that runs a plugin
 

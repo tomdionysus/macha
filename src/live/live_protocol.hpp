@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "json.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -96,8 +98,16 @@ class LiveProtocolError : public std::runtime_error {
 // passed over.
 LiveMessage parse_live_message(std::string_view line);
 
-// Macha's messages, newline included.
-std::string live_hello_line();
+// What a plugin checks its own words with, since one bad line ends it.
+bool live_image_url(std::string_view url) noexcept;
+bool live_stream_url(std::string_view url) noexcept;
+// `text` as UTF-8 of at most `max` bytes: what is ill-formed becomes U+FFFD, and
+// what is too long is cut between two characters.
+std::string live_fitting_text(std::string_view text, size_t max);
+
+// Macha's messages, newline included. `config` is the source's own, which
+// Macha hands on unread: a plugin has no file to read it from.
+std::string live_hello_line(const Json::Object& config);
 std::string live_open_line(uint64_t request, std::string_view channel);
 std::string live_close_line(uint64_t request);
 
