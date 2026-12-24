@@ -14,7 +14,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The plugin's sandbox: the child can still read the store. Shut it out in `PosixPluginProcess` before a plugin ships.
+1. The plugin's sandbox by systemd socket activation, as the plan file has it (the live kernels have no Landlock). Until it
+   is there a plugin could read the store: nothing may wire one in.
 2. The `macha-live-http` plugin, the channel session (with a fake `LiveSource`), live playlist, recording and API, as the
    plan file has them. Nothing wires `LivePluginSource` into the node yet; its configuration comes with the API.
 

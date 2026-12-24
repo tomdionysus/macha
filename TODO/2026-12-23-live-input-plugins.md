@@ -35,8 +35,18 @@ group at nice 10. Silent for 10 s after its start, a line over 8 MiB, a broken m
 is started again after a backoff, and one that uses up its budget rests 10 minutes and is tried again, never given up.
 An open not answered in 15 s is unavailable.
 
-**Still open: the sandbox.** The child runs as Macha's own user inside Macha's unit, so it could read the store. It must be
-shut out before a plugin ships (Landlock in the child needs no privilege; a unit of its own needs one).
+**Still open: the sandbox, before anything wires a plugin in.** A child of Macha runs as Macha's user, so it could read the
+store and the credentials the unit was given, and it inherits `CAP_LINUX_IMMUTABLE`. Landlock is no answer: the live nodes'
+kernels (6.18.65, read on all four 2026-12-24) are built without it. The way, as decided above, is a systemd sandbox, and
+socket activation gives it with no new privilege for Macha:
+- `macha-live.socket` (`Accept=yes`, a Unix socket only Macha's user may connect to) and `macha-live@.service`
+  (`DynamicUser`, a read-only system, no capability, bounds on memory and tasks). Each connection is one plugin.
+- A `PluginProcess` adapter that connects there; `start()` is the connection, `stop()` closes it. It shares the socket
+  reading and writing with `PosixPluginProcess`.
+- Closing does not end a plugin that hangs. The unit therefore starts a small runner of ours, which runs the plugin with
+  `PosixPluginProcess` and ends its group when the connection closes.
+- To prove on a build Pi, as red and green: the plugin cannot read Macha's state directory or its credentials, holds no
+  capability, and is gone after `stop()` though it ignores the end of its input.
 
 ## Inside Macha (IoC)
 
