@@ -20,14 +20,20 @@ are finished and in `COMPLETED.md`. Next, in order:
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
-   - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, compiles, not yet green**, and not
-     committed. First run (2026-12-24, build-2): 6 of 13 passed; the transcode (7) and log (1) cases still pass. The other
-     seven failed alike: AAC from MPEG-TS has ADTS headers, and the MP4 muxer does not take them off with `delay_moov`. Mended
-     in the ingest with an explicit `aac_adtstoasc` filter, not yet run. With it: `src/media/libav_support.hpp` (libav owners and errors, moved out of `media_engine.cpp`),
-     `without_addresses` in the ffmpeg log bridge, `tests/synthesized_media.hpp` (moved out of `test_transcode_timeline.cpp`,
-     which must still pass) and `tests/test_libav_ingest.cpp`. Next: `build/scratch/ingest-all.sh` on build-2 (green, faulty copies red, restored), then commit.
-     The same script tries a film from MPEG-TS with AAC through `media_engine.cpp`, which copies with `delay_moov` and no filter:
-     **suspected to fail alike, not proven**. If it does, tell the maintainer before mending it. How the ingest works:
+   - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, 12 of its 13 cases pass**, not committed
+     (2026-12-24, build-2, second run; the first failed on AAC's ADTS headers, now taken off by an explicit `aac_adtstoasc` filter).
+     - Failing: `test_a_stream_is_cut_at_its_keyframes`: two of five segments are more than 50 ms from 2.0 s. Cause not known.
+       `build/scratch/ingest-diag.sh`, queued on build-2, prints the segments' and the source's times; it builds test copies
+       from `build/scratch/red/`, then puts the real files back.
+     - Red: faulty copies i2 (6 further cases failed) and i3 (4 further) were caught; i1 did not compile, so keyframe cuts,
+       clock jumps, the channel's headers, the refused picture and the stop are **not shown red**. i1 is mended in
+       `ingest-red.py` and runs with the next green run (`ingest-all.sh`; run `ingest-red.py` again after any source change).
+     - The diagnostic also tries a film from MPEG-TS with AAC through `media_engine.cpp`, which copies with `delay_moov` and
+       no filter: **suspected to fail as the ingest did, still untested**. If it does, tell the maintainer before mending it.
+     - Goes in with it: `src/media/libav_support.hpp` (libav owners and errors, out of `media_engine.cpp`), `without_addresses`
+       in the ffmpeg log bridge, `tests/synthesized_media.hpp` (out of `test_transcode_timeline.cpp`),
+       `tests/test_libav_ingest.cpp`, `CMakeLists.txt`. Do not edit sources while a run is queued: it copies the tree.
+     How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
      - Cuts on the reference stream (video, else audio): at a keyframe from half the target on, and before any packet that would
@@ -47,6 +53,9 @@ are finished and in `COMPLETED.md`. Next, in order:
 
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
+
+**Open with the maintainer (asked 2026-12-24):** a renamed item keeps its old sort title (`BACKLOG.md`, Catalogue): make the
+change for 0.98.0? Core waits on the answer.
 
 **Owed:**
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
