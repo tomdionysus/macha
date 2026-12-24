@@ -7,6 +7,10 @@ written before the port; re-read the code before acting on one.**
 
 ## Status and clients
 
+- **Catalogue routes answer errors in two shapes.** Their own refusals are `{"error": code, "message"}`
+  (`catalogue_api.cpp`, `error()`); those of the shared page reader and `http_error()` are
+  `{"status": code, "error": {code, message}}`, so `bad_cursor` comes in either. One shape for all is a contract change:
+  announce it to Core and every client first. Found 2026-12-24.
 - **Report the underlying Dannan and Dagda versions** (the maintainer, 2026-11-21; after the cutover): the status
   API names each node's Dannan and Dagda versions beside Macha's, in full x.y.z, and the clients show them. It changes
   what the API sends, so it is announced to Core and every client session first.
@@ -103,7 +107,6 @@ written before the port; re-read the code before acting on one.**
 
 - CORS `*` on every response (`src/http/http.cpp:1214`).
 - No cookie session for the web client.
-- No JSON nesting limit (`src/json.cpp`).
 - Allocations sized only by a constant from the wire:
   `telemetry.cpp:472`, `cluster.cpp:143`, `metadata.cpp:1951`.
 - Identity-reset tombstones checked only by epoch (`membership.cpp:275`).

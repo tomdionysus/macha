@@ -14,22 +14,23 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The parser finding of 2026-12-24 (`build/2026-12-24-json-nesting.md`, untracked): waits for the maintainer's answer. The
-   plugin protocol needs its fix first, since a plugin's lines go through the same parser.
-2. The plugin protocol, `src/live/live_protocol.{hpp,cpp}` with `tests/test_live_protocol.cpp` (12 cases): written, not yet
-   compiled, run or committed. Build it in `/home/maintainer/macha-rootpw` on build-2 (1 core), then a red run.
-3. The channel directory (each source's last good channels, guide and graphics, kept while its plugin is down), then the
-   `LiveSource` port with its fake, then the adapter that runs a plugin as a child process (`RetryPolicy` for its restarts).
-4. Core's request (2026-12-24): `items?ids=` should take a `limit` beside it, so that a 0.97.3 node in a part-upgraded cluster
-   does not answer its whole catalogue. To do in `src/api/catalogue_api.cpp` (about 734), with a red test and `docs/api.md`; then
-   answer Core. Core matches the rest of the contract (its develop `0175651`, tested on fakes) and will run its contract cases
-   when a node runs 0.98.0: tell it then.
+1. The `LiveSource` port with its fake, then the adapter that runs a plugin as a child process (`RetryPolicy` for its
+   restarts). It feeds `LiveChannels`; what that refuses to keep (over a source's byte budget) is logged by the adapter.
+2. The `macha-live-http` plugin, the channel session, live playlist, recording and API, as the plan file has them.
+
+Done 2026-12-24, on build-2, each with a red run first: the plugin protocol (`src/live/live_protocol`, 12 cases), the channel
+directory (`src/live/live_channels`, 7 cases), the JSON parser's nesting limit (`json_max_depth`, 64; it goes out with 0.98.0
+only, the maintainer, 2026-12-24) and Core's `limit` beside `ids`. The whole suite and the sanitizers wait for the gate.
+Core will run its contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
   2026-12-24): they do not compile against Core's develop until they take its title-articles change. `LLMS.yaml` at the release.
+- With the next change on live-c, then on node-e, one node at a time: line 9 of `haproxy.cfg`, a comment, shows
+  `X25519MLKEM768:X25519`; make it `X25519MLKEM768/X25519`. No reload for it alone. The maintainer's yes came through the
+  coordinator (2026-12-24), so name it when asking for that change; tell the coordinator when both are done.
 - The MCAT0023 reader goes once every shard has been rewritten. A rescan that gives a file a new item id dates it as newly
   added.
 
@@ -577,7 +578,8 @@ Its files and history were checked first and four private names folded out; the 
 
 - **2026-12-24, Macha: the live plugin protocol, version 1.** JSON lines: a plugin says `hello`, `channels`, `guide`, `graphics`,
   `stream`, `refused`; Macha says `hello`, `open`, `close`. Each list replaces the one before it, everything is bounded, and one bad
-  line ends the plugin. A stream is an http, https, srt, rtmp or rtmps address, never a file, and its headers cannot carry another.
+  line ends the plugin. The channel directory keeps a source's guides and graphics within a byte budget, since the message bounds alone
+  would allow gigabytes. A stream is an http, https, srt, rtmp or rtmps address, never a file, and its headers cannot carry another.
   Reason: a plugin is a separate program and not trusted, and libav would open the node's own files if one named them. The byte
   pipe of the plan is left for a source that needs it.
 - **2026-12-24, rolling upgrade to MCAT0024 and MCROOT19: written at once, no staged switch.** Read in the 0.97.3 source
