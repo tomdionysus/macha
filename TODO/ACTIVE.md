@@ -14,10 +14,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `macha-live-http` plugin. The configured `hello` and the M3U channel list reader are finished. The XMLTV guide reader
-   (`src/live/xmltv_guide.*`) and the streaming fetch with gunzip (`src/live/http_fetch.*`), both in the library
-   `macha_live_http`, are written but not yet compiled: they wait for a core on build-2, then their tests and a red run. Then
-   refreshing on an interval, the program, and the install of its units and the runner (CMake and
+1. The `macha-live-http` plugin. The configured `hello`, the M3U channel list reader, the XMLTV guide reader and the streaming
+   fetch are finished (library `macha_live_http`). Next: the source itself (its configuration, refreshing on an interval, the
+   last good copy, the lines it says), then the program, and the install of its units and the runner (CMake and
    `debian/macha.install`). The JSON and HTML mappings and the graphics come after a first working plugin.
 2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
    `LivePluginSource` into the node yet; its configuration comes with the API.
@@ -26,6 +25,8 @@ The plugin protocol, the channel directory, the source that runs a plugin and it
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
+- The update blacklist on the live nodes names no Tir package; the allowed origins already keep our repository out. The
+  coordinator is putting the change to the maintainer: change nothing until then.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,

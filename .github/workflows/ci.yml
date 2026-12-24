@@ -32,7 +32,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config git ca-certificates \
-            libssl-dev libcurl4-openssl-dev libyaml-cpp-dev libicu-dev zlib1g-dev libboost-dev \
+            libssl-dev libcurl4-openssl-dev libyaml-cpp-dev libicu-dev libxml2-dev zlib1g-dev libboost-dev \
             fuse3 libfuse3-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
             libtorrent-rasterbar-dev \

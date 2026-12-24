@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: the XMLTV guide and the streaming fetch
+
+On `feature/stack-config`: `XmltvReader` (libxml2, in pieces, only the wanted channels and window), `CurlHttpFetcher` (streams,
+ETag and Last-Modified) and `GunzipStream`, in the library `macha_live_http`. Release build on build-2: `live_` 62 of 62, and
+one case added after it, passing. Ten faults failed all 11 new cases. The suite and the sanitizers wait for the gate.
+
 ## 2026-12-24 -- node-e applies system updates itself
 
 With the maintainer's direct yes: `20auto-upgrades` and `52unattended-upgrades-macha` as on live-c, the reboot slot at 04:30, and

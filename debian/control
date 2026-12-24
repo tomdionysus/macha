@@ -10,6 +10,7 @@ Build-Depends:
  libcurl4-openssl-dev,
  libyaml-cpp-dev,
  libicu-dev,
+ libxml2-dev,
  zlib1g-dev,
  libboost-dev,
  libfuse3-dev,

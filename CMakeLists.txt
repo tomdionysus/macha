@@ -233,6 +233,9 @@ endif()
 # Collation for the catalogue's lists.
 find_package(ICU REQUIRED COMPONENTS i18n uc)
 
+# Guides and pages the live HTTP plugin reads.
+pkg_check_modules(LIBXML2 REQUIRED IMPORTED_TARGET libxml-2.0)
+
 # The in-process media engine uses public APIs present in FFmpeg 6 and later.
 pkg_check_modules(LIBAV QUIET IMPORTED_TARGET
     libavformat>=60 libavcodec>=60 libavutil>=58 libswscale>=7 libswresample>=4)
@@ -370,7 +373,6 @@ set(MACHA_CORE_SOURCES
     src/live/live_channels.cpp
     src/live/live_plugin_source.cpp
     src/live/live_protocol.cpp
-    src/live/m3u_channels.cpp
     src/live/plugin_socket.cpp
     src/live/posix_plugin_process.cpp
     src/live/socket_plugin_process.cpp
@@ -484,6 +486,16 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     target_compile_options(macha-metadata-dump PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(macha-users PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(macha-recover PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# What the live HTTP plugin's program and its tests share; no part of the node.
+add_library(macha_live_http STATIC
+    src/live/http_fetch.cpp
+    src/live/m3u_channels.cpp
+    src/live/xmltv_guide.cpp)
+target_link_libraries(macha_live_http PUBLIC macha_core PkgConfig::LIBXML2 ${MACHA_CURL_TARGET} ZLIB::ZLIB)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    target_compile_options(macha_live_http PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 # The main process of a live plugin's systemd unit, so for Linux only.
@@ -663,10 +675,12 @@ if(MACHA_BUILD_TESTS)
         tests/test_live_protocol.cpp
         tests/test_posix_plugin_process.cpp
         tests/test_socket_plugin_process.cpp
+        tests/test_http_fetch.cpp
         tests/test_m3u_channels.cpp
         tests/test_namespace_entries.cpp
         tests/test_root_parts.cpp
         tests/test_service_root.cpp
+        tests/test_xmltv_guide.cpp
         tests/test_node_services.cpp)
     if(TARGET macha-live-runner)
         target_sources(macha-tests PRIVATE tests/test_live_runner.cpp)
@@ -674,7 +688,7 @@ if(MACHA_BUILD_TESTS)
             MACHA_LIVE_RUNNER="$<TARGET_FILE:macha-live-runner>")
         add_dependencies(macha-tests macha-live-runner)
     endif()
-    target_link_libraries(macha-tests PRIVATE macha_core)
+    target_link_libraries(macha-tests PRIVATE macha_core macha_live_http)
     if(MACHA_ENABLE_BOOKS)
         target_sources(macha-tests PRIVATE
             tests/test_epub_metadata.cpp
