@@ -17,8 +17,15 @@ are finished and in `COMPLETED.md`. Next, in order:
 1. The `macha-live-http` plugin works against a test server and is installed with its runner and units (COMPLETED.md,
    2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
-2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
-   `LivePluginSource` into the node yet; its configuration comes with the API.
+2. The channel session, in slices:
+   - **Written, neither built nor run yet, not committed (2026-12-24):** `LiveWindow` (`src/live/live_window.*`,
+     `tests/test_live_window.cpp`, 10 cases), the shared rolling buffer and the live playlist over it. A wait for 1 core on
+     build-2 is in the queue. Next: build, `live_`, one red run with faults, commit.
+   - Then the session itself: it opens a channel through `LiveSource` when the first viewer comes, reads the stream through an
+     ingest port (a fake, then libav, copy only) into a `LiveWindow`, reconnects as a new run, and closes after the last
+     viewer. The window's bytes go on the node's retained-memory ledger. The ingest must cut within the target duration.
+   - Then recording, pause over the recording, and the API, as the plan file has them. Nothing wires `LivePluginSource` into
+     the node yet; its configuration comes with the API.
 
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
@@ -593,6 +600,12 @@ Its files and history were checked first and four private names folded out; the 
 - **2026-12-24, Macha: the HTTP source keeps what it holds when a read fails, and says only what changed.** It retries after 60 s,
   doubling up to the interval, and keeps an ETag only after the document was read well. Reason: a short outage must not empty the
   channel list, and a bad document must be read again. The guide is read whole once a day, or its later days would stay missing.
+- **2026-12-24, Macha: a live window has a fixed target duration and refuses a longer segment.** Reason: an HLS playlist's target
+  may not change while it is served, so the ingest cuts within it, off a keyframe if the source leaves no choice.
+- **2026-12-24, Macha: each connection to a source is a run, marked as a discontinuity, with an init segment of its own.** Reason:
+  timestamps and codecs may change on a reconnect, and viewers stay on the same playlist.
+- **2026-12-24, Macha: a live window over its byte limit gets shorter, down to three targets, and never fails.** What has left the
+  playlist goes first. Reason: the memory rule for caches; HLS allows no playlist under three targets.
 - **2026-12-24, Macha: live plugins install in `/usr/lib/macha/live`, not in `plugins/`.** Reason: Macha loads what is in
   `plugins/` into itself, and these run only in their own units.
 - **2026-12-24, Macha: a listed channel's id is its `tvg-id`, or else its name, never its address.** Reason: ids are shown by

@@ -55,6 +55,8 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   fake for tests. The composition root reads the configured plugins and builds one adapter per plugin; nothing
   else names a process or socket.
 - The channel session, live playlist and recorder take a `LiveSource&` and know nothing of plugins.
+- `LiveWindow` (written 2026-12-24, not yet built) is the rolling buffer and the playlist: by default 6 s targets, 60 s listed and
+  64 MiB. A segment stays for the playlist's length and its own after it leaves the playlist (RFC 8216, 6.2.2).
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
