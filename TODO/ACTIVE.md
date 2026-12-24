@@ -23,8 +23,10 @@ looked at the old pipeline before `run_replacement` had stopped it, and now wait
 (`red3.sh`) the old case failed and the mended one passed. Next, in order:
 1. `test_a_window_opens_at_the_end_of_a_large_library` (`test_catalogue_order.cpp`) is written; `build/scratch/red4.sh` runs it on build-2, red then green: a
    window at 99,900 of 100,000, its items, offset and total. No time limit is asserted.
-2. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
-   `LLMS.yaml` is brought up to date at the release.
+2. The final contract was announced on 2026-12-24 to the Core, Tizen TV and phone client sessions (`docs/api.md`, "Catalogue
+   lists" and "Catalogue change feed"). No web or Android TV client session was listed: tell them when one is, or before the
+   release at the latest. `LLMS.yaml` is brought up to date at the release.
+3. Then the live-input plugins (`TODO/2026-12-23-live-input-plugins.md`).
 
 What is written:
 - Articles in the manifest (`catalogue.{hpp,cpp}`): `CatalogueManager::set_articles`, `CatalogueView::article_words`. The
@@ -44,52 +46,11 @@ newly added.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the catalogue lists no longer build in it.
 - Remove the `../macha-main` and `../macha-release` worktrees.
-- Order: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
+- Order: the catalogue lists, then the live plugins, then the rest of 0.98.0.
 
-**Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
-coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
-- `GET /api/v1/catalogue/items?type=&sort=title|year|added|-title|-year|-added&title_prefix=&limit=&cursor=`: answers
-  `total` (the filtered count) and a keyset cursor (sort key + id, so pages hold across catalogue changes). Orders are
-  built once per catalogue snapshot (per kind, per key, ICU sort keys), charged to the memory ledger; a prefix is a
-  binary-search range, so `total` is free. Newest N per kind is `sort=-added&limit=N` per rail.
-- Every list entry carries `ancestors: [{id, kind, title}]`, nearest first (track: album, artist; episode: season, show).
-- `GET /api/v1/catalogue/search` keeps relevance order and gains `total`; it uses the same ICU folding.
-- Date added needs a stored `added_ns` per item (a catalogue format change; merge keeps the earliest; existing items take
-  `updated_ns` once at migration, no legacy reader kept after).
-- Change feed: `GET /api/v1/catalogue/shards` lists `root` and the 64 `{index, id}`; `GET /api/v1/catalogue/shards/<id>`
-  answers that shard's items (catalogue data only, no availability or artwork tokens), immutable, cached forever.
-- Articles: stored in the catalogue's manifest (step 2 above), read and set by an admin (`GET/PUT /api/v1/manage/...`).
-- In-title filtering ("matrix" finds "The Matrix Reloaded"): **Core filters its shard cache** (the maintainer, 2026-12-22,
-  direct); the server offers only `title_prefix` and ranked search.
-- Accepted by the coordinator with three conditions, each with a red test before code: (1) the cursor carries the ICU
-  collation version, and a cursor from another version is refused plainly (`400 stale_cursor`, the client restarts the
-  list), never skipping or repeating items. Pinning ICU across the cluster was rejected: a mismatched node would refuse to
-  start, against degraded operation. (2) Bounded readers: the cursor is opaque and length-bounded, and a malformed one is
-  `400 bad_cursor`; stated maxima for `limit` (1000), `title_prefix` (256 bytes) and ancestors' depth (4); exactly 64
-  shards. (3) Shard ids are SHA-256 of the stored object (`object_id`, `src/crypto.cpp`), a cryptographic hash, named in
-  the docs.
-- Sent: the design to the coordinator (accepted) and the phone (recorded in its plan 765c569).
-- `offset=` (relayed from the maintainer by the phone, 2026-12-22): a 0-based position in the same sort, instead of
-  `cursor`, for a scrollbar jump; the snapshot's order is an array, so a window costs an index at any offset. Answers
-  `total` and a keyset `next_cursor` from there. Every list page carries `root` (the snapshot's address) and `offset` (its first item's position, free for `cursor` and
-  `title_from` too), so a client knows
-  which pages fit together. Past the end: `200` with no items and `total`. With `cursor`: `400
-  bad_query`. Not a whole number: `400 bad_offset`. Red test: a window at 99,900 of 100,000 within the list budget.
-- Answered to Core (2026-12-22): the shard list carries `articles` (readable by `media_viewer`), and server search drops a
-  leading article; `items?ids=` takes up to 100 ids and answers full entries; `title_from=` starts a title-sorted list at a
-  title (the A-Z strip); ancestors carry `year`, and a track's `effective_artwork` already falls back to its album's
-  (`effective_catalogue_artwork`); book entries carry `references: [{id, kind, title}]` (authors, series); a shard item is
-  the `/items` entry less availability and artwork tokens, with `added_ns`; shards are served gzip when asked; a superseded
-  shard id answers `404 stale_shard` and Core rereads the list; order: the key is `sort_title` (articles dropped), ICU with
-  numeric collation, no year sorts last both ways, ties by `sort_title` then id, always
-  ascending, also under `-year` and `-added` (agreed with Core 2026-12-23; a red test and a line in `docs/api.md`); only
-  `-title` reverses fully, id included. Measured on live-a 2026-12-22: 12,456
-  items; today's whole `/items` list is 16.9 MB JSON, 3.4 MB gzip; API JSON is not compressed today.
-- Articles (answered to Core 2026-12-22): only the first whole word, matched case-insensitively as written (no accent
-  folding), one word only and never the last; an entry ending in an apostrophe (`'` or U+2019, as `l'`) matches with no space after it; the
-  setting starts as `the`, `a`, `an`, so nothing moves at the upgrade.
-- Owed: announce to Core and every client
-  before the release; docs/api.md's "Clients sort for display themselves" line goes; tests from the spec, red first.
+**Catalogue lists, as built.** The contract is `docs/api.md`; the decisions and their reasons are below (2026-12-22 to 24).
+Not in the docs: in-title filtering ("matrix" finds "The Matrix Reloaded") is Core's, over its shard cache (the maintainer,
+2026-12-22, direct). Measured on live-a 2026-12-22: 12,456 items, the whole `/items` list 16.9 MB of JSON, 3.4 MB gzipped.
 
 **Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
 Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
