@@ -20,9 +20,22 @@ are finished and in `COMPLETED.md`. Next, in order:
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
-   - **Next:** the libav adapter of `LiveIngest`, copy only, cutting within the target duration, with its own read timeout.
-     Then the window's bytes on the node's retained-memory ledger (owner `playback_segment`), and the owner that keeps one
-     session for each channel being watched.
+   - **Next:** `LibavIngest` (`src/live/libav_ingest.*`, not started), the real `LiveIngest`. Design:
+     - fMP4 out, copy only, apart from `media_engine.cpp`, whose pipeline follows a film's planned cuts; it reuses
+       `normalize_media_timestamps`. Muxer flags `frag_custom+empty_moov+default_base_moof+delay_moov`, into a buffer; the bytes
+       before the first `moof` are the init segment (a delayed moov may need a second flush).
+     - Cuts on the reference stream (video, else audio): at a keyframe from half the target on, and before any packet that would
+       pass the target. A clock that jumps ends the connection as lost, so the next is a new run.
+     - The interrupt callback answers to the stop token and to a deadline moved at each segment (20 s proposed). A segment's
+       bytes are bounded.
+     - The stream is not trusted: allow-lists for protocols (http, https, tls, tcp, crypto, srt, rtmp, rtmps; never file),
+       demuxers and decoders; `tls_verify=1`. To check: whether HLS hands that to its own connections, and that the libav log
+       never shows an address.
+     - Unselected streams are discarded, so HLS does not fetch other variants. Audio that cannot go in fMP4 (MP2, common on
+       broadcast) is left out with a warning until there is an audio transcode. No usable video or audio is `unusable`.
+     - Test: MPEG-TS made by libav, served by `tests/one_answer_server.hpp`, read back with libav.
+     - Then the window's bytes on the node's retained-memory ledger (owner `playback_segment`), and the owner that keeps one
+       session for each channel being watched.
    - Then recording, pause over the recording, and the API, as the plan file has them. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
      the node yet; its configuration comes with the API.
