@@ -20,20 +20,17 @@ are finished and in `COMPLETED.md`. Next, in order:
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
-   - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, 12 of its 13 cases pass**, not committed
-     (2026-12-24, build-2, second run; the first failed on AAC's ADTS headers, now taken off by an explicit `aac_adtstoasc` filter).
-     - The 13th was the test's own source, not the ingest: x264 put in a keyframe for a change of scene, and those after it came
-       24 frames apart, just short of half the target. Scene cuts are now off in `synthesized_media.hpp`; not yet run.
-     - Red: i2 and i3 caught (10 cases failed). i1 (keyframe cuts, clock jumps, the channel's headers, the refused picture, the stop) is
-       mended and **still to be seen red**.
-     - **A film from MPEG-TS with AAC:** its picture is never copied (a transport stream has no keyframe index), so a remux is
-       refused or falls back to a transcode. The sound can still be copied there, by a muxer with `delay_moov` and no filter:
-       **suspected to fail as the ingest did, not yet tried**. If it does, tell the maintainer before mending it.
-     - Next: `build/scratch/ingest-final.sh`, queued for any build node: green, i1 with the film trial, the rename test against the
-       old handler and the new, the real files back and compared by sha256. Then commit by named paths.
-     - Goes in with it: `src/media/libav_support.hpp` (libav owners and errors, out of `media_engine.cpp`), `without_addresses`
-       in the ffmpeg log bridge, `tests/synthesized_media.hpp` (out of `test_transcode_timeline.cpp`),
-       `tests/test_libav_ingest.cpp`, `CMakeLists.txt`. Do not edit sources while a run is queued: it copies the tree.
+   - `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: done against synthesized streams (`4d31f495`, COMPLETED.md).
+     Two of its cases have not been seen to fail for their own reason: the stop when told, and the cut at keyframes. The faults
+     tried for them (i1) changed nothing those tests can see. Give each a better fault with the next run of this code.
+   - **Found 2026-12-24, reproduced on build-6, not mended; waits for the maintainer: a film from MPEG-TS with AAC does not play
+     when its sound is copied into fMP4.** Its picture is transcoded (a transport stream has no usable keyframe index), the AAC
+     keeps its ADTS headers, and the muxer refuses it: "Malformed AAC bitstream detected", then "drain the interleaver:
+     Operation not permitted", before the first fragment. `media_engine.cpp`, `add_stream`'s copy branch, has no
+     `aac_adtstoasc` filter; `libav_ingest.cpp` has one. The trial is `build/scratch/red/film/`. Not looked at: whether the
+     library holds such a file, and a real one.
+   - **Now:** the window's bytes on the node's retained-memory ledger (designed in the plan file), then the owner that keeps one
+     session for each channel being watched.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
@@ -46,8 +43,6 @@ are finished and in `COMPLETED.md`. Next, in order:
        plain HTTP. It needs a check of its own.
      - Streams not chosen are discarded. Sound that fMP4 copy does not carry (MP2, common on broadcast) is left out with a
        warning until there is an audio transcode; a picture it does not carry, or nothing usable, is `unusable`.
-     - Then the window's bytes on the node's retained-memory ledger (designed in the plan file, not written), and the owner that keeps one
-       session for each channel being watched.
    - Then recording (lease and takeover designed 2026-12-24 in the plan file, with four questions for the maintainer), pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
@@ -60,20 +55,18 @@ contract cases when a node runs 0.98.0: tell it then.
 - "Finish live inputs first": 0.98.0 keeps its order (live inputs, then the release steps), although the phone client wants
   its paged lists on the live nodes; on 0.97.3 the phone falls back to whole lists and locks up. Not a deploy approval: ask
   again when it is released. Tell the phone client (session "Macha Phone Client") as each node reaches 0.98.0; it then checks.
-- "Yes, fix in 0.98.0": a renamed item's sort title follows (`BACKLOG.md`, Catalogue), with tests. **Written, not
-  yet built or committed** (`catalogue_api.cpp`, its case in `test_hydration_catalogue.cpp`, `docs/api.md`, `CHANGELOG.md`). Its
-  test is in `macha-tests`, not `macha-tests-runtime`, so the first run selected nothing; `ingest-final.sh` runs it. Tell Core when it is on the branch.
+- "Yes, fix in 0.98.0": a renamed item's sort title follows. Done (`03e1f170`, COMPLETED.md).
 
 **Owed:**
-- `libicu-dev` and the private Dannan 0.13.1 / Dagda 0.6.1 prefix on every build node (the maintainer's rule, 2026-12-23): build-1 and
-  build-2 have both; build-3 and build-6 lack them (build-6 went down again 2026-12-24, 19:23Z). One core claimed and a board note for each; tell the coordinator, who keeps the tally.
+- `libicu-dev` and the private Dannan 0.13.1 / Dagda 0.6.1 prefix on every build node (the maintainer's rule, 2026-12-23): build-1,
+  build-2 and build-6 have both; build-3 is queued. One core claimed and a board note first; tell the coordinator, who keeps the tally.
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
   after the live inputs, a design for each before any code, in this order: 10 (a reinstalled founder founds a second cluster;
   inferred, so prove it first), 2 (ingest jobs lost with their node), 8 (the replica count is each node's), 9 (scans run only on
   the lowest id). Which release takes them is the maintainer's to say. Gap 1 is Dagda's to mend (proposed for its
   0.10.0; `BACKLOG.md`); the coordinator takes the rest to the maintainer.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
-- Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
+- Remove `/home/maintainer/macha-rootpw` from every build node once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
   2026-12-24): they do not compile against Core's develop until they take its title-articles change. `LLMS.yaml` at the release.
 - With the next change on live-c, then on node-e, one node at a time: line 9 of `haproxy.cfg`, a comment, shows

@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: the ingest through libav; a renamed item's sort title
+
+On `feature/stack-config`. `4d31f495`: `LibavIngest` reads a channel's stream, copies it into fragmented MP4 and cuts at
+keyframes. Release build on build-6: `libav_ingest` 13 of 13, and the remux case that shares its test source 1 of 1. Of the
+faults put in, the last set failed 4 cases and earlier sets 10; the stop when told and the cut at keyframes have not been seen
+to fail for their own reason. Not tested: TLS verification, a real stream, a player.
+
+`03e1f170`: a `PATCH` of `title` alone moves `sort_title` with it, unless someone chose one. Its case failed against the old
+handler (3 checks) and passes with the new, on build-6. The suite and the sanitizers wait for the gate.
+
 ## 2026-12-24 -- Live inputs: the channel session
 
 On `feature/stack-config`: `LiveSession` holds one connection to a channel's source for all its viewers, connects again when
