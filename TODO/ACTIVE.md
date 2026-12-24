@@ -18,10 +18,8 @@ are finished and in `COMPLETED.md`. Next, in order:
    restarts). It feeds `LiveChannels`; what that refuses to keep (over a source's byte budget) is logged by the adapter.
 2. The `macha-live-http` plugin, the channel session, live playlist, recording and API, as the plan file has them.
 
-Done 2026-12-24, on build-2, each with a red run first: the plugin protocol (`src/live/live_protocol`, 12 cases), the channel
-directory (`src/live/live_channels`, 7 cases), the JSON parser's nesting limit (`json_max_depth`, 64; it goes out with 0.98.0
-only, the maintainer, 2026-12-24) and Core's `limit` beside `ids`. The whole suite and the sanitizers wait for the gate.
-Core will run its contract cases when a node runs 0.98.0: tell it then.
+Its first two parts, the plugin protocol and the channel directory, are finished and in `COMPLETED.md`. Core will run its
+contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.

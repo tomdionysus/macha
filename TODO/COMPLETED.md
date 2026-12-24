@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs, first parts; the JSON nesting limit; a limit beside ids
+
+On `feature/stack-config`, pushed to both remotes. `773462c9`: the live plugin protocol (12 cases) and the channel directory
+(7 cases). `8d775f06`: `Json::parse` refuses a text nested more than 64 deep (`json_max_depth`); it goes out with 0.98.0 only
+(the maintainer, 2026-12-24). `d8ac6573`: `items?ids=` takes a `limit` no less than the number of ids, asked for by Core.
+Release build on build-2, no warnings: `live_` 24 of 24 (those 19 and 5 others the filter matches), `test_json` 3 of 3,
+`test_the_items_route` 2 of 2. Five deliberate faults (depth check, URL schemes, header names, the directory's byte count,
+`limit` beside `ids`) each failed only the case that covers it. The whole suite was not run on it, and no sanitizer.
+
 ## 2026-12-24 -- Catalogue lists sorted, paged and searched by the server
 
 `8b7e6098` (ordering), `21830f17` (articles, `items`, `shards`, the articles setting, search, docs), `091a7cb9` (a playback
