@@ -57,6 +57,8 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
 - The channel session, live playlist and recorder take a `LiveSource&` and know nothing of plugins.
 - `LiveWindow` (built 2026-12-24) is the rolling buffer and the playlist: by default 6 s targets, 60 s listed and
   64 MiB. A segment stays for the playlist's length and its own after it leaves the playlist (RFC 8216, 6.2.2).
+- `LiveSession` (written 2026-12-24) is one channel being watched: one connection for all its viewers, made again when it is
+  lost, and closed when nobody has asked for anything for 30 s. `LiveIngest` is its port to what reads the stream.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.

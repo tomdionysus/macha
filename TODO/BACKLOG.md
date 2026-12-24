@@ -317,3 +317,23 @@ read, write and viewer phases before and after.
   extent cutting (`dht.extent_size`) onto Dagda G1 (large objects) once it lands; capability URLs onto Dannan D7
   (signed expiring URLs). Taken at the minor release that repins onto each; no objection sent. Extent cutting also
   sits in the Ath map's scope: its landing there settles which of G1 or Ath owns it.
+
+## Node-equality audit, 2026-12-24
+
+The maintainer's order, through the coordinator: "All projects that store data need to be: any number of nodes. nodes can come and
+go. nodes add redundancy and capacity. No node special, no (permanent) role special." Also: "there are valid cases for full
+replication", the catalogue among them; it bites on data that grows with people, content or traffic. Read from the code, nothing
+run; 1, 2, 5, 8 and 9 were checked twice. The coordinator puts them in order with the maintainer: change nothing before that.
+
+1. A node that is no longer an owner keeps its copy while a claim retains it, and Macha claims published extents on their
+   holders (`node_services.cpp`, `retain_data_here`, `retain_on_peers`), so full nodes do not empty when one joins. Needs Dagda.
+   To confirm for Dagda 0.6.1, and by a test: none found covers it.
+2. Ingest jobs and staging belong to one node (`ingest/jobs.json`) and are lost with it. Replicated state and a lease.
+3. The FUSE spool: what is not yet published is lost with the node. When it is acknowledged is not traced.
+4. The namespace tree is whole on every node and grows with files: the smallest metadata limit caps the cluster. Needs Dagda.
+5. Sessions: the whole table on every node, 4096 by default; a full one refuses sign-ins.
+6. Accounts: each announcement sends the whole table.
+7. No retire action, and no proof that a node may go. Needs Dagda's retirement design.
+8. `dht.replicas` is each node's setting, and a node writes its own over the shared value (`maybe_reconfigure`).
+9. Scheduled scans run only on the lowest active id, even when scanning is off there (`CatalogueScanner::coordinator`).
+10. A founder reinstalled without peers or state would found a second cluster (inferred).

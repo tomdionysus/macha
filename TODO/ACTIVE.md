@@ -19,26 +19,23 @@ are finished and in `COMPLETED.md`. Next, in order:
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
-   - **Next:** the session itself (`src/live/live_session.*`, not started). Design:
-     - Port `LiveIngest`: one blocking call, given a `LiveStream`, a sink and a stop token, that returns why it ended. It has
-       its own read timeout, so a stalled source ends the call. The fake comes first, then libav, copy only, which cuts within
-       the target duration.
-     - `LiveChannelSession(channel, LiveSource&, LiveIngest&, limits, time, logger, times)` owns a `LiveWindow` and runs on its
-       owner's thread, `run(stop)` with a `step()` for tests, as `LivePluginSource` does. Open, ingest, and on an end or a
-       failure close, back off (`RetryPolicy`) and open again as a new run. `refused` finishes the window at once.
-     - HLS viewers hold no connection, so each request touches the session. With none for the linger time (30 s proposed) it
-       ends: checked at each segment and each wait, with no timer thread. A recorder will hold it open.
-     - The window's bytes go on the node's retained-memory ledger.
-   - Then recording, pause over the recording, and the API, as the plan file has them. Nothing wires `LivePluginSource` into
+   - `LiveSession` and its port `LiveIngest` (`src/live/live_session.*`, `live_ingest.hpp`): written and built on build-2
+     (2026-12-24), `live_` 93 of 93, 9 of them new, not yet committed. The first red copy failed 5 of the 9; the second did
+     not compile and is being run again. When it has: mend the indentation of `tests/test_live_window.cpp` in
+     `CMakeLists.txt`, commit, and move this to COMPLETED.md.
+   - **Next:** the libav adapter of `LiveIngest`, copy only, cutting within the target duration, with its own read timeout.
+     Then the window's bytes on the node's retained-memory ledger (owner `playback_segment`), and the owner that keeps one
+     session for each channel being watched.
+   - Then recording, pause over the recording, and the API, as the plan file has them. A recording and its schedule are
+     held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
      the node yet; its configuration comes with the API.
 
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
-- A paper audit to the coordinator (asked 2026-12-24, relaying the maintainer's order: any number of nodes, nodes come and go,
-  each adds redundancy and capacity, no special node or permanent role): from the code, each of the five points, each gap with
-  what it takes and waits on, and whether the next minor adds one. No code change for it. An agent is reading.
+- The node-equality audit went to the coordinator 2026-12-24; its ten gaps are in `BACKLOG.md`. No code change for them until
+  the coordinator and the maintainer have put them in order.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
@@ -612,6 +609,11 @@ Its files and history were checked first and four private names folded out; the 
   may not change while it is served, so the ingest cuts within it, off a keyframe if the source leaves no choice.
 - **2026-12-24, Macha: each connection to a source is a run, marked as a discontinuity, with an init segment of its own.** Reason:
   timestamps and codecs may change on a reconnect, and viewers stay on the same playlist.
+- **2026-12-24, Macha: a live session never gives up its source while somebody watches; it ends 30 s after a viewer last asked for
+  something.** Reconnects wait from 1 s up to 15 s. Only a refusal, or a stream that cannot be served, ends it at once. Reason:
+  HLS viewers hold no connection, so their requests are the only sign of them, and asking a refusing source again changes nothing.
+- **2026-12-24, Macha: no recording or schedule belongs to one node for good.** A lease another node can take over, as torrents
+  have. Reason: the maintainer's order that no node or permanent role is special.
 - **2026-12-24, Macha: a live window over its byte limit gets shorter, down to three targets, and never fails.** What has left the
   playlist goes first. Reason: the memory rule for caches; HLS allows no playlist under three targets.
 - **2026-12-24, Macha: live plugins install in `/usr/lib/macha/live`, not in `plugins/`.** Reason: Macha loads what is in
