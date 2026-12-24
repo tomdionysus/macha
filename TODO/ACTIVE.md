@@ -19,9 +19,16 @@ are finished and in `COMPLETED.md`. Next, in order:
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
-   - **Next:** the session itself. It opens a channel through `LiveSource` when the first viewer comes, reads the stream through an
-     ingest port (a fake, then libav, copy only) into a `LiveWindow`, reconnects as a new run, and closes after the last
-     viewer. The window's bytes go on the node's retained-memory ledger. The ingest must cut within the target duration.
+   - **Next:** the session itself (`src/live/live_session.*`, not started). Design:
+     - Port `LiveIngest`: one blocking call, given a `LiveStream`, a sink and a stop token, that returns why it ended. It has
+       its own read timeout, so a stalled source ends the call. The fake comes first, then libav, copy only, which cuts within
+       the target duration.
+     - `LiveChannelSession(channel, LiveSource&, LiveIngest&, limits, time, logger, times)` owns a `LiveWindow` and runs on its
+       owner's thread, `run(stop)` with a `step()` for tests, as `LivePluginSource` does. Open, ingest, and on an end or a
+       failure close, back off (`RetryPolicy`) and open again as a new run. `refused` finishes the window at once.
+     - HLS viewers hold no connection, so each request touches the session. With none for the linger time (30 s proposed) it
+       ends: checked at each segment and each wait, with no timer thread. A recorder will hold it open.
+     - The window's bytes go on the node's retained-memory ledger.
    - Then recording, pause over the recording, and the API, as the plan file has them. Nothing wires `LivePluginSource` into
      the node yet; its configuration comes with the API.
 
@@ -29,6 +36,9 @@ The plugin protocol, the channel directory, the source that runs a plugin and it
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
+- A paper audit to the coordinator (asked 2026-12-24, relaying the maintainer's order: any number of nodes, nodes come and go,
+  each adds redundancy and capacity, no special node or permanent role): from the code, each of the five points, each gap with
+  what it takes and waits on, and whether the next minor adds one. No code change for it. An agent is reading.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
