@@ -54,8 +54,12 @@ are finished and in `COMPLETED.md`. Next, in order:
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
 
-**Open with the maintainer (asked 2026-12-24):** a renamed item keeps its old sort title (`BACKLOG.md`, Catalogue): make the
-change for 0.98.0? Core waits on the answer.
+**Ruled by the maintainer, 2026-12-24, direct:**
+- "Finish live inputs first": 0.98.0 keeps its order (live inputs, then the release steps), although the phone client wants
+  its paged lists on the live nodes; on 0.97.3 the phone falls back to whole lists and locks up. Not a deploy approval: ask
+  again when it is released. Tell the phone client (session "Macha Phone Client") as each node reaches 0.98.0; it then checks.
+- "Yes, fix in 0.98.0": a renamed item's sort title follows (`BACKLOG.md`, Catalogue), with tests. Do it as soon as no queued
+  run copies the tree; tell Core when it is in, as it reaches clients.
 
 **Owed:**
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,

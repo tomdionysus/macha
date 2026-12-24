@@ -69,7 +69,7 @@ written before the port; re-read the code before acting on one.**
   `PATCH` on `/api/v1/catalogue/items/{id}` with `title` alone leaves `sort_title` as it was (`apply_item_fields`), the scanner
   sets the two alike, and the lists order by `sort_title`. Proposed: when `title` changes, `sort_title` is not sent, and the
   stored one is empty or equals the old title, it becomes the new title; one that was chosen is kept. `PUT` is right already.
-  Tests first: both cases, and a `PATCH` that sends both. Waits for the maintainer's word on the change.
+  Tests first: both cases, and a `PATCH` that sends both. **Goes into 0.98.0** (the maintainer, 2026-12-24, direct).
 - **The catalogue's cost and residency**: the
   [plan](2026-10-06-catalogue-materialised-view.md) (stages below); `catalogue/status`
   asks the store for every artwork.
