@@ -76,6 +76,48 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   change feed so clients follow a score without polling.
 - Plugins are configured in the cluster and adminable, like the article list.
 
+## Recording (design, 2026-12-24; not written)
+
+The order it answers (the maintainer, 2026-12-24): no node special, no permanent role special. It follows torrent requests
+(`docs/metadata.md`), which already have a replicated record, a claim with an epoch and a merge that needs no operator. It
+differs where live does: what is missed cannot be fetched again, so takeover is quick and what was recorded is kept.
+
+- **The record.** One per recording, in cluster metadata: `id`, source and channel, start and stop (UTC), the programme's
+  title and description as they were when it was asked for, `desired` (record, cancel), the claim (epoch, node, when), the
+  state (`waiting`, `recording`, `finishing`, `completed`, `failed`), the parts, and the file at the end. Any node takes the request.
+- **Who records.** A node with that source's plugin and staging room. Nodes rank a recording alike, and each waits its place in the
+  ranking before claiming, so healthy nodes do not race. Claims are made a little before the start, not days ahead.
+- **Takeover.** Membership says a node is gone; nothing beats a heartbeat into the metadata. Proposed: the next node claims, with a
+  higher epoch, when the holder has been unreachable for 30 s (a torrent's is 10 minutes). A holder that is up but cannot open or
+  keep the stream gives its claim up and says why, so a node at another site can try: a camera on one site's LAN is only
+  reachable there. A node that gave up is ranked last for that recording until every other one has tried.
+- **Parts, not one file.** The holder writes what the ingest gives it as parts of about 60 s in MachaDFS, out of the
+  library's sight, named by recording, epoch, node and number. A lost node costs at most the part it was writing and the takeover's
+  delay. No name is ever written twice, so two holders in a partition cannot harm each other. One metadata commit a part.
+- **Finishing.** The holder joins the parts into one MP4 by copy, binds it in the catalogue, then deletes the parts. Where two epochs
+  cover the same time it keeps one and cuts at a keyframe. Two connections share no timestamps, so epochs are lined up by the
+  wall clock: a join may repeat or miss a few seconds, and a gap is written in the record, never hidden. A change of codec or
+  picture size starts a second file.
+- **Merging.** Cancel is final; the later epoch holds the claim; parts are a union; a state never moves backwards in an epoch; removal
+  wins, with the seven-day tombstone. If both sides of a partition finished, the file that covers more time is kept (then the lower
+  object id), and the node that wrote the other deletes it.
+- **Schedules.** A schedule is a record of its own (a channel with a weekly time, or a channel with a title to match in the guide). Any
+  node may expand it: the recording's `id` is derived from the schedule and the start, so two nodes doing it make the same record.
+  No node is the scheduler.
+- **Space.** A recording stops being claimed, and ends early with what it has, at the same staging limit as a torrent.
+- **Format.** The snapshot and delta gain a collection, so a new format of each, written only once a recording or schedule exists.
+  A 0.97.3 node cannot read it, as with `MCAT0024`: the release notes say so.
+- **IoC.** The deciding part is plain logic (records, membership, the time in; claims and actions out), tested without a cluster. The
+  recorder takes a clock, the metadata port, the file port and the session owner; the composition root wires them.
+- **Tests, red first:** the holder dies and another carries on with the earlier parts kept; the holder cannot reach the source and
+  gives up; both sides of a partition record and one file is left; a cancel beats a claim in either order of merging; two nodes
+  expand one schedule into one recording; a gap is in the record; no space ends it with what it has.
+
+**To settle with the maintainer before the code:** the 30 s takeover; the padding before and after a programme (proposed: 1 and 5
+minutes); whether pausing a channel nobody records starts a temporary recording (proposed: yes, up to 2 hours, deleted when its
+viewer leaves); who may record (proposed: whoever may add a torrent). **To check in the code first:** how soon membership calls a node
+unreachable, whether a directory can be kept out of scans and listings, and what a commit a minute costs a Pi.
+
 ## Sources and responsibility
 
 The maintainer, 2026-12-23: a Camel Live plugin "needs to work with the interface camel uses. The DRM subject is on

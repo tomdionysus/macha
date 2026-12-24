@@ -23,7 +23,7 @@ are finished and in `COMPLETED.md`. Next, in order:
    - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, 12 of its 13 cases pass**, not committed
      (2026-12-24, build-2, second run; the first failed on AAC's ADTS headers, now taken off by an explicit `aac_adtstoasc` filter).
      - Failing: `test_a_stream_is_cut_at_its_keyframes`: two of five segments are more than 50 ms from 2.0 s. Cause not known.
-       `build/scratch/ingest-diag.sh`, queued on build-2, prints the segments' and the source's times; it builds test copies
+       `build/scratch/ingest-diag2.sh`, queued for any build node (it sets up a cold one), prints the segments' and the source's times; it builds test copies
        from `build/scratch/red/`, then puts the real files back.
      - Red: faulty copies i2 (6 further cases failed) and i3 (4 further) were caught; i1 did not compile, so keyframe cuts,
        clock jumps, the channel's headers, the refused picture and the stop are **not shown red**. i1 is mended in
@@ -47,7 +47,8 @@ are finished and in `COMPLETED.md`. Next, in order:
        warning until there is an audio transcode; a picture it does not carry, or nothing usable, is `unusable`.
      - Then the window's bytes on the node's retained-memory ledger (designed in the plan file, not written), and the owner that keeps one
        session for each channel being watched.
-   - Then recording, pause over the recording, and the API, as the plan file has them. A recording and its schedule are
+   - Then recording (lease and takeover designed 2026-12-24 in the plan file, with four questions for the maintainer), pause over
+     the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
      the node yet; its configuration comes with the API.
 
@@ -60,9 +61,11 @@ contract cases when a node runs 0.98.0: tell it then.
   again when it is released. Tell the phone client (session "Macha Phone Client") as each node reaches 0.98.0; it then checks.
 - "Yes, fix in 0.98.0": a renamed item's sort title follows (`BACKLOG.md`, Catalogue), with tests. **Written, not
   yet built or committed** (`catalogue_api.cpp`, its case in `test_hydration_catalogue.cpp`, `docs/api.md`, `CHANGELOG.md`). The
-  queued `ingest-diag.sh` runs that case against the old handler, then the new one. Tell Core when it is on the branch.
+  queued `ingest-diag2.sh` runs that case against the old handler, then the new one. Tell Core when it is on the branch.
 
 **Owed:**
+- `libicu-dev` and the private Dannan 0.13.1 / Dagda 0.6.1 prefix on every build node (the maintainer's rule, 2026-12-23): build-2 has
+  both; build-1, build-3 and build-6 lack them. One core claimed and a board note for each; tell the coordinator, who keeps the tally.
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
   after the live inputs, a design for each before any code, in this order: 10 (a reinstalled founder founds a second cluster;
   inferred, so prove it first), 2 (ingest jobs lost with their node), 8 (the replica count is each node's), 9 (scans run only on
