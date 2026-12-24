@@ -2,8 +2,8 @@
 #pragma once
 
 #include "live/plugin_process.hpp"
+#include "live/plugin_socket.hpp"
 
-#include <array>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -31,17 +31,12 @@ class PosixPluginProcess final : public PluginProcess {
   private:
     // Ends the group and reaps the child; its wait status, or -1.
     int reap();
-    // One read of its standard error into the tail; false when there was none.
-    bool read_errors();
     std::string why_it_ended();
 
     const std::vector<std::string> argv_;
     const std::vector<std::string> environment_;
-    std::array<int, 2> wake_{-1, -1}; // read() waits on the first
+    PluginSocket socket_;
     pid_t pid_{-1};
-    int channel_{-1};
-    int errors_{-1};
-    std::string error_tail_;
 };
 
 } // namespace macha
