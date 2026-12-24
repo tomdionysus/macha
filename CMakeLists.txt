@@ -363,6 +363,7 @@ set(MACHA_CORE_SOURCES
     src/catalogue/catalogue_hints.cpp
     src/catalogue/catalogue_installer.cpp
     src/catalogue/catalogue_order.cpp
+    src/catalogue/catalogue_search.cpp
     src/catalogue/cluster_unmatched.cpp
     src/catalogue/media_catalogue.cpp
     src/catalogue/skip_segments.cpp
@@ -643,6 +644,7 @@ if(MACHA_BUILD_TESTS)
         tests/test_work_class.cpp
         tests/test_catalogue_maintenance.cpp
         tests/test_catalogue_order.cpp
+        tests/test_catalogue_search.cpp
         tests/test_namespace_entries.cpp
         tests/test_root_parts.cpp
         tests/test_service_root.cpp

@@ -922,6 +922,7 @@ HttpResponse ManageApi::handle(const HttpRequest& request) {
 }
 
 HttpResponse ManageApi::dispatch(const HttpRequest& request) {
+    constexpr auto articles_path = "/api/v1/manage/catalogue/articles";
     // Management writes run concurrently and share commits. Each verifies the
     // media id it was given, so two stale UI sessions cannot both resolve or
     // delete the same exception.
@@ -932,6 +933,7 @@ HttpResponse ManageApi::dispatch(const HttpRequest& request) {
             Json::Object resources;
             resources["unmatched"] = "/api/v1/manage/unmatched";
             resources["filesystem"] = "/api/v1/manage/filesystem";
+            resources["catalogue_articles"] = articles_path;
             Json::Object actions;
             actions["identity_association_reset"] = "/api/v1/manage/identity-associations/reset";
             actions["node_identity_association_reset"] =
@@ -1431,6 +1433,37 @@ HttpResponse ManageApi::dispatch(const HttpRequest& request) {
                     return {204, "application/json; charset=utf-8", {}, {}};
                 }
             }
+        }
+
+        if (request.path == articles_path && (request.method == "GET" || request.method == "PUT")) {
+            if (request.method == "PUT") {
+                const auto root = parse_body(request);
+                const auto* value = root.find("articles");
+                std::vector<std::string> words;
+                bool valid = value && value->isArray();
+                if (valid)
+                    for (const auto& word : value->asArray()) {
+                        valid = valid && word.isString();
+                        if (valid)
+                            words.push_back(word.asString());
+                    }
+                if (!valid || !valid_catalogue_articles(words))
+                    return http_error(400, "bad_articles",
+                                      "articles must be a list of at most 64 single words of at "
+                                      "most 32 bytes");
+                catalogue_.set_articles(std::move(words));
+            }
+            const auto view = catalogue_.snapshot_view(
+                WorkContext(FrameType::foreground, {}, nullptr,
+                            "GET /api/v1/manage/catalogue/articles", local_waits));
+            Json::Array articles;
+            for (auto& word : view->article_words())
+                articles.emplace_back(std::move(word));
+            Json::Object out;
+            out["articles"] = std::move(articles);
+            // Whether an admin set them, or they are the ones built in.
+            out["set"] = view->articles().has_value();
+            return http_json(200, Json(std::move(out)).dump());
         }
 
         if (request.method == "GET" && request.path == "/api/v1/manage/filesystem") {

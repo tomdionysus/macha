@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue/catalogue.hpp"
+#include "catalogue/catalogue_search.hpp"
 #include "cluster/call_deadline.hpp"
 #include "diagnostics.hpp"
 
@@ -27,6 +28,9 @@ constexpr std::array<uint8_t, 8> magic_0023{'M', 'C', 'A', 'T', '0', '0', '2', '
 constexpr std::array<uint8_t, 8> magic_0022{'M', 'C', 'A', 'T', '0', '0', '2', '2'};
 constexpr std::array<uint8_t, 8> magic_0021{'M', 'C', 'A', 'T', '0', '0', '2', '1'};
 constexpr std::array<uint8_t, 8> manifest_magic{'M', 'C', 'R', 'O', 'O', 'T', '1', '8'};
+// The same, then the articles; written only once an admin has set them, so a
+// node that cannot read it reads every catalogue until then.
+constexpr std::array<uint8_t, 8> manifest_magic_articles{'M', 'C', 'R', 'O', 'O', 'T', '1', '9'};
 
 void optional_i32(Writer& w, const std::optional<int32_t>& value) {
     w.u8(value.has_value());
@@ -57,55 +61,6 @@ std::vector<std::string> string_vector(Reader& r, uint32_t maximum = 1000000) {
     return out;
 }
 
-std::string normalize(std::string_view input) {
-    std::string out;
-    out.reserve(input.size());
-    bool space = true;
-    for (unsigned char c : input) {
-        if (c >= 0x80) {
-            out.push_back(static_cast<char>(c));
-            space = false;
-        } else if (std::isalnum(c)) {
-            out.push_back(static_cast<char>(std::tolower(c)));
-            space = false;
-        } else if (!space) {
-            out.push_back(' ');
-            space = true;
-        }
-    }
-    while (!out.empty() && out.back() == ' ')
-        out.pop_back();
-    return out;
-}
-
-double score(std::string_view query, const CatalogueItem& item) {
-    auto q = normalize(query);
-    if (q.empty())
-        return 0.0;
-    auto title = normalize(item.title);
-    if (title == q)
-        return 1.0;
-    if (title.starts_with(q))
-        return 0.95;
-    if (title.find(q) != std::string::npos)
-        return 0.85;
-    for (const auto& alias : item.aliases) {
-        auto normalized = normalize(alias);
-        if (normalized == q)
-            return 0.93;
-        if (normalized.find(q) != std::string::npos)
-            return 0.78;
-    }
-    auto synopsis = normalize(item.synopsis);
-    if (synopsis.find(q) != std::string::npos)
-        return 0.55;
-    for (const auto& [_, external] : item.external_ids) {
-        if (normalize(external) == q)
-            return 0.90;
-    }
-    return 0.0;
-}
-
 uint64_t ms_since(Clock::time_point started) {
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
@@ -118,16 +73,21 @@ uint64_t ms_since(Clock::time_point started) {
 
 struct CatalogueManifest {
     std::array<std::optional<ObjectId>, catalogue_shard_count> shards;
+    std::optional<CatalogueArticles> articles;
 };
 
 Bytes encode_catalogue_manifest(const CatalogueManifest& manifest) {
     Writer writer;
-    writer.raw(manifest_magic);
+    writer.raw(manifest.articles ? manifest_magic_articles : manifest_magic);
     writer.u32(catalogue_shard_count);
     for (const auto& shard : manifest.shards) {
         writer.u8(shard.has_value());
         if (shard)
             writer.fixed(shard->bytes);
+    }
+    if (manifest.articles) {
+        writer.i64(manifest.articles->set_ns);
+        string_vector(writer, manifest.articles->words);
     }
     return writer.take();
 }
@@ -135,7 +95,10 @@ Bytes encode_catalogue_manifest(const CatalogueManifest& manifest) {
 CatalogueManifest decode_catalogue_manifest(std::span<const uint8_t> bytes) {
     Reader reader(bytes);
     const auto magic_bytes = reader.raw(manifest_magic.size());
-    if (!std::equal(magic_bytes.begin(), magic_bytes.end(), manifest_magic.begin()))
+    const bool with_articles =
+        std::equal(magic_bytes.begin(), magic_bytes.end(), manifest_magic_articles.begin());
+    if (!with_articles &&
+        !std::equal(magic_bytes.begin(), magic_bytes.end(), manifest_magic.begin()))
         throw DecodeError("bad catalogue manifest");
     if (reader.u32() != catalogue_shard_count)
         throw DecodeError("unsupported catalogue shard count");
@@ -143,6 +106,14 @@ CatalogueManifest decode_catalogue_manifest(std::span<const uint8_t> bytes) {
     for (auto& shard : manifest.shards) {
         if (reader.u8())
             shard = ObjectId{reader.fixed<32>()};
+    }
+    if (with_articles) {
+        CatalogueArticles articles;
+        articles.set_ns = reader.i64();
+        articles.words = string_vector(reader, catalogue_max_articles);
+        if (!valid_catalogue_articles(articles.words))
+            throw DecodeError("bad catalogue articles");
+        manifest.articles = std::move(articles);
     }
     reader.finish();
     return manifest;
@@ -355,7 +326,17 @@ size_t catalogue_shard(std::string_view id) {
     return value % catalogue_shard_count;
 }
 
-CatalogueView::CatalogueView(Shards shards, ShardIds ids) : shards_(std::move(shards)), ids_(ids) {
+bool valid_catalogue_articles(const std::vector<std::string>& words) {
+    return words.size() <= catalogue_max_articles &&
+           std::all_of(words.begin(), words.end(), [](const std::string& word) {
+               return !word.empty() && word.size() <= catalogue_article_max_bytes &&
+                      std::none_of(word.begin(), word.end(),
+                                   [](unsigned char c) { return c <= 0x20 || c == 0x7f; });
+           });
+}
+
+CatalogueView::CatalogueView(Shards shards, ShardIds ids, std::optional<CatalogueArticles> articles)
+    : shards_(std::move(shards)), ids_(ids), articles_(std::move(articles)) {
     for (const auto& shard : shards_)
         if (shard)
             item_count_ += shard->items.size();
@@ -375,7 +356,13 @@ CatalogueView CatalogueView::of(const CatalogueSnapshot& snapshot) {
         if (!shard.items.empty() || !shard.media_profiles.empty() || !shard.media_indexes.empty())
             shards[i] = std::make_shared<const CatalogueSnapshot>(std::move(shard));
     }
-    return CatalogueView(std::move(shards), {});
+    return CatalogueView(std::move(shards), {}, snapshot.articles);
+}
+
+std::vector<std::string> CatalogueView::article_words() const {
+    if (articles_)
+        return articles_->words;
+    return {"the", "a", "an"};
 }
 
 const CatalogueItem* CatalogueView::item(std::string_view id) const {
@@ -405,6 +392,7 @@ const ObjectId* CatalogueView::media_index(std::string_view media_id) const {
 
 CatalogueSnapshot CatalogueView::merged() const {
     CatalogueSnapshot out;
+    out.articles = articles_;
     for (const auto& shard : shards_) {
         if (!shard)
             continue;
@@ -417,7 +405,10 @@ CatalogueSnapshot CatalogueView::merged() const {
 
 class CatalogueDraft {
   public:
-    explicit CatalogueDraft(std::shared_ptr<const CatalogueView> base) : base_(std::move(base)) {}
+    explicit CatalogueDraft(std::shared_ptr<const CatalogueView> base) : base_(std::move(base)) {
+        if (base_)
+            articles_ = base_->articles();
+    }
     CatalogueDraft(CatalogueDraft&&) = default;
     CatalogueDraft& operator=(CatalogueDraft&&) = default;
 
@@ -509,6 +500,13 @@ class CatalogueDraft {
                     f(id, index);
     }
 
+    const std::optional<CatalogueArticles>& articles() const noexcept {
+        return articles_;
+    }
+    void set_articles(CatalogueArticles articles) {
+        articles_ = std::move(articles);
+    }
+
     bool written(size_t slot) const noexcept {
         return written_[slot].has_value();
     }
@@ -540,6 +538,7 @@ class CatalogueDraft {
 
     std::shared_ptr<const CatalogueView> base_;
     std::array<std::optional<CatalogueSnapshot>, catalogue_shard_count> written_;
+    std::optional<CatalogueArticles> articles_;
 };
 
 bool valid_catalogue_media_profile(std::string_view media_id,
@@ -808,6 +807,15 @@ std::optional<CatalogueSnapshot> merge_catalogue_snapshots(const CatalogueSnapsh
             merged.media_indexes.emplace(id, *selected);
     }
 
+    // The side that alone changed the articles wins; of two changes the later
+    // does. Never a conflict, which would hold up the items as well.
+    if (left.articles == right.articles || right.articles == base.articles)
+        merged.articles = left.articles;
+    else if (left.articles == base.articles)
+        merged.articles = right.articles;
+    else
+        merged.articles = std::max(left.articles, right.articles);
+
     // A parent deletion on one branch with a child change on the other is not
     // merged; the root conflict stays durable. A book's authors and series
     // are held the same way.
@@ -881,6 +889,11 @@ uint64_t catalogue_resident_bytes(const CatalogueSnapshot& snapshot) {
 
 uint64_t catalogue_resident_bytes(const CatalogueView& view) {
     uint64_t total = sizeof(CatalogueView);
+    if (view.articles()) {
+        resident::vector(total, view.articles()->words);
+        for (const auto& word : view.articles()->words)
+            resident::string(total, word);
+    }
     for (const auto& shard : view.shards())
         if (shard)
             resident::add(total, catalogue_resident_bytes(*shard));
@@ -1146,7 +1159,8 @@ CatalogueManager::load_view(const std::optional<ObjectId>& root, const Catalogue
             throw std::runtime_error("catalogue entry in the wrong shard");
         shards[i] = std::make_shared<const CatalogueSnapshot>(std::move(shard));
     }
-    auto view = std::make_shared<const CatalogueView>(std::move(shards), manifest.shards);
+    auto view = std::make_shared<const CatalogueView>(std::move(shards), manifest.shards,
+                                                      manifest.articles);
     if (decoded)
         *decoded = read_shards;
     const auto total_ms = ms_since(started);
@@ -1689,28 +1703,14 @@ std::vector<CatalogueItem> CatalogueManager::list(std::optional<CatalogueKind> k
     return out;
 }
 
-std::vector<CatalogueItem>
-CatalogueManager::search(std::string_view query, size_t limit,
-                         const std::function<bool(const CatalogueItem&)>& keep) {
-    auto snapshot = current_snapshot();
-    std::vector<std::pair<double, CatalogueItem>> ranked;
-    for (const auto& [_, item] : snapshot->items()) {
-        if (keep && !keep(item))
-            continue;
-        auto s = score(query, item);
-        if (s > 0.0)
-            ranked.emplace_back(s, item);
-    }
-    std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
-        if (a.first != b.first)
-            return a.first > b.first;
-        return a.second.title < b.second.title;
-    });
+std::vector<CatalogueItem> CatalogueManager::search(std::string_view query, size_t limit) {
+    const auto snapshot = current_snapshot();
+    auto found = search_catalogue(*snapshot, query);
+    found.resize(std::min(limit, found.size()));
     std::vector<CatalogueItem> out;
-    limit = std::min(limit, ranked.size());
-    out.reserve(limit);
-    for (size_t i = 0; i < limit; ++i)
-        out.push_back(std::move(ranked[i].second));
+    out.reserve(found.size());
+    for (const auto* item : found)
+        out.push_back(*item);
     return out;
 }
 
@@ -1722,6 +1722,7 @@ CatalogueManager::installed() const {
 
 CatalogueManager::PreparedCommit CatalogueManager::prepare(CatalogueDraft&& draft) {
     PreparedCommit out;
+    out.articles = draft.articles();
     const auto& base = draft.base();
     std::set<ObjectId> before;
     std::set<ObjectId> after;
@@ -1760,6 +1761,7 @@ CatalogueManager::PreparedCommit
 CatalogueManager::prepare(const std::optional<ObjectId>& expected_root,
                           const CatalogueSnapshot& next, const std::set<ObjectId>& old_artwork) {
     PreparedCommit out;
+    out.articles = next.articles;
     const auto new_artwork = data_object_ids(next);
     std::set_difference(new_artwork.begin(), new_artwork.end(), old_artwork.begin(),
                         old_artwork.end(), std::inserter(out.added, out.added.end()));
@@ -1877,6 +1879,7 @@ void CatalogueManager::publish(
     }
 
     CatalogueManifest manifest;
+    manifest.articles = prepared.articles;
     std::vector<std::pair<ObjectId, Bytes>> changed_control;
     changed_control.reserve(catalogue_shard_count + 1);
     for (size_t i = 0; i < catalogue_shard_count; ++i) {
@@ -1892,8 +1895,8 @@ void CatalogueManager::publish(
         if (old_manifest.shards[i] != id)
             changed_control.emplace_back(id, std::move(encoded));
     }
-    auto staged =
-        std::make_shared<const CatalogueView>(std::move(prepared.shards), manifest.shards);
+    auto staged = std::make_shared<const CatalogueView>(std::move(prepared.shards), manifest.shards,
+                                                        manifest.articles);
 
     auto encoded_manifest = encode_catalogue_manifest(manifest);
     const auto root = object_id(encoded_manifest);
@@ -2031,6 +2034,26 @@ std::vector<CatalogueItem> CatalogueManager::upsert_many(std::vector<CatalogueIt
     }
     commit(expected_root, std::move(current));
     return items;
+}
+
+void CatalogueManager::set_articles(std::vector<std::string> words) {
+    if (!valid_catalogue_articles(words))
+        throw std::invalid_argument(
+            "each article is one word of at most " + std::to_string(catalogue_article_max_bytes) +
+            " bytes, and there are at most " + std::to_string(catalogue_max_articles));
+    TimedLock mutation_lock(mutation_mutex_, "catalogue.mutation");
+    install_head();
+    auto [expected_root, view] = installed();
+    CatalogueDraft current(view);
+    CatalogueArticles next{wall_time_ns(), std::move(words)};
+    if (const auto& set = current.articles()) {
+        if (set->words == next.words)
+            return;
+        // Later than the list it replaces, whatever this node's clock says.
+        next.set_ns = std::max(next.set_ns, set->set_ns + 1);
+    }
+    current.set_articles(std::move(next));
+    commit(expected_root, std::move(current));
 }
 
 bool CatalogueManager::erase(std::string_view id, std::optional<uint64_t> expected_revision) {

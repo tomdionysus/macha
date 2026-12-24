@@ -13,6 +13,13 @@
   and stores only its hash; a founding node with no accounts refuses to start and names that command. The node no
   longer writes a generated password in clear to `<state_path>/initial-root-password`. Upgrading changes nothing for
   a cluster that already has accounts; delete any `initial-root-password` file left from an earlier first start.
+- API: catalogue lists are sorted, filtered and counted by the server. `GET /api/v1/catalogue/items` takes `sort`,
+  `title_prefix`, `offset`, `title_from` and `ids`, and answers `root`, `total` and `offset`; without `sort` a list now
+  goes by title (or by number or year within a set), where it went by `id`. Titles are ordered by ICU's root collation,
+  without a leading article. Every item carries `added_ns`, `ancestors` and `references`. Search answers `total` and no
+  longer minds accents, any script's case, or a leading article. `GET /api/v1/catalogue/shards` lets a client keep a copy
+  of the catalogue and read only what changed. See [API conventions](docs/api.md#catalogue-lists).
+- Management: `GET` and `PUT /api/v1/manage/catalogue/articles` read and set the articles, for the whole cluster.
 - Docs: [Packaging](docs/packaging.md) tells a sandboxed service that binds a path under the FUSE mount to restart
   with `macha.service` (`PartOf=`, `After=`); otherwise it keeps the connection that ended with the last Macha process.
 

@@ -523,6 +523,69 @@ MACHA_TEST("catalogue_maintenance", test_a_write_shares_every_shard_it_did_not_t
     CHECK(after->item("movie:7")->title == "Edited");
 }
 
+MACHA_TEST("catalogue_maintenance", test_articles_are_kept_in_the_root_and_survive_every_write) {
+    Node fixture;
+    FakeMetadataView metadata;
+    metadata.view = empty_head(fixture.node->known_metadata_generation());
+    CatalogueManager writer(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
+    const auto manifest_magic = [&] {
+        const auto root = writer.status().root;
+        REQUIRE(root.has_value());
+        const auto bytes = fixture.node->store_context().control().get(*root);
+        REQUIRE(bytes.has_value());
+        return std::string(bytes->begin(), bytes->begin() + 8);
+    };
+    (void)writer.upsert(movie("movie:one", "One"));
+    const std::vector<std::string> built_in{"the", "a", "an"};
+    CHECK(!writer.snapshot_view()->articles().has_value());
+    CHECK(writer.snapshot_view()->article_words() == built_in);
+    // A node of the version before reads this manifest.
+    CHECK(manifest_magic() == "MCROOT18");
+
+    const auto before = writer.snapshot_view();
+    const std::vector<std::string> french{"le", "la", "l'"};
+    writer.set_articles(french);
+    CHECK(manifest_magic() == "MCROOT19");
+    CHECK(writer.snapshot_view()->article_words() == french);
+    CHECK(writer.snapshot_view()->shard_ids() == before->shard_ids());
+
+    // The same list again is no change.
+    const auto root = writer.status().root;
+    writer.set_articles(french);
+    CHECK(writer.status().root == root);
+
+    // An item written afterwards leaves them, and a load reads them back.
+    (void)writer.upsert(movie("movie:two", "Two"));
+    CHECK(writer.erase("movie:one"));
+    CatalogueManager reader(*fixture.node, fixture.node->metadata_server(),
+                            fixture.node->store_context(), metadata);
+    reader.follow_head();
+    REQUIRE(reader.loads() == 1);
+    CHECK(reader.snapshot_view()->articles() == writer.snapshot_view()->articles());
+    CHECK(reader.snapshot_view()->article_words() == french);
+    CHECK(reader.snapshot_view()->merged().articles == writer.snapshot_view()->articles());
+
+    // A later list is dated after the one it replaces; none at all is a choice.
+    const auto set_ns = writer.snapshot_view()->articles()->set_ns;
+    writer.set_articles({});
+    REQUIRE(writer.snapshot_view()->articles().has_value());
+    CHECK(writer.snapshot_view()->articles()->set_ns > set_ns);
+    CHECK(writer.snapshot_view()->article_words().empty());
+}
+
+MACHA_FAST_TEST("catalogue_maintenance", test_an_article_is_one_bounded_word) {
+    CHECK(valid_catalogue_articles({}));
+    CHECK(valid_catalogue_articles({"the", "l'", "\u00e9l"}));
+    CHECK(valid_catalogue_articles({std::string(catalogue_article_max_bytes, 'a')}));
+    CHECK(!valid_catalogue_articles({std::string(catalogue_article_max_bytes + 1, 'a')}));
+    CHECK(!valid_catalogue_articles({""}));
+    CHECK(!valid_catalogue_articles({"of the"}));
+    CHECK(!valid_catalogue_articles({"the\n"}));
+    CHECK(valid_catalogue_articles(std::vector<std::string>(catalogue_max_articles, "a")));
+    CHECK(!valid_catalogue_articles(std::vector<std::string>(catalogue_max_articles + 1, "a")));
+}
+
 MACHA_TEST("catalogue_maintenance", test_data_is_released_only_when_nothing_refers_to_it) {
     Node fixture;
     FakeMetadataView metadata;

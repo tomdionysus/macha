@@ -71,6 +71,8 @@ class PlaybackNode {
     TestNode node_{"playback"};
     std::unique_ptr<CatalogueManager> catalogue_;
     std::unique_ptr<CatalogueHintQueue> hints_;
+    TitleCollator collator_;
+    CatalogueOrders orders_{collator_};
     unsigned managers_{};
 
   public:
@@ -91,6 +93,9 @@ class PlaybackNode {
     }
     CatalogueHintQueue& hints() {
         return *hints_;
+    }
+    CatalogueOrders& orders() {
+        return orders_;
     }
     const std::filesystem::path& path() const {
         return node_.path();
@@ -2352,8 +2357,9 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
                 return std::nullopt;
             return found->second.size;
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(), {}, {},
-                                   std::chrono::hours(24 * 30), media_size);
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), node.orders(),
+                                   counting_entropy(), {}, {}, std::chrono::hours(24 * 30),
+                                   media_size);
         auto profile_request =
             playback_request("GET", "/api/v1/catalogue/media/" + first_media_id + "/profile");
         auto response = catalogue_api.handle(profile_request);
@@ -2366,7 +2372,8 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
         CHECK(profile.find("format")->asString() == "mov,mp4,m4a,3gp,3g2,mj2");
         CHECK(profile.find("duration_ms")->asUInt64() == 60'000);
         REQUIRE(profile.find("streams")->asArray().size() == 4);
-        CatalogueApi sizeless_api(node.catalogue(), node.hints(), counting_entropy());
+        CatalogueApi sizeless_api(node.catalogue(), node.hints(), node.orders(),
+                                  counting_entropy());
         auto sizeless = sizeless_api.handle(profile_request);
         REQUIRE(sizeless.status == 200);
         CHECK(sizeless.headers.at("Cache-Control") == "private, no-cache");
@@ -2507,7 +2514,8 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
             return information->request(media_ids, MediaInformationPriority::requested,
                                         "media-information-api");
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(), queue);
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), node.orders(),
+                                   counting_entropy(), queue);
         auto pending = catalogue_api.handle(
             playback_request("GET", "/api/v1/catalogue/media/" + media_id + "/profile"));
         REQUIRE(pending.status == 202);
@@ -2556,8 +2564,8 @@ MACHA_TEST("media_playback", test_playback_probes_once_and_replays_idempotent_cr
         auto pending_then_failed = [&](const std::vector<std::string>&) {
             return ++requests == 1 ? size_t{1} : size_t{0};
         };
-        CatalogueApi catalogue_api(node.catalogue(), node.hints(), counting_entropy(),
-                                   pending_then_failed);
+        CatalogueApi catalogue_api(node.catalogue(), node.hints(), node.orders(),
+                                   counting_entropy(), pending_then_failed);
         REQUIRE(
             catalogue_api
                 .handle(playback_request("GET", "/api/v1/catalogue/media/" + media_id + "/profile"))

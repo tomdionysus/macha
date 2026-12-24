@@ -95,6 +95,18 @@ struct CatalogueItem {
 // Current stored media-profile schema; see CatalogueSnapshot::MediaProfile.
 inline constexpr uint32_t catalogue_media_profile_schema = 4;
 
+// The leading words a title is sorted without, as an admin set them. Ordered by
+// when they were set, then by content, so two nodes agree which list is later.
+struct CatalogueArticles {
+    int64_t set_ns{};
+    std::vector<std::string> words;
+    auto operator<=>(const CatalogueArticles&) const = default;
+};
+inline constexpr size_t catalogue_max_articles = 64;
+inline constexpr size_t catalogue_article_max_bytes = 32;
+// Whether each is one word within those bounds. An empty list is valid.
+bool valid_catalogue_articles(const std::vector<std::string>& words);
+
 struct CatalogueSnapshot {
     std::map<std::string, CatalogueItem> items;
     struct MediaProfile {
@@ -111,6 +123,8 @@ struct CatalogueSnapshot {
     std::map<std::string, MediaProfile, std::less<>> media_profiles;
     // A media's keyframe byte index: an immutable DATA object beside the profile.
     std::map<std::string, ObjectId, std::less<>> media_indexes;
+    // Kept in the manifest: none in a single shard, none until an admin sets them.
+    std::optional<CatalogueArticles> articles;
 };
 
 // The catalogue is stored as a manifest of this many content-addressed
@@ -185,7 +199,7 @@ class CatalogueView {
     };
 
     CatalogueView() = default;
-    CatalogueView(Shards shards, ShardIds ids);
+    CatalogueView(Shards shards, ShardIds ids, std::optional<CatalogueArticles> articles);
     // A merged catalogue split into its shards, with no shard ids.
     static CatalogueView of(const CatalogueSnapshot&);
 
@@ -216,12 +230,19 @@ class CatalogueView {
     const ShardIds& shard_ids() const noexcept {
         return ids_;
     }
+    // The articles an admin set, if any.
+    const std::optional<CatalogueArticles>& articles() const noexcept {
+        return articles_;
+    }
+    // The words titles are sorted without: those set, else the, a and an.
+    std::vector<std::string> article_words() const;
     // The whole catalogue as one snapshot: a copy.
     CatalogueSnapshot merged() const;
 
   private:
     Shards shards_{};
     ShardIds ids_{};
+    std::optional<CatalogueArticles> articles_;
     size_t item_count_{};
 };
 
@@ -418,8 +439,6 @@ class CatalogueManager {
     std::shared_ptr<const CatalogueView> staged_ MACHA_GUARDED_BY(mutex_);
     std::optional<ObjectId> staged_root_ MACHA_GUARDED_BY(mutex_);
     std::shared_ptr<const CatalogueView> current_snapshot();
-    // The installed root and view, read together, and a draft over that view.
-    std::pair<std::optional<ObjectId>, std::shared_ptr<const CatalogueView>> installed() const;
     // A write's successor: its shards, the slots it touched, the DATA objects
     // it newly references and those nothing in it references any more.
     struct PreparedCommit {
@@ -427,6 +446,7 @@ class CatalogueManager {
         std::array<bool, catalogue_shard_count> touched{};
         std::set<ObjectId> added;
         std::set<ObjectId> released;
+        std::optional<CatalogueArticles> articles;
     };
     static PreparedCommit prepare(CatalogueDraft&& draft);
     PreparedCommit prepare(const std::optional<ObjectId>& expected_root,
@@ -475,6 +495,9 @@ class CatalogueManager {
     // catalogue changes.
     std::shared_ptr<const CatalogueIndexes> indexes();
     std::shared_ptr<const CatalogueView> snapshot_view();
+    // The installed root and its view, read together; null before one is
+    // installed. Memory only: never loads.
+    std::pair<std::optional<ObjectId>, std::shared_ptr<const CatalogueView>> installed() const;
     // The installed view's resident size; zero before one is installed.
     // Memory only: never loads.
     uint64_t resident_bytes();
@@ -496,15 +519,17 @@ class CatalogueManager {
     std::vector<CatalogueItem> list(std::optional<CatalogueKind> kind = {},
                                     std::optional<std::string_view> parent = {},
                                     std::optional<std::string_view> refers_to = {});
-    // `keep` filters before ranking, so `limit` counts only kept items.
-    std::vector<CatalogueItem> search(std::string_view query, size_t limit = 50,
-                                      const std::function<bool(const CatalogueItem&)>& keep = {});
+    // The first `limit` items search_catalogue finds.
+    std::vector<CatalogueItem> search(std::string_view query, size_t limit = 50);
     // A write's DATA work (staging artwork, proving it exists) carries
     // `frame`, the class of whoever asked: a person in the editor is a viewer,
     // the scanner is speculative.
     CatalogueItem upsert(CatalogueItem, std::optional<uint64_t> expected_revision = {},
                          FrameType frame = FrameType::speculative);
     std::vector<CatalogueItem> upsert_many(std::vector<CatalogueItem>);
+    // Sets the words titles are sorted without, for the whole cluster. Throws
+    // std::invalid_argument for a list valid_catalogue_articles refuses.
+    void set_articles(std::vector<std::string> words);
     bool erase(std::string_view id, std::optional<uint64_t> expected_revision = {});
     bool definitely_absent(std::string_view id) const;
     CatalogueClearResult clear_metadata_with_media(std::string_view id,

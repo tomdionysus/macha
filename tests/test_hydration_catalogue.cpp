@@ -9,6 +9,7 @@
 #endif
 #include "api/acquisition_api.hpp"
 #include "api/paging.hpp"
+#include "catalogue/catalogue_order.hpp"
 #include "catalogue/media_information.hpp"
 #include "subsystem/subsystem_abi.hpp"
 #include "subsystem/subsystem_registry.hpp"
@@ -95,6 +96,8 @@ class CatalogueNode {
     TestNode node_;
     std::unique_ptr<CatalogueManager> catalogue_;
     std::unique_ptr<CatalogueHintQueue> hints_;
+    TitleCollator collator_;
+    CatalogueOrders orders_{collator_};
 
   public:
     explicit CatalogueNode(std::string_view name,
@@ -132,6 +135,9 @@ class CatalogueNode {
     }
     CatalogueHintQueue& hints() {
         return *hints_;
+    }
+    CatalogueOrders& orders() {
+        return orders_;
     }
 
     void mkdir(const std::string& path) {
@@ -320,6 +326,33 @@ MACHA_FAST_TEST("hydration_catalogue", test_catalogue_three_way_merge) {
     REQUIRE(dated.has_value());
     CHECK(dated->items.at("movie:a").title == "Edited");
     CHECK(dated->items.at("movie:a").added_ns == 100);
+
+    // Articles changed on one side are kept; changed on both, the later are,
+    // whichever side holds them, and the items still merge.
+    auto early = left;
+    early.articles = CatalogueArticles{100, {"le", "la"}};
+    auto late = right;
+    late.articles = CatalogueArticles{200, {"der"}};
+    const auto one_side = merge_catalogue_snapshots(base, early, right);
+    REQUIRE(one_side.has_value());
+    CHECK(one_side->articles == early.articles);
+    const auto other_side = merge_catalogue_snapshots(base, left, late);
+    REQUIRE(other_side.has_value());
+    CHECK(other_side->articles == late.articles);
+    for (const auto& both : {merge_catalogue_snapshots(base, early, late),
+                             merge_catalogue_snapshots(base, late, early)}) {
+        REQUIRE(both.has_value());
+        CHECK(both->articles == late.articles);
+        CHECK(both->items.size() == 3);
+    }
+    // Set at the same moment, both nodes still choose the same list.
+    early.articles->set_ns = 200;
+    const auto one_way = merge_catalogue_snapshots(base, early, late);
+    const auto other_way = merge_catalogue_snapshots(base, late, early);
+    REQUIRE(one_way.has_value());
+    REQUIRE(other_way.has_value());
+    CHECK(one_way->articles.has_value());
+    CHECK(one_way->articles == other_way->articles);
 
     CatalogueSnapshot structural_base;
     CatalogueItem parent;
@@ -5520,7 +5553,9 @@ MACHA_TEST("hydration_catalogue", test_catalogue_warm_read_defers_remote_refresh
     frontend->stop();
 
     CatalogueHintQueue catalogue2_hints(cluster.path() / "catalogue2-hints");
-    CatalogueApi api(catalogue2, catalogue2_hints, counting_entropy());
+    TitleCollator collator2;
+    CatalogueOrders orders2(collator2);
+    CatalogueApi api(catalogue2, catalogue2_hints, orders2, counting_entropy());
     auto status_response = api.handle({.method = "GET",
                                        .path = "/api/v1/catalogue/status",
                                        .query = {},
@@ -5757,8 +5792,8 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_indexes_round_trip_and_older_s
     CHECK(roundtrip.items.at(item.id) == item);
 
     // Shards written before media indexes (MCAT0021), before a book's fields
-    // (MCAT0022) and before the time added (MCAT0023) are data already on disk and must still read. Their
-    // item layout is written here as it was.
+    // (MCAT0022) and before the time added (MCAT0023) are data already on disk and must still read.
+    // Their item layout is written here as it was.
     const auto older_item = [&](Writer& w) {
         w.string(item.id);
         w.u8(static_cast<uint8_t>(item.kind));
@@ -6173,9 +6208,9 @@ MACHA_FAST_TEST("hydration_catalogue", test_a_page_resumes_after_its_cursor_and_
     CHECK(page_cursor_key(page_cursor("any key / \xff")) == "any key / \xff");
 }
 
-MACHA_TEST("hydration_catalogue", test_catalogue_lists_page_in_key_order) {
+MACHA_TEST("hydration_catalogue", test_catalogue_lists_page_in_title_order) {
     CatalogueNode node("catalogue-paging");
-    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy());
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy());
     for (int i = 0; i < 25; ++i)
         (void)node.upsert("movie:" + std::to_string(100 + i), CatalogueKind::movie,
                           "Paging " + std::string(1, static_cast<char>('z' - i)));
@@ -6194,11 +6229,12 @@ MACHA_TEST("hydration_catalogue", test_catalogue_lists_page_in_key_order) {
         return out;
     };
 
-    // Whole, in id order, with nothing to follow.
+    // Whole, in title order (the titles run against the ids), with nothing to
+    // follow.
     const auto whole = get("/api/v1/catalogue/items", {});
     const auto all = ids(whole);
     CHECK(all.size() == 25);
-    CHECK(std::is_sorted(all.begin(), all.end()));
+    CHECK(std::is_sorted(all.rbegin(), all.rend()));
     CHECK(whole.find("next_cursor")->isNull());
 
     // Pages of ten give every item once, in the same order.
@@ -6226,18 +6262,263 @@ MACHA_TEST("hydration_catalogue", test_catalogue_lists_page_in_key_order) {
         REQUIRE(pages < 10);
         const auto body = get("/api/v1/catalogue/search", query);
         const auto page = ids(body);
+        CHECK(body.find("total")->asInt64() == 25);
         found.insert(found.end(), page.begin(), page.end());
         if (body.find("next_cursor")->isNull())
             break;
         query["cursor"] = body.find("next_cursor")->asString();
     }
     auto sorted = found;
-    std::sort(sorted.begin(), sorted.end());
+    std::sort(sorted.rbegin(), sorted.rend());
     CHECK(sorted == all);
 
     auto bad = api_request("GET", "/api/v1/catalogue/items");
     bad.query["cursor"] = "not-hex";
     CHECK(api.handle(bad).status == 400);
+}
+
+MACHA_TEST("hydration_catalogue", test_the_items_route_sorts_filters_and_places_a_page) {
+    CatalogueNode node("catalogue-items-route");
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy());
+    using Query = std::map<std::string, std::string, std::less<>>;
+    const auto ask = [&](Query query) {
+        auto request = api_request("GET", "/api/v1/catalogue/items");
+        for (auto& [name, value] : query) {
+            request.query[name] = value;
+            request.query_all[name] = {value};
+        }
+        return api.handle(request);
+    };
+    const auto get = [&](Query query) {
+        const auto response = ask(std::move(query));
+        REQUIRE(response.status == 200);
+        return api_body(response);
+    };
+    const auto refusal = [&](Query query) {
+        const auto response = ask(std::move(query));
+        CHECK(response.status == 400);
+        return api_body(response).find("error")->asString();
+    };
+    const auto ids = [](const Json& body) {
+        std::vector<std::string> out;
+        for (const auto& item : body.find("items")->asArray())
+            out.push_back(item.find("id")->asString());
+        return out;
+    };
+    using Ids = std::vector<std::string>;
+
+    const auto put = [&](std::string id, CatalogueKind kind, std::string title,
+                         std::optional<int32_t> year = {}, std::optional<std::string> parent = {},
+                         std::optional<int32_t> number = {}) {
+        CatalogueItem item;
+        item.id = std::move(id);
+        item.kind = kind;
+        item.title = std::move(title);
+        item.year = year;
+        item.parent_id = std::move(parent);
+        if (kind == CatalogueKind::season)
+            item.season_number = number;
+        else
+            item.track_number = number;
+        (void)node.catalogue().upsert(item);
+    };
+    put("movie:1", CatalogueKind::movie, "The Copper Lantern", 2004);
+    put("movie:2", CatalogueKind::movie, "Amber Tide 10", 1999);
+    put("movie:3", CatalogueKind::movie, "Amber Tide 9");
+    put("movie:4", CatalogueKind::movie, "Dunlin", 2011);
+    put("artist:1", CatalogueKind::artist, "The Quarry Hands");
+    put("album:1", CatalogueKind::album, "Slate", 2010, "artist:1");
+    put("album:2", CatalogueKind::album, "Tallow", 2001, "artist:1");
+    put("track:1", CatalogueKind::track, "Zinc", {}, "album:1", 1);
+    put("track:2", CatalogueKind::track, "Alder", {}, "album:1", 2);
+
+    // By title: the article dropped, digits as numbers.
+    const Ids by_title{"movie:3", "movie:2", "movie:1", "movie:4"};
+    const auto whole = get({{"type", "movie"}});
+    CHECK(ids(whole) == by_title);
+    CHECK(whole.find("total")->asInt64() == 4);
+    CHECK(whole.find("offset")->asInt64() == 0);
+    CHECK(whole.find("next_cursor")->isNull());
+    CHECK(whole.find("root")->asString() == to_string(*node.catalogue().status().root));
+    CHECK(ids(get({{"type", "movie"}, {"sort", "-title"}})) ==
+          Ids(by_title.rbegin(), by_title.rend()));
+    CHECK((ids(get({{"type", "movie"}, {"sort", "year"}})) ==
+           Ids{"movie:2", "movie:1", "movie:4", "movie:3"}));
+    CHECK((ids(get({{"type", "movie"}, {"sort", "-year"}})) ==
+           Ids{"movie:4", "movie:1", "movie:2", "movie:3"}));
+    CHECK((ids(get({{"type", "movie"}, {"sort", "added"}})) ==
+           Ids{"movie:1", "movie:2", "movie:3", "movie:4"}));
+    CHECK(ids(get({{"type", "movie"}, {"sort", "-added"}, {"limit", "1"}})) == Ids{"movie:4"});
+
+    // A prefix is of the title as sorted, and `total` counts what it keeps.
+    const auto amber = get({{"type", "movie"}, {"title_prefix", "amber"}, {"limit", "1"}});
+    CHECK(ids(amber) == Ids{"movie:3"});
+    CHECK(amber.find("total")->asInt64() == 2);
+    CHECK(ids(get({{"type", "movie"}, {"title_prefix", "copper"}})) == Ids{"movie:1"});
+    CHECK((ids(get({{"type", "movie"}, {"title_from", "c"}})) == Ids{"movie:1", "movie:4"}));
+    CHECK(get({{"type", "movie"}, {"title_from", "c"}}).find("offset")->asInt64() == 2);
+
+    // A window at an offset, and the cursor that goes on from it.
+    const auto window = get({{"type", "movie"}, {"offset", "1"}, {"limit", "2"}});
+    CHECK((ids(window) == Ids{"movie:2", "movie:1"}));
+    CHECK(window.find("offset")->asInt64() == 1);
+    const auto cursor = window.find("next_cursor")->asString();
+    const auto rest = get({{"type", "movie"}, {"cursor", cursor}});
+    CHECK(ids(rest) == Ids{"movie:4"});
+    CHECK(rest.find("offset")->asInt64() == 3);
+    const auto past = get({{"type", "movie"}, {"offset", "9"}});
+    CHECK(ids(past).empty());
+    CHECK(past.find("total")->asInt64() == 4);
+
+    // Within a set: by number, but an artist's albums by year. An entry names
+    // what it is within, nearest first.
+    const auto tracks = get({{"parent", "album:1"}});
+    CHECK((ids(tracks) == Ids{"track:1", "track:2"}));
+    CHECK((ids(get({{"parent", "album:1"}, {"sort", "title"}})) == Ids{"track:2", "track:1"}));
+    CHECK((ids(get({{"parent", "artist:1"}})) == Ids{"album:2", "album:1"}));
+    const auto& track = tracks.find("items")->asArray().front();
+    CHECK(track.find("added_ns")->asInt64() > 0);
+    const auto& ancestors = track.find("ancestors")->asArray();
+    REQUIRE(ancestors.size() == 2);
+    CHECK(ancestors[0].find("id")->asString() == "album:1");
+    CHECK(ancestors[0].find("kind")->asString() == "album");
+    CHECK(ancestors[0].find("title")->asString() == "Slate");
+    CHECK(ancestors[0].find("year")->asInt64() == 2010);
+    CHECK(ancestors[1].find("id")->asString() == "artist:1");
+    CHECK(ancestors[1].find("year")->isNull());
+
+    // Refused, each by its own code.
+    CHECK(refusal({{"sort", "size"}}) == "bad_sort");
+    CHECK(refusal({{"sort", "number"}}) == "bad_sort");
+    CHECK(refusal({{"sort", "number"}, {"author", "author:1"}}) == "bad_sort");
+    CHECK(refusal({{"offset", "-1"}}) == "bad_offset");
+    CHECK(refusal({{"offset", "two"}}) == "bad_offset");
+    CHECK(refusal({{"offset", "1"}, {"cursor", cursor}}) == "bad_query");
+    CHECK(refusal({{"title_from", "a"}, {"cursor", cursor}}) == "bad_query");
+    CHECK(refusal({{"title_from", "a"}, {"offset", "1"}}) == "bad_query");
+    CHECK(refusal({{"title_from", "a"}, {"sort", "year"}}) == "bad_query");
+    CHECK(refusal({{"title_prefix", std::string(257, 'a')}}) == "bad_query");
+    CHECK(refusal({{"cursor", "beef"}}) == "bad_cursor");
+    CHECK(refusal({{"sort", "year"}, {"cursor", cursor}}) == "bad_cursor");
+
+    // Other articles order the list otherwise, so the cursor is refused.
+    node.catalogue().set_articles({"dunlin"});
+    CHECK(refusal({{"type", "movie"}, {"cursor", cursor}}) == "stale_cursor");
+    CHECK(ids(get({{"type", "movie"}, {"title_prefix", "the c"}})) == Ids{"movie:1"});
+}
+
+MACHA_TEST("hydration_catalogue", test_the_items_route_answers_named_items) {
+    CatalogueNode node("catalogue-items-named");
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy());
+    CatalogueItem author;
+    author.id = "author:1";
+    author.kind = CatalogueKind::author;
+    author.title = "Orla Fennick";
+    (void)node.catalogue().upsert(author);
+    CatalogueItem book;
+    book.id = "book:1";
+    book.kind = CatalogueKind::book;
+    book.title = "Salt Roads";
+    book.author_ids = {"author:1", "author:gone"};
+    (void)node.catalogue().upsert(book);
+
+    auto request = api_request("GET", "/api/v1/catalogue/items");
+    const auto name = [&](std::vector<std::string> wanted) {
+        request.query["ids"] = wanted.front();
+        request.query_all["ids"] = std::move(wanted);
+    };
+    // In the order asked for; one that is not here is left out.
+    name({"book:1", "movie:none", "author:1"});
+    const auto body = api_body(api.handle(request));
+    const auto& items = body.find("items")->asArray();
+    REQUIRE(items.size() == 2);
+    CHECK(items[0].find("id")->asString() == "book:1");
+    CHECK(items[1].find("id")->asString() == "author:1");
+    CHECK(body.find("total")->asInt64() == 2);
+    CHECK(body.find("next_cursor")->isNull());
+
+    // A book names the authors and series the catalogue has.
+    const auto& references = items[0].find("references")->asArray();
+    REQUIRE(references.size() == 1);
+    CHECK(references[0].find("id")->asString() == "author:1");
+    CHECK(references[0].find("kind")->asString() == "author");
+    CHECK(references[0].find("title")->asString() == "Orla Fennick");
+
+    name(std::vector<std::string>(101, "book:1"));
+    CHECK(api_body(api.handle(request)).find("error")->asString() == "bad_query");
+    name({"book:1"});
+    request.query["type"] = "book";
+    CHECK(api_body(api.handle(request)).find("error")->asString() == "bad_query");
+}
+
+MACHA_TEST("hydration_catalogue", test_the_shard_feed_changes_only_where_the_catalogue_did) {
+    CatalogueNode node("catalogue-shards");
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy());
+    for (int i = 0; i < 20; ++i)
+        (void)node.upsert("movie:" + std::to_string(i), CatalogueKind::movie,
+                          "Feed " + std::to_string(i));
+    (void)node.catalogue().put_artwork("movie:3", "poster", "image/jpeg", Bytes{1, 2, 3});
+
+    const auto list = [&] {
+        const auto response = api.handle(api_request("GET", "/api/v1/catalogue/shards"));
+        REQUIRE(response.status == 200);
+        return api_body(response);
+    };
+    const auto shard = [&](const std::string& id) {
+        return api.handle(api_request("GET", "/api/v1/catalogue/shards/" + id));
+    };
+    const auto ids_of = [](const Json& body) {
+        std::vector<std::string> out;
+        for (const auto& entry : body.find("shards")->asArray())
+            out.push_back(entry.find("id")->isNull() ? "" : entry.find("id")->asString());
+        return out;
+    };
+
+    const auto before = list();
+    CHECK(before.find("root")->asString() == to_string(*node.catalogue().status().root));
+    CHECK(before.find("articles")->asArray().size() == 3);
+    const auto old_ids = ids_of(before);
+    REQUIRE(old_ids.size() == catalogue_shard_count);
+
+    // Every item is in the shard its id hashes to, with nothing in it that
+    // could change while the shard does not.
+    std::set<std::string> seen;
+    for (size_t slot = 0; slot < old_ids.size(); ++slot) {
+        CHECK(before.find("shards")->asArray()[slot].find("index")->asInt64() ==
+              static_cast<int64_t>(slot));
+        if (old_ids[slot].empty())
+            continue;
+        const auto response = shard(old_ids[slot]);
+        REQUIRE(response.status == 200);
+        CHECK(response.headers.at("Cache-Control") == "private, max-age=31536000, immutable");
+        const auto body = api_body(response);
+        for (const auto& item : body.find("items")->asArray()) {
+            const auto id = item.find("id")->asString();
+            CHECK(catalogue_shard(id) == slot);
+            CHECK(seen.insert(id).second);
+            CHECK(item.find("added_ns")->asInt64() > 0);
+            for (const auto* name :
+                 {"availability", "effective_artwork", "ancestors", "references"})
+                CHECK(item.find(name) == nullptr);
+            for (const auto& art : item.find("artwork")->asArray())
+                CHECK(art.find("url") == nullptr);
+            CHECK(item.find("artwork")->asArray().size() == (id == "movie:3" ? 1u : 0u));
+        }
+    }
+    CHECK(seen.size() == 20);
+
+    // One item's change moves the root and that item's shard alone; the shard
+    // it replaced is gone.
+    (void)node.upsert("movie:7", CatalogueKind::movie, "Feed changed");
+    const auto after = list();
+    CHECK(after.find("root")->asString() != before.find("root")->asString());
+    const auto new_ids = ids_of(after);
+    for (size_t slot = 0; slot < new_ids.size(); ++slot)
+        CHECK((new_ids[slot] != old_ids[slot]) == (slot == catalogue_shard("movie:7")));
+    const auto gone = shard(old_ids[catalogue_shard("movie:7")]);
+    CHECK(gone.status == 404);
+    CHECK(api_body(gone).find("error")->asString() == "stale_shard");
+    CHECK(shard("not-an-id").status == 404);
 }
 
 MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could_not_answer) {
@@ -6260,7 +6541,7 @@ MACHA_TEST("hydration_catalogue", test_the_media_routes_say_why_the_engine_could
     };
     std::vector<std::string> asked;
     CatalogueApi api(
-        node.catalogue(), node.hints(), counting_entropy(),
+        node.catalogue(), node.hints(), node.orders(), counting_entropy(),
         [&](const std::vector<std::string>& ids) -> size_t {
             // Background profiling takes only this one.
             return ids == std::vector<std::string>{"macha:queued"} ? 1 : 0;
@@ -6418,7 +6699,7 @@ MACHA_TEST("hydration_catalogue", test_the_segments_route_serves_a_medias_chapte
     MediaProbeResult plain = chaptered;
     plain.chapters.clear();
     CatalogueApi api(
-        node.catalogue(), node.hints(), counting_entropy(),
+        node.catalogue(), node.hints(), node.orders(), counting_entropy(),
         [](const std::vector<std::string>&) -> size_t { return 0; },
         [&](const std::string& id) -> std::optional<MediaProbeResult> {
             if (id == "macha:chaptered")
@@ -6460,7 +6741,7 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
     // artwork is display-only; artwork URLs are signed, stable, capability
     // exempt and refuse tampering or expiry; media indexes are served immutably.
     CatalogueNode node("catalogue-api");
-    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy());
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy());
     const auto call = [&](CatalogueApi& on, std::string method, std::string path,
                           std::string body = {},
                           std::map<std::string, std::string, std::less<>> headers = {}) {
@@ -6613,7 +6894,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
                                            album.revision);
         CHECK(Config{}.catalogue.api.artwork_capability_ttl == std::chrono::hours(24 * 30));
         const std::chrono::milliseconds ttl = std::chrono::hours(24);
-        CatalogueApi signing(node.catalogue(), node.hints(), counting_entropy(), {}, {}, ttl);
+        CatalogueApi signing(node.catalogue(), node.hints(), node.orders(), counting_entropy(), {},
+                             {}, ttl);
         const auto artwork_url = [&](CatalogueApi& on) {
             const auto response =
                 call(on, "GET", "/api/v1/catalogue/items/album%3Asigned-url-test");
@@ -6702,7 +6984,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
         CHECK(!api.capability_request(with({})));
         // A correctly signed but expired URL is refused: expiry itself is
         // enforced. Minted through the real signing path with a 1 ms TTL.
-        CatalogueApi short_lived(node.catalogue(), node.hints(), counting_entropy(), {}, {}, 1ms);
+        CatalogueApi short_lived(node.catalogue(), node.hints(), node.orders(), counting_entropy(),
+                                 {}, {}, 1ms);
         const auto expired = signed_request(artwork_url(short_lived));
         std::this_thread::sleep_for(20ms);
         CHECK(!api.capability_request(expired));
@@ -6729,8 +7012,8 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
             CHECK(std::string(loaded->begin(), loaded->end()) == body);
         }
         int calls = 0;
-        CatalogueApi index_api(node.catalogue(), node.hints(), counting_entropy(), {}, {},
-                               std::chrono::hours(24 * 30), {},
+        CatalogueApi index_api(node.catalogue(), node.hints(), node.orders(), counting_entropy(),
+                               {}, {}, std::chrono::hours(24 * 30), {},
                                [&](const std::string& id) -> std::optional<Bytes> {
                                    ++calls;
                                    if (id == media_id)
@@ -6940,7 +7223,9 @@ MACHA_HEAVY_TEST("hydration_catalogue", test_catalogue_sync_search_and_artwork_g
         },
         10s));
 
-    CatalogueApi api(s3.catalogue(), s3.catalogue_hints(), counting_entropy());
+    TitleCollator collator;
+    CatalogueOrders orders(collator);
+    CatalogueApi api(s3.catalogue(), s3.catalogue_hints(), orders, counting_entropy());
     CHECK(!s3.catalogue().definitely_absent(show.id));
     CHECK(s3.catalogue().definitely_absent("show:does-not-exist"));
     auto missing_clear =
@@ -7558,19 +7843,20 @@ MACHA_TEST("hydration_catalogue",
     // The API: filters by author and series, reference checks, the book's
     // fields in its JSON, the author's effective artwork, the profile
     // answer and the content route.
-    CatalogueApi api(
-        node.catalogue(), node.hints(), counting_entropy(), {}, {}, std::chrono::hours(1), {}, {},
-        {}, [&](const std::string& media_id) -> std::optional<MediaContentSource> {
-            auto found = fs.find_media(media_id);
-            if (!found)
-                return std::nullopt;
-            auto handle = fs.open_read(found->second, found->first, false);
-            return MediaContentSource{found->second.size,
-                                      found->first.substr(found->first.find_last_of('/') + 1),
-                                      [handle](uint64_t offset, std::span<uint8_t> into) {
-                                          return handle->read(offset, into);
-                                      }};
-        });
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy(), {}, {},
+                     std::chrono::hours(1), {}, {}, {},
+                     [&](const std::string& media_id) -> std::optional<MediaContentSource> {
+                         auto found = fs.find_media(media_id);
+                         if (!found)
+                             return std::nullopt;
+                         auto handle = fs.open_read(found->second, found->first, false);
+                         return MediaContentSource{
+                             found->second.size,
+                             found->first.substr(found->first.find_last_of('/') + 1),
+                             [handle](uint64_t offset, std::span<uint8_t> into) {
+                                 return handle->read(offset, into);
+                             }};
+                     });
     const auto call = [&](std::string method, std::string path,
                           std::map<std::string, std::string, std::less<>> query = {},
                           std::string body = {},
@@ -8005,9 +8291,9 @@ MACHA_TEST("hydration_catalogue", test_books_are_converted_through_the_catalogue
                                       return handle->read(offset, into);
                                   }};
     };
-    CatalogueApi api(node.catalogue(), node.hints(), counting_entropy(), {}, {},
+    CatalogueApi api(node.catalogue(), node.hints(), node.orders(), counting_entropy(), {}, {},
                      std::chrono::hours(1), {}, {}, {}, content, &conversions);
-    CatalogueApi without(node.catalogue(), node.hints(), counting_entropy(), {}, {},
+    CatalogueApi without(node.catalogue(), node.hints(), node.orders(), counting_entropy(), {}, {},
                          std::chrono::hours(1), {}, {}, {}, content);
     const auto call = [](CatalogueApi& on, std::string method, std::string path,
                          std::map<std::string, std::string, std::less<>> query = {},

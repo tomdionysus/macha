@@ -5,6 +5,7 @@
 
 #include "catalogue/catalogue.hpp"
 #include "catalogue/catalogue_hints.hpp"
+#include "catalogue/catalogue_order.hpp"
 #include "catalogue/conversions.hpp"
 #include "http/http.hpp"
 
@@ -20,6 +21,7 @@ class CatalogueApi {
   private:
     CatalogueManager& catalogue_;
     CatalogueHintQueue& hints_;
+    CatalogueOrders& orders_;
     // Draws each multipart/byteranges boundary.
     Entropy entropy_;
     // A media id's file for the content route; absent in fixtures without a
@@ -44,6 +46,13 @@ class CatalogueApi {
     // The per-item table for this catalogue snapshot and the last survey.
     std::shared_ptr<const ItemAvailabilityTable>
     item_availability(const std::shared_ptr<const CatalogueView>&);
+    // The installed root and the very view it names; `route` names the work.
+    std::pair<std::optional<ObjectId>, std::shared_ptr<const CatalogueView>>
+    view_of_head(const char* route);
+    HttpResponse list_items(const HttpRequest&);
+    // The change feed: the shards' ids, and one shard's items by its id.
+    HttpResponse list_shards();
+    HttpResponse shard(std::string_view id);
     // Whether the media is a book's file, which has no playback profile.
     bool book_media(const std::string& media_id);
     HttpResponse media_content(const HttpRequest&, const std::string& media_id);
@@ -52,7 +61,8 @@ class CatalogueApi {
 
   public:
     using AvailabilitySource = std::function<std::shared_ptr<const AvailabilitySnapshot>()>;
-    CatalogueApi(CatalogueManager& catalogue, CatalogueHintQueue& hints, Entropy entropy,
+    CatalogueApi(CatalogueManager& catalogue, CatalogueHintQueue& hints, CatalogueOrders& orders,
+                 Entropy entropy,
                  std::function<size_t(const std::vector<std::string>&)> request_media_profiles = {},
                  std::function<std::optional<MediaProbeResult>(const std::string&)>
                      resolve_media_profile = {},
@@ -61,7 +71,7 @@ class CatalogueApi {
                  std::function<std::optional<Bytes>(const std::string&)> keyframe_index = {},
                  AvailabilitySource availability = {}, MediaContent media_content = {},
                  MediaConversions* conversions = nullptr)
-        : catalogue_(catalogue), hints_(hints), entropy_(std::move(entropy)),
+        : catalogue_(catalogue), hints_(hints), orders_(orders), entropy_(std::move(entropy)),
           media_content_(std::move(media_content)), conversions_(conversions),
           request_media_profiles_(std::move(request_media_profiles)),
           resolve_media_profile_(std::move(resolve_media_profile)),

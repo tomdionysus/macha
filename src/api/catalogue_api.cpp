@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "api/catalogue_api.hpp"
 #include "api/paging.hpp"
+#include "catalogue/catalogue_search.hpp"
 #include "catalogue/media_information.hpp"
 #include "catalogue/skip_segments.hpp"
 #include "macha_version.hpp"
 #include "media/media_containers.hpp"
 
+#include "codec.hpp"
 #include "crypto.hpp"
 #include "json.hpp"
 #include "log.hpp"
@@ -18,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sstream>
@@ -169,8 +172,9 @@ bool artwork_capability_valid(const ClusterKeys& keys, std::string_view id,
     return provided->size() == expected.size() && constant_time_equal(*provided, expected);
 }
 
+// `urls` null: the artwork without its signed, expiring URLs.
 std::string artwork_json(const std::vector<CatalogueArtwork>& artwork,
-                         const ArtworkUrlContext& urls) {
+                         const ArtworkUrlContext* urls) {
     std::string out = "[";
     for (size_t i = 0; i < artwork.size(); ++i) {
         if (i)
@@ -178,8 +182,10 @@ std::string artwork_json(const std::vector<CatalogueArtwork>& artwork,
         const auto& art = artwork[i];
         const auto id_hex = to_string(art.id);
         out += "{\"role\":" + json_escape(art.role) + ",\"id\":" + json_escape(id_hex) +
-               ",\"mime_type\":" + json_escape(art.mime_type) +
-               ",\"url\":" + json_escape(signed_artwork_url(urls, id_hex)) + "}";
+               ",\"mime_type\":" + json_escape(art.mime_type);
+        if (urls)
+            out += ",\"url\":" + json_escape(signed_artwork_url(*urls, id_hex));
+        out += '}';
     }
     out += ']';
     return out;
@@ -202,10 +208,54 @@ std::string availability_json(const CatalogueItem& item, const ItemAvailabilityT
            ",\"unknown\":" + std::to_string(entry.unknown) + "}";
 }
 
-std::string item_json(const CatalogueItem& item, const CatalogueView& snapshot,
-                      const ArtworkUrlContext& urls, const ItemAvailabilityTable& availability) {
-    std::string out = "{";
-    out += "\"id\":" + json_escape(item.id);
+// An item as another names it.
+std::string item_reference_json(const CatalogueItem& item, bool with_year) {
+    std::string out = "{\"id\":" + json_escape(item.id) +
+                      ",\"kind\":" + json_escape(catalogue_kind_name(item.kind)) +
+                      ",\"title\":" + json_escape(item.title);
+    if (with_year)
+        out += ",\"year\":" + optional_number(item.year);
+    return out + "}";
+}
+
+// The items this one is within, nearest first: a track's album and artist, an
+// episode's season and show.
+constexpr size_t max_ancestors = 4;
+std::string ancestors_json(const CatalogueItem& item, const CatalogueView& snapshot) {
+    std::string out = "[";
+    const auto* at = &item;
+    for (size_t depth = 0; depth < max_ancestors && at->parent_id; ++depth) {
+        at = snapshot.item(*at->parent_id);
+        if (!at)
+            break;
+        if (depth)
+            out += ',';
+        out += item_reference_json(*at, true);
+    }
+    return out + "]";
+}
+
+// A book's authors and then its series, those the catalogue has.
+std::string references_json(const CatalogueItem& item, const CatalogueView& snapshot) {
+    std::string out = "[";
+    const auto add = [&](const std::string& id) {
+        if (const auto* found = snapshot.item(id)) {
+            if (out.size() > 1)
+                out += ',';
+            out += item_reference_json(*found, false);
+        }
+    };
+    for (const auto& id : item.author_ids)
+        add(id);
+    for (const auto& ref : item.series)
+        add(ref.series_id);
+    return out + "]";
+}
+
+// What the stored item says itself, as an object's fields without the braces:
+// the same for as long as the item's shard is.
+std::string stored_fields_json(const CatalogueItem& item, const ArtworkUrlContext* urls) {
+    std::string out = "\"id\":" + json_escape(item.id);
     out += ",\"kind\":" + json_escape(catalogue_kind_name(item.kind));
     out += ",\"title\":" + json_escape(item.title);
     out += ",\"sort_title\":" + json_escape(item.sort_title);
@@ -253,23 +303,34 @@ std::string item_json(const CatalogueItem& item, const CatalogueView& snapshot,
     out += ",\"publisher\":" + optional_text(item.publisher);
     out += ",\"published\":" + optional_text(item.published);
     out += ",\"artwork\":" + artwork_json(item.artwork, urls);
-    out +=
-        ",\"effective_artwork\":" + artwork_json(effective_catalogue_artwork(snapshot, item), urls);
-    out += availability_json(item, availability);
+    out += ",\"added_ns\":" + std::to_string(item.added_ns);
     out += ",\"revision\":" + std::to_string(item.revision);
-    out += ",\"updated_ns\":" + std::to_string(item.updated_ns) + "}";
+    out += ",\"updated_ns\":" + std::to_string(item.updated_ns);
     return out;
 }
 
-// Items [begin, end) of `items`, and the cursor of the page after them.
-std::string items_json(const std::vector<CatalogueItem>& items, const CatalogueView& snapshot,
-                       const ArtworkUrlContext& urls, const ItemAvailabilityTable& availability,
-                       size_t begin, size_t end, const std::optional<std::string>& next_cursor) {
-    std::string out = "{\"items\":[";
+std::string item_json(const CatalogueItem& item, const CatalogueView& snapshot,
+                      const ArtworkUrlContext& urls, const ItemAvailabilityTable& availability) {
+    std::string out = "{" + stored_fields_json(item, &urls);
+    out += ",\"effective_artwork\":" +
+           artwork_json(effective_catalogue_artwork(snapshot, item), &urls);
+    out += availability_json(item, availability);
+    out += ",\"ancestors\":" + ancestors_json(item, snapshot);
+    out += ",\"references\":" + references_json(item, snapshot);
+    return out + "}";
+}
+
+// Items [begin, end) of `items`, how many there are, and the cursor of the page
+// after these.
+std::string items_json(const std::vector<const CatalogueItem*>& items,
+                       const CatalogueView& snapshot, const ArtworkUrlContext& urls,
+                       const ItemAvailabilityTable& availability, size_t begin, size_t end,
+                       const std::optional<std::string>& next_cursor) {
+    std::string out = "{\"total\":" + std::to_string(items.size()) + ",\"items\":[";
     for (size_t i = begin; i < end; ++i) {
         if (i != begin)
             out += ',';
-        out += item_json(items[i], snapshot, urls, availability);
+        out += item_json(*items[i], snapshot, urls, availability);
     }
     out += "],\"next_cursor\":" + (next_cursor ? json_escape(*next_cursor) : std::string("null")) +
            "}";
@@ -575,7 +636,186 @@ std::string url_decode(std::string_view value) {
     return out;
 }
 
+std::optional<CatalogueSort> parse_catalogue_sort(std::string_view name) {
+    static constexpr std::array<std::pair<std::string_view, CatalogueSort>, 7> sorts{
+        {{"title", CatalogueSort::title},
+         {"-title", CatalogueSort::title_descending},
+         {"year", CatalogueSort::year},
+         {"-year", CatalogueSort::year_descending},
+         {"added", CatalogueSort::added},
+         {"-added", CatalogueSort::added_descending},
+         {"number", CatalogueSort::number}}};
+    for (const auto& [text, sort] : sorts)
+        if (text == name)
+            return sort;
+    return {};
+}
+
+// The longest title_prefix or title_from, in bytes, and the most ids one
+// request names.
+constexpr size_t max_title_query_bytes = 256;
+constexpr size_t max_named_items = 100;
+
 } // namespace
+
+std::pair<std::optional<ObjectId>, std::shared_ptr<const CatalogueView>>
+CatalogueApi::view_of_head(const char* route) {
+    auto view = catalogue_.snapshot_view(
+        WorkContext(FrameType::foreground, {}, nullptr, route, local_waits));
+    auto installed = catalogue_.installed();
+    if (!installed.second)
+        installed = {std::nullopt, std::move(view)};
+    return installed;
+}
+
+HttpResponse CatalogueApi::list_shards() {
+    const auto [root, view] = view_of_head("GET /api/v1/catalogue/shards");
+    std::string out = "{\"root\":" + (root ? json_escape(to_string(*root)) : "null");
+    out += ",\"articles\":[";
+    const auto articles = view->article_words();
+    for (size_t i = 0; i < articles.size(); ++i)
+        out += (i ? "," : "") + json_escape(articles[i]);
+    out += "],\"shards\":[";
+    for (size_t slot = 0; slot < catalogue_shard_count; ++slot) {
+        const auto& id = view->shard_ids()[slot];
+        out += (slot ? "," : "") + ("{\"index\":" + std::to_string(slot)) +
+               ",\"id\":" + (id ? json_escape(to_string(*id)) : "null") + "}";
+    }
+    return json(200, out + "]}");
+}
+
+HttpResponse CatalogueApi::shard(std::string_view id) {
+    const auto [root, view] = view_of_head("GET /api/v1/catalogue/shards/{id}");
+    for (size_t slot = 0; slot < catalogue_shard_count; ++slot) {
+        const auto& held = view->shard_ids()[slot];
+        if (!held || !view->shards()[slot] || to_string(*held) != id)
+            continue;
+        std::string out =
+            "{\"index\":" + std::to_string(slot) + ",\"id\":" + json_escape(id) + ",\"items\":[";
+        bool first = true;
+        for (const auto& [_, item] : view->shards()[slot]->items) {
+            out += (first ? "{" : ",{") + stored_fields_json(item, nullptr) + "}";
+            first = false;
+        }
+        auto response = json(200, out + "]}");
+        // The id is the content's own hash, so what it names never changes.
+        response.headers["Cache-Control"] = "private, max-age=31536000, immutable";
+        response.headers["ETag"] = json_escape(id);
+        return response;
+    }
+    return error(404, "stale_shard", "the catalogue has no such shard now; read the list again");
+}
+
+HttpResponse CatalogueApi::list_items(const HttpRequest& request) {
+    // A parameter's text; an empty one counts as absent.
+    const auto parameter = [&](std::string_view name) -> std::optional<std::string> {
+        const auto found = request.query.find(name);
+        if (found == request.query.end() || found->second.empty())
+            return {};
+        return found->second;
+    };
+    const auto answer =
+        [&](const std::optional<ObjectId>& root, const std::shared_ptr<const CatalogueView>& view,
+            const CatalogueListPage& page, const std::optional<std::string>& next_cursor) {
+            const ArtworkUrlContext urls{catalogue_.cluster_keys(), artwork_capability_ttl_};
+            const auto availability = item_availability(view);
+            std::string out = "{\"root\":" + (root ? json_escape(to_string(*root)) : "null") +
+                              ",\"total\":" + std::to_string(page.total) +
+                              ",\"offset\":" + std::to_string(page.offset) + ",\"items\":[";
+            for (size_t i = 0; i < page.items.size(); ++i) {
+                if (i)
+                    out += ',';
+                out += item_json(*page.items[i], *view, urls, *availability);
+            }
+            out += "],\"next_cursor\":" + (next_cursor ? json_escape(*next_cursor) : "null") + "}";
+            return json(200, std::move(out));
+        };
+
+    if (const auto named = request.query_all.find("ids"); named != request.query_all.end()) {
+        if (request.query_all.size() > 1 || request.query.size() > 1)
+            return error(400, "bad_query", "ids takes no other parameter");
+        if (named->second.size() > max_named_items)
+            return error(400, "bad_query", "at most 100 ids");
+        const auto [root, view] = view_of_head("GET /api/v1/catalogue/items");
+        CatalogueListPage page;
+        for (const auto& id : named->second)
+            if (const auto* item = view->item(id))
+                page.items.push_back(item);
+        page.total = page.items.size();
+        return answer(root, view, page, {});
+    }
+
+    std::optional<CatalogueKind> kind;
+    if (const auto type = parameter("type")) {
+        kind = parse_catalogue_kind(*type);
+        if (!kind)
+            return error(400, "bad_type", "unknown catalogue type");
+    }
+    CatalogueListQuery query;
+    if (const auto it = request.query.find("parent"); it != request.query.end())
+        query.parent = it->second;
+    // A book's author or series, named by either: an id is one or the other.
+    const auto author = parameter("author");
+    const auto series = parameter("series");
+    query.refers_to = series ? series : author;
+
+    PageQuery page_query;
+    if (auto bad = read_page_query(request, page_query))
+        return *bad;
+    query.limit = page_query.limit.value_or(std::numeric_limits<size_t>::max());
+    const auto cursor = parameter("cursor");
+    const auto offset = parameter("offset");
+    query.title_prefix = parameter("title_prefix").value_or("");
+    query.title_from = parameter("title_from").value_or("");
+    if (int{cursor.has_value()} + int{offset.has_value()} + int{!query.title_from.empty()} > 1)
+        return error(400, "bad_query", "a page starts at one of cursor, offset and title_from");
+    if (std::max(query.title_prefix.size(), query.title_from.size()) > max_title_query_bytes)
+        return error(400, "bad_query", "title_prefix and title_from are at most 256 bytes");
+    if (offset) {
+        const auto* last = offset->data() + offset->size();
+        const auto [end, ec] = std::from_chars(offset->data(), last, query.offset);
+        if (ec != std::errc{} || end != last)
+            return error(400, "bad_offset", "offset must be a whole number");
+    }
+
+    const auto [root, view] = view_of_head("GET /api/v1/catalogue/items");
+    if (const auto name = parameter("sort")) {
+        const auto sort = parse_catalogue_sort(*name);
+        if (!sort)
+            return error(400, "bad_sort", "unknown sort");
+        if (*sort == CatalogueSort::number && !query.parent && !series)
+            return error(400, "bad_sort", "the number sort needs a parent or series");
+        query.sort = *sort;
+    } else if (!query.title_from.empty()) {
+        query.sort = CatalogueSort::title;
+    } else if (author && !series) {
+        query.sort = CatalogueSort::year;
+    } else if (query.parent || series) {
+        const auto* parent = query.parent ? view->item(*query.parent) : nullptr;
+        query.sort = parent && parent->kind == CatalogueKind::artist ? CatalogueSort::year
+                                                                     : CatalogueSort::number;
+    }
+    if (!query.title_from.empty() && query.sort != CatalogueSort::title &&
+        query.sort != CatalogueSort::title_descending)
+        return error(400, "bad_query", "title_from needs a title sort");
+
+    const auto articles = view->article_words();
+    const auto version = orders_.version(articles);
+    if (cursor) {
+        try {
+            query.after = decode_catalogue_cursor(*cursor, query.sort, version);
+        } catch (const StaleCatalogueCursor& e) {
+            return error(400, "stale_cursor", e.what());
+        } catch (const DecodeError&) {
+            return error(400, "bad_cursor", "cursor is not one this server issued for this sort");
+        }
+    }
+    const auto page = orders_.order(view, kind, articles)->page(query);
+    std::optional<std::string> next;
+    if (page.next)
+        next = encode_catalogue_cursor(*page.next, query.sort, version);
+    return answer(root, view, page, next);
+}
 
 std::shared_ptr<const ItemAvailabilityTable>
 CatalogueApi::item_availability(const std::shared_ptr<const CatalogueView>& snapshot) {
@@ -648,38 +888,14 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
             return json(200, Json(std::move(out)).dump());
         }
 
-        if (request.method == "GET" && request.path == "/api/v1/catalogue/items") {
-            std::optional<CatalogueKind> kind;
-            if (auto it = request.query.find("type");
-                it != request.query.end() && !it->second.empty()) {
-                kind = parse_catalogue_kind(it->second);
-                if (!kind)
-                    return error(400, "bad_type", "unknown catalogue type");
-            }
-            std::optional<std::string_view> parent;
-            if (auto it = request.query.find("parent"); it != request.query.end())
-                parent = it->second;
-            // A book's author or series, named by either: an id is one or the other.
-            std::optional<std::string_view> refers_to;
-            for (const auto key : {"author", "series"})
-                if (auto it = request.query.find(key);
-                    it != request.query.end() && !it->second.empty())
-                    refers_to = it->second;
-            PageQuery page;
-            if (auto bad = read_page_query(request, page))
-                return *bad;
-            auto snapshot = catalogue_.snapshot_view(WorkContext(
-                FrameType::foreground, {}, nullptr, "GET /api/v1/catalogue/items", local_waits));
-            auto items = catalogue_.list(kind, parent, refers_to);
-            std::sort(items.begin(), items.end(),
-                      [](const auto& a, const auto& b) { return a.id < b.id; });
-            const auto range = page_range(
-                items, [](const CatalogueItem& item) -> std::string_view { return item.id; }, page);
-            return json(200, items_json(items, *snapshot,
-                                        {catalogue_.cluster_keys(), artwork_capability_ttl_},
-                                        *item_availability(snapshot), range.begin, range.end,
-                                        range.next_cursor));
-        }
+        if (request.method == "GET" && request.path == "/api/v1/catalogue/items")
+            return list_items(request);
+        constexpr std::string_view shards_path = "/api/v1/catalogue/shards";
+        if (request.method == "GET" && request.path == shards_path)
+            return list_shards();
+        if (request.method == "GET" && request.path.starts_with(shards_path) &&
+            request.path[shards_path.size()] == '/')
+            return shard(std::string_view(request.path).substr(shards_path.size() + 1));
 
         if (request.method == "GET" && request.path == "/api/v1/catalogue/search") {
             auto q = request.query.find("q");
@@ -730,7 +946,7 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
             };
             auto snapshot = catalogue_.snapshot_view(WorkContext(
                 FrameType::foreground, {}, nullptr, "GET /api/v1/catalogue/search", local_waits));
-            const auto found = catalogue_.search(q->second, offset + limit + 1, keep);
+            const auto found = search_catalogue(*snapshot, q->second, keep);
             const auto begin = std::min(offset, found.size());
             const auto end = std::min(begin + limit, found.size());
             std::optional<std::string> next;

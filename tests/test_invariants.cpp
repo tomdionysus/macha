@@ -778,6 +778,48 @@ std::atomic_uint64_t syncfs_calls{0};
 std::atomic<ino_t> syncfs_only_inode{0};
 #endif
 
+// The articles are the built-in ones until an admin sets them; a refused list
+// changes nothing, and an empty one is a setting like any other.
+MACHA_TEST("invariants", test_the_catalogue_articles_are_read_and_set) {
+    CatalogueBench bench("catalogue-articles");
+    auto scanner = bench.scanner();
+    ManageApi manage(bench.node(), bench.metadata(), bench.fs(), bench.catalogue(), bench.hints(),
+                     *scanner);
+    constexpr auto path = "/api/v1/manage/catalogue/articles";
+    const auto words = [](const Json& body) {
+        std::vector<std::string> out;
+        for (const auto& word : body.find("articles")->asArray())
+            out.push_back(word.asString());
+        return out;
+    };
+    const auto get = [&] {
+        const auto response = manage.handle(request_for("GET", path));
+        REQUIRE(response.status == 200);
+        return body_json(response);
+    };
+    const auto built_in = get();
+    CHECK((words(built_in) == std::vector<std::string>{"the", "a", "an"}));
+    CHECK(!built_in.find("set")->asBool());
+
+    const auto put = manage.handle(request_for("PUT", path, R"({"articles":["the","la"]})"));
+    REQUIRE(put.status == 200);
+    CHECK(body_json(put).dump() == get().dump());
+    CHECK((words(get()) == std::vector<std::string>{"the", "la"}));
+    CHECK(get().find("set")->asBool());
+
+    for (const auto* refused :
+         {"{}", R"({"articles":"the"})", R"({"articles":[1]})", R"({"articles":["two words"]})"}) {
+        const auto response = manage.handle(request_for("PUT", path, refused));
+        CHECK(response.status == 400);
+        CHECK(error_code(body_json(response)) == "bad_articles");
+    }
+    CHECK((words(get()) == std::vector<std::string>{"the", "la"}));
+
+    REQUIRE(manage.handle(request_for("PUT", path, R"({"articles":[]})")).status == 200);
+    CHECK(words(get()).empty());
+    CHECK(get().find("set")->asBool());
+}
+
 // ManageApi over provider records: search says which results are already
 // catalogued, artwork options are listed per role, and a choice fetches the
 // full image, replaces the role's artwork and locks the item.
@@ -2553,8 +2595,8 @@ MACHA_TEST("invariants", test_catalogue_keeps_what_the_namespace_holds) {
         item.title = "Edited with others";
         CHECK(catalogue.upsert_many({item}).front().added_ns == added);
         item.title = "Rescanned";
-        catalogue.reconcile_scanner({item}, {}, false,
-                                    metadata_namespace_signature(*fs.local_snapshot_view().snapshot));
+        catalogue.reconcile_scanner(
+            {item}, {}, false, metadata_namespace_signature(*fs.local_snapshot_view().snapshot));
         CHECK(catalogue.get(item.id)->title == "Rescanned");
         CHECK(catalogue.get(item.id)->added_ns == added);
         CHECK(catalogue.erase(item.id));

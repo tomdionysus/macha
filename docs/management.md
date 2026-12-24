@@ -91,6 +91,15 @@ A manual item may bind a file anywhere in MachaDFS. A complete catalogue scan un
 
 Artwork for manually created metadata uses the ordinary catalogue artwork endpoint. It remains DATA and follows normal placement, replication, repair and GC.
 
+## Catalogue articles
+
+Titles are sorted, and found, without their leading article. The words are one setting for the whole cluster, stored with the catalogue.
+
+- `GET /api/v1/manage/catalogue/articles` answers `{"articles": ["the", "a", "an"], "set": false}`; `set` is false while they are the built-in ones.
+- `PUT /api/v1/manage/catalogue/articles` with `{"articles": ["the", "la", "l'"]}` replaces them and answers the same. An empty list sorts titles as written. An article ending in an apostrophe needs no space after it. At most 64 words of at most 32 bytes each: otherwise `400 bad_articles`.
+
+Changing them reorders every list, so cursors made before are refused with `400 stale_cursor`.
+
 ## MachaDFS namespace
 
 `GET /api/v1/manage/filesystem?path=/...` lists the MachaDFS directory exactly as represented by namespace metadata. Catalogue bindings are optional annotations and never gate browsing.

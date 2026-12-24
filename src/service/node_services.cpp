@@ -69,7 +69,7 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
                             : nullptr),
 #endif
       catalogue_api_(
-          catalogue_, catalogue_hints_, random_bytes,
+          catalogue_, catalogue_hints_, catalogue_orders_, random_bytes,
           [this](const std::vector<std::string>& media_ids) {
               return scanner_.request_media_profiles(media_ids);
           },
