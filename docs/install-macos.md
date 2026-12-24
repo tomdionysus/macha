@@ -37,7 +37,7 @@ runtime dependencies:
 
 ```bash
 brew update
-brew install cmake pkgconf openssl@3 curl yaml-cpp \
+brew install cmake pkgconf openssl@3 curl yaml-cpp icu4c \
   boost ffmpeg@7 libtorrent-rasterbar
 brew install --cask macfuse
 ```

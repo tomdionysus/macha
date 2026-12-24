@@ -310,6 +310,17 @@ MACHA_FAST_TEST("hydration_catalogue", test_catalogue_three_way_merge) {
     conflicting_right.items.at("movie:a").title = "Right";
     CHECK(!merge_catalogue_snapshots(base, conflicting_left, conflicting_right).has_value());
 
+    // An edit read back from an older shard may carry a later time added.
+    auto dated_base = base;
+    dated_base.items.at("movie:a").added_ns = 100;
+    auto edited = dated_base;
+    edited.items.at("movie:a").title = "Edited";
+    edited.items.at("movie:a").added_ns = 200;
+    const auto dated = merge_catalogue_snapshots(dated_base, edited, dated_base);
+    REQUIRE(dated.has_value());
+    CHECK(dated->items.at("movie:a").title == "Edited");
+    CHECK(dated->items.at("movie:a").added_ns == 100);
+
     CatalogueSnapshot structural_base;
     CatalogueItem parent;
     parent.id = "show:p";
@@ -5734,6 +5745,8 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_indexes_round_trip_and_older_s
     item.kind = CatalogueKind::movie;
     item.title = "Index";
     item.revision = 1;
+    item.updated_ns = 2000;
+    item.added_ns = 1000;
     snapshot.items.emplace(item.id, item);
     const std::string media_id = "macha:" + std::string(64, 'b');
     const ObjectId index = object_id(Bytes{1, 2, 3});
@@ -5741,9 +5754,10 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_indexes_round_trip_and_older_s
     const auto roundtrip = decode_catalogue(encode_catalogue(snapshot));
     REQUIRE(roundtrip.media_indexes.contains(media_id));
     CHECK(roundtrip.media_indexes.at(media_id) == index);
+    CHECK(roundtrip.items.at(item.id) == item);
 
-    // Shards written before media indexes (MCAT0021) and before a book's
-    // fields (MCAT0022) are data already on disk and must still read. Their
+    // Shards written before media indexes (MCAT0021), before a book's fields
+    // (MCAT0022) and before the time added (MCAT0023) are data already on disk and must still read. Their
     // item layout is written here as it was.
     const auto older_item = [&](Writer& w) {
         w.string(item.id);
@@ -5785,6 +5799,21 @@ MACHA_FAST_TEST("hydration_catalogue", test_media_indexes_round_trip_and_older_s
         CHECK(read_back.items.at(item.id).author_ids.empty());
         CHECK(read_back.items.at(item.id).series.empty());
         CHECK(read_back.media_indexes.at(media_id) == index);
+    }
+    {
+        Writer w;
+        w.raw(std::array<uint8_t, 8>{'M', 'C', 'A', 'T', '0', '0', '2', '3'});
+        w.u32(1);
+        older_item(w);
+        w.u32(0); // authors
+        w.u32(0); // series
+        for (int i = 0; i < 3; ++i)
+            w.u8(0); // language, publisher, date absent
+        w.u32(0);    // profiles
+        w.u32(0);    // indexes
+        const auto read_back = decode_catalogue(w.take());
+        REQUIRE(read_back.items.contains(item.id));
+        CHECK(read_back.items.at(item.id).added_ns == item.updated_ns);
     }
 }
 

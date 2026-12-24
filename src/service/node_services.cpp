@@ -46,7 +46,7 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
                 steady_time_source()),
       availability_(context_, store_node_.ledger(),
                     node_.config().state_path / "availability" / "last-survey.bin"),
-      catalogue_(node_, metadata_server_, context_, metadata_),
+      catalogue_(node_, metadata_server_, context_, metadata_), catalogue_orders_(title_collator_),
       catalogue_installer_(catalogue_, resources_.events),
       filesystem_(node_.config(), node_.node_id(), node_.membership(), local_, metadata_server_,
                   context_, store_node_.references(), metadata_, resources_.memory, &playback_),
@@ -187,7 +187,8 @@ std::map<std::string, uint64_t> NodeServices::observation_gauges() {
         gauges["memory_in_flight_bytes"] = memory.used_bytes;
         gauges["memory_metadata_cache_bytes"] = metadata.materialization_cache_bytes;
         gauges["memory_ledger_caches_bytes"] = config.ledger_cache;
-        gauges["memory_catalogue_bytes"] = catalogue_.resident_bytes();
+        gauges["memory_catalogue_bytes"] =
+            catalogue_.resident_bytes() + catalogue_orders_.resident_bytes();
     }
     gauges["viewer_idle_ms"] = idle_ms(context_.activity().idle_for(WorkClass::foreground));
     gauges["loader_idle_ms"] = idle_ms(context_.activity().idle_for(WorkClass::loader));

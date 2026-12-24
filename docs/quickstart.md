@@ -9,7 +9,7 @@ Install CMake, a C++20 compiler, OpenSSL, curl, zlib, yaml-cpp, Boost 1.83+, FUS
 ```bash
 # Debian 13+ / Ubuntu 24.04+ (on Ubuntu, enable universe first)
 sudo apt update && sudo apt install build-essential cmake pkg-config \
-  libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
+  libssl-dev libcurl4-openssl-dev libyaml-cpp-dev libicu-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
   libswscale-dev libswresample-dev \

@@ -19,10 +19,11 @@
 namespace macha {
 namespace {
 constexpr std::array<uint8_t, 8> legacy_magic{'M', 'C', 'A', 'T', '0', '0', '1', '8'};
-// 0023 adds a book's authors, series, language, publisher and date to each
-// item; 0022 added media indexes after the profiles. Older shards are still
-// read; every write is 0023.
-constexpr std::array<uint8_t, 8> magic{'M', 'C', 'A', 'T', '0', '0', '2', '3'};
+// 0024 adds the time each item was added; 0023 added a book's authors, series,
+// language, publisher and date to each item; 0022 media indexes after the
+// profiles. Older shards are still read; every write is 0024.
+constexpr std::array<uint8_t, 8> magic{'M', 'C', 'A', 'T', '0', '0', '2', '4'};
+constexpr std::array<uint8_t, 8> magic_0023{'M', 'C', 'A', 'T', '0', '0', '2', '3'};
 constexpr std::array<uint8_t, 8> magic_0022{'M', 'C', 'A', 'T', '0', '0', '2', '2'};
 constexpr std::array<uint8_t, 8> magic_0021{'M', 'C', 'A', 'T', '0', '0', '2', '1'};
 constexpr std::array<uint8_t, 8> manifest_magic{'M', 'C', 'R', 'O', 'O', 'T', '1', '8'};
@@ -607,6 +608,7 @@ Bytes encode_catalogue(const CatalogueSnapshot& snapshot) {
         optional_string(w, item.language);
         optional_string(w, item.publisher);
         optional_string(w, item.published);
+        w.i64(item.added_ns);
     }
     w.u32(snapshot.media_profiles.size());
     for (const auto& [media_id, profile] : snapshot.media_profiles) {
@@ -631,8 +633,9 @@ CatalogueSnapshot decode_catalogue(std::span<const uint8_t> data) {
     const bool legacy = std::equal(m.begin(), m.end(), legacy_magic.begin());
     const bool v0021 = std::equal(m.begin(), m.end(), magic_0021.begin());
     const bool v0022 = std::equal(m.begin(), m.end(), magic_0022.begin());
+    const bool v0023 = std::equal(m.begin(), m.end(), magic_0023.begin());
     const bool current = std::equal(m.begin(), m.end(), magic.begin());
-    if (!legacy && !v0021 && !v0022 && !current)
+    if (!legacy && !v0021 && !v0022 && !v0023 && !current)
         throw DecodeError("bad catalogue snapshot");
     auto count = r.u32();
     if (count > 1000000)
@@ -678,7 +681,7 @@ CatalogueSnapshot decode_catalogue(std::span<const uint8_t> data) {
         }
         item.revision = r.u64();
         item.updated_ns = r.i64();
-        if (current) {
+        if (current || v0023) {
             item.author_ids = string_vector(r, 100000);
             const auto series_count = r.u32();
             if (series_count > 100000)
@@ -694,6 +697,8 @@ CatalogueSnapshot decode_catalogue(std::span<const uint8_t> data) {
             item.publisher = optional_string(r);
             item.published = optional_string(r);
         }
+        // An item stored without the time it was added takes its last change.
+        item.added_ns = current ? r.i64() : item.updated_ns;
         if (item.id.empty() || !item.revision || !snapshot.items.emplace(item.id, item).second)
             throw DecodeError("invalid or duplicate catalogue item");
     }
@@ -752,6 +757,8 @@ std::optional<CatalogueSnapshot> merge_catalogue_snapshots(const CatalogueSnapsh
             selected = r;
         else
             return {};
+        if (selected && b)
+            selected->added_ns = std::min(selected->added_ns, b->added_ns);
         if (selected)
             merged.items.emplace(id, std::move(*selected));
     }
@@ -1991,12 +1998,15 @@ CatalogueItem CatalogueManager::upsert(CatalogueItem item,
         if (expected_revision && existing->revision != *expected_revision)
             revision_changed(item.id, *expected_revision, existing->revision);
         item.revision = existing->revision + 1;
+        item.updated_ns = wall_time_ns();
+        item.added_ns = existing->added_ns;
     } else {
         if (expected_revision)
             throw CatalogueConflict("catalogue item does not exist");
         item.revision = 1;
+        item.updated_ns = wall_time_ns();
+        item.added_ns = item.updated_ns;
     }
-    item.updated_ns = wall_time_ns();
     current.put(item);
     commit(expected_root, std::move(current), std::nullopt, frame);
     return item;
@@ -2016,6 +2026,7 @@ std::vector<CatalogueItem> CatalogueManager::upsert_many(std::vector<CatalogueIt
         const auto* existing = current.item(item.id);
         item.revision = existing ? existing->revision + 1 : 1;
         item.updated_ns = updated_ns;
+        item.added_ns = existing ? existing->added_ns : updated_ns;
         current.put(item);
     }
     commit(expected_root, std::move(current));
@@ -2341,13 +2352,16 @@ void CatalogueManager::reconcile_scanner(
                                  item.media_ids.end());
             item.revision = existing->revision;
             item.updated_ns = existing->updated_ns;
+            item.added_ns = existing->added_ns;
             if (same_content(item, *existing))
                 continue;
             item.revision = existing->revision + 1;
+            item.updated_ns = wall_time_ns();
         } else {
             item.revision = 1;
+            item.updated_ns = wall_time_ns();
+            item.added_ns = item.updated_ns;
         }
-        item.updated_ns = wall_time_ns();
         current.put(std::move(item));
         changed = true;
     }

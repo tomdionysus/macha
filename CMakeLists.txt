@@ -218,8 +218,20 @@ if(APPLE)
             message(STATUS "Using Homebrew libtorrent from ${MACHA_LIBTORRENT_PREFIX}")
         endif()
 
+        execute_process(
+            COMMAND ${MACHA_BREW_EXECUTABLE} --prefix icu4c
+            RESULT_VARIABLE MACHA_BREW_ICU_RESULT
+            OUTPUT_VARIABLE MACHA_ICU_PREFIX
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(MACHA_BREW_ICU_RESULT EQUAL 0)
+            list(PREPEND CMAKE_PREFIX_PATH "${MACHA_ICU_PREFIX}")
+        endif()
     endif()
 endif()
+
+# Collation for the catalogue's lists.
+find_package(ICU REQUIRED COMPONENTS i18n uc)
 
 # The in-process media engine uses public APIs present in FFmpeg 6 and later.
 pkg_check_modules(LIBAV QUIET IMPORTED_TARGET
@@ -350,6 +362,7 @@ set(MACHA_CORE_SOURCES
     src/catalogue/catalogue.cpp
     src/catalogue/catalogue_hints.cpp
     src/catalogue/catalogue_installer.cpp
+    src/catalogue/catalogue_order.cpp
     src/catalogue/cluster_unmatched.cpp
     src/catalogue/media_catalogue.cpp
     src/catalogue/skip_segments.cpp
@@ -390,7 +403,8 @@ target_include_directories(macha_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(macha_core PUBLIC
-    dannan::dannan dagda::dagda OpenSSL::Crypto Threads::Threads ${MACHA_CURL_TARGET} ZLIB::ZLIB ${CMAKE_DL_LIBS})
+    dannan::dannan dagda::dagda OpenSSL::Crypto Threads::Threads ${MACHA_CURL_TARGET} ZLIB::ZLIB
+    ICU::i18n ICU::uc ${CMAKE_DL_LIBS})
 if(APPLE)
     find_library(MACHA_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
     target_link_libraries(macha_core PUBLIC ${MACHA_COREFOUNDATION_FRAMEWORK})
@@ -628,6 +642,7 @@ if(MACHA_BUILD_TESTS)
         tests/test_availability.cpp
         tests/test_work_class.cpp
         tests/test_catalogue_maintenance.cpp
+        tests/test_catalogue_order.cpp
         tests/test_namespace_entries.cpp
         tests/test_root_parts.cpp
         tests/test_service_root.cpp

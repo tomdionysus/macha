@@ -85,6 +85,8 @@ struct CatalogueItem {
     std::optional<std::string> published;
     uint64_t revision{1};
     int64_t updated_ns{};
+    // When the item was first written; no later change moves it.
+    int64_t added_ns{};
     auto operator<=>(const CatalogueItem&) const = default;
     // Whether this item refers to `id` as an author or a series.
     bool refers_to(std::string_view id) const noexcept;

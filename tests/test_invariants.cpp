@@ -2538,6 +2538,29 @@ MACHA_TEST("invariants", test_catalogue_keeps_what_the_namespace_holds) {
     }
 
     {
+        // The time an item was added is the manager's: no caller sets it, and
+        // neither an edit nor a rescan moves it.
+        CatalogueItem item;
+        item.id = "test:movie:added";
+        item.kind = CatalogueKind::movie;
+        item.title = "Added once";
+        item.added_ns = 1;
+        const auto added = catalogue.upsert(item).added_ns;
+        CHECK(added > 1);
+        CHECK(catalogue.get(item.id)->added_ns == added);
+        item.title = "Edited";
+        CHECK(catalogue.upsert(item).added_ns == added);
+        item.title = "Edited with others";
+        CHECK(catalogue.upsert_many({item}).front().added_ns == added);
+        item.title = "Rescanned";
+        catalogue.reconcile_scanner({item}, {}, false,
+                                    metadata_namespace_signature(*fs.local_snapshot_view().snapshot));
+        CHECK(catalogue.get(item.id)->title == "Rescanned");
+        CHECK(catalogue.get(item.id)->added_ns == added);
+        CHECK(catalogue.erase(item.id));
+    }
+
+    {
         // A scan of an older namespace generation cannot prune a binding
         // made since: the file was replaced after the scan was taken.
         write_file(fs, "/media.bin", pattern(4096, 31));

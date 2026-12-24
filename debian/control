@@ -9,6 +9,7 @@ Build-Depends:
  libssl-dev,
  libcurl4-openssl-dev,
  libyaml-cpp-dev,
+ libicu-dev,
  zlib1g-dev,
  libboost-dev,
  libfuse3-dev,

@@ -8,6 +8,7 @@
 #include "catalogue/catalogue.hpp"
 #include "catalogue/catalogue_hints.hpp"
 #include "catalogue/catalogue_installer.hpp"
+#include "catalogue/catalogue_order.hpp"
 #include "metadata/metadata_server.hpp"
 #if MACHA_HAVE_BOOKS
 #include "catalogue/book_conversion.hpp"
@@ -186,6 +187,8 @@ class NodeServices {
     MetadataManager metadata_;
     AvailabilityService availability_;
     CatalogueManager catalogue_;
+    TitleCollator title_collator_;
+    CatalogueOrders catalogue_orders_;
     CatalogueInstaller catalogue_installer_;
     FileSystem filesystem_;
     CatalogueHintQueue catalogue_hints_;

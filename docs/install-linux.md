@@ -46,7 +46,7 @@ mismatched Boost headers can crash at runtime.
 ```bash
 sudo apt update
 sudo apt install build-essential cmake pkg-config \
-  libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
+  libssl-dev libcurl4-openssl-dev libyaml-cpp-dev libicu-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
   libswscale-dev libswresample-dev \
@@ -65,7 +65,7 @@ Enable `universe` if it is not already enabled, then install:
 sudo add-apt-repository universe
 sudo apt update
 sudo apt install build-essential cmake pkg-config \
-  libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
+  libssl-dev libcurl4-openssl-dev libyaml-cpp-dev libicu-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
   libswscale-dev libswresample-dev \
