@@ -59,6 +59,18 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   64 MiB. A segment stays for the playlist's length and its own after it leaves the playlist (RFC 8216, 6.2.2).
 - `LiveSession` (written 2026-12-24) is one channel being watched: one connection for all its viewers, made again when it is
   lost, and closed when nobody has asked for anything for 30 s. `LiveIngest` is its port to what reads the stream.
+- **The window's memory (design, 2026-12-24; not written).** `LiveWindow` takes the node's `RetainedMemoryLedger&`.
+  - Each segment and each init segment holds its own lease (foreground, owner `playback_segment`), kept with the bytes, so a
+    segment a viewer is still being sent stays charged after it leaves the window.
+  - `publish` asks with `try_acquire`, which never waits. Refused, the window drops its oldest segments and asks again, down
+    to three targets, with one WARN when it starts to shrink and one line when it is back to its length.
+  - At three targets the segment is taken all the same, through `restore`, which is never refused: the bytes are already on
+    the heap, so the ledger must say so. That overcommit holds back other admissions until it drains, so a channel nobody
+    watches yet is not started while the ledger is full: the owner of the sessions answers "try later".
+  - No shed callback: Dannan calls one only for a higher class, and above foreground there is only control, which has its own reserve.
+  - Not covered: the segment the ingest is still assembling (at most 64 MiB, one per channel). To settle with the owner.
+  - Tests, red first: the charge equals `held_bytes()`; a full ledger shortens the window to three targets and no further; a
+    segment held by a reader stays charged; the window grows back; nothing is charged once it is gone.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.

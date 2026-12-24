@@ -39,7 +39,7 @@ are finished and in `COMPLETED.md`. Next, in order:
        plain HTTP. It needs a check of its own.
      - Streams not chosen are discarded. Sound that fMP4 copy does not carry (MP2, common on broadcast) is left out with a
        warning until there is an audio transcode; a picture it does not carry, or nothing usable, is `unusable`.
-     - Then the window's bytes on the node's retained-memory ledger (owner `playback_segment`), and the owner that keeps one
+     - Then the window's bytes on the node's retained-memory ledger (designed in the plan file, not written), and the owner that keeps one
        session for each channel being watched.
    - Then recording, pause over the recording, and the API, as the plan file has them. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
