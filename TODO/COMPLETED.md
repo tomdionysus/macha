@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: the source that runs a plugin
+
+On `feature/stack-config`: the `LiveSource` and `PluginProcess` ports, `LivePluginSource` (restarts, requests, protocol; 12
+cases with a fake process and stepped time) and `PosixPluginProcess` (the child process; 6 cases with real children). Release
+build on build-2, no warnings, 18 of 18. Five deliberate faults (the bound on an unended line, the rest after the restart
+budget, the once-a-run log, inherited descriptors, ending the whole group) each failed only the case that covers it. Not
+wired into the node. The whole suite was not run on it, and no sanitizer.
+
 ## 2026-12-24 -- Live inputs, first parts; the JSON nesting limit; a limit beside ids
 
 On `feature/stack-config`, pushed to both remotes. `773462c9`: the live plugin protocol (12 cases) and the channel directory

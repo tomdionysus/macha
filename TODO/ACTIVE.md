@@ -14,11 +14,11 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `LiveSource` port with its fake, then the adapter that runs a plugin as a child process (`RetryPolicy` for its
-   restarts). It feeds `LiveChannels`; what that refuses to keep (over a source's byte budget) is logged by the adapter.
-2. The `macha-live-http` plugin, the channel session, live playlist, recording and API, as the plan file has them.
+1. The plugin's sandbox: the child can still read the store. Shut it out in `PosixPluginProcess` before a plugin ships.
+2. The `macha-live-http` plugin, the channel session (with a fake `LiveSource`), live playlist, recording and API, as the
+   plan file has them. Nothing wires `LivePluginSource` into the node yet; its configuration comes with the API.
 
-Its first two parts, the plugin protocol and the channel directory, are finished and in `COMPLETED.md`. Core will run its
+The plugin protocol, the channel directory and the source that runs a plugin are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**

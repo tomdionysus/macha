@@ -368,7 +368,9 @@ set(MACHA_CORE_SOURCES
     src/catalogue/media_catalogue.cpp
     src/catalogue/skip_segments.cpp
     src/live/live_channels.cpp
+    src/live/live_plugin_source.cpp
     src/live/live_protocol.cpp
+    src/live/posix_plugin_process.cpp
     src/acquisition/cluster_jobs.cpp
     src/acquisition/ingest.cpp
     src/torrent/torrent_coordinator.cpp
@@ -648,7 +650,9 @@ if(MACHA_BUILD_TESTS)
         tests/test_catalogue_order.cpp
         tests/test_catalogue_search.cpp
         tests/test_live_channels.cpp
+        tests/test_live_plugin_source.cpp
         tests/test_live_protocol.cpp
+        tests/test_posix_plugin_process.cpp
         tests/test_namespace_entries.cpp
         tests/test_root_parts.cpp
         tests/test_service_root.cpp

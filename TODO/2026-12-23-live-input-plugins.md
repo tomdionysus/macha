@@ -29,6 +29,15 @@ and stopped by Macha, speaking a small versioned protocol (JSON lines over a Uni
 a URL). A crashing or hanging plugin costs only its own channels; it can be written in any language; it runs in its
 own systemd sandbox with no access to the store.
 
+As built (2026-12-24): one Unix socket is the plugin's standard input and output, and the last 400 bytes of its standard
+error go to the log when it ends. It gets the environment it is given and no other descriptor of Macha's, in its own process
+group at nice 10. Silent for 10 s after its start, a line over 8 MiB, a broken message or input it does not read ends it; it
+is started again after a backoff, and one that uses up its budget rests 10 minutes and is tried again, never given up.
+An open not answered in 15 s is unavailable.
+
+**Still open: the sandbox.** The child runs as Macha's own user inside Macha's unit, so it could read the store. It must be
+shut out before a plugin ships (Landlock in the child needs no privilege; a unit of its own needs one).
+
 ## Inside Macha (IoC)
 
 - Port `LiveSource` (catalogue, graphics feed, open stream), one adapter that runs an out-of-process plugin, and a
