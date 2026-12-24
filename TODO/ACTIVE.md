@@ -575,6 +575,11 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-24, Macha: a plugin's sandbox is a systemd unit, one instance a connection.** `macha-live.socket` with
+  `Accept=yes`, not a plain child of Macha. Reason: a child has Macha's user, its credentials directory and
+  `CAP_LINUX_IMMUTABLE`; the four live kernels are built without Landlock; and Macha needs no new privilege to connect.
+- **2026-12-24, Macha: a failing plugin is never given up.** After its restart budget it rests for the policy's window
+  (10 minutes) and is tried again. Reason: no event says that a plugin has mended, and one start in 10 minutes costs little.
 - **2026-12-24, Macha: the live plugin protocol, version 1.** JSON lines: a plugin says `hello`, `channels`, `guide`, `graphics`,
   `stream`, `refused`; Macha says `hello`, `open`, `close`. Each list replaces the one before it, everything is bounded, and one bad
   line ends the plugin. The channel directory keeps a source's guides and graphics within a byte budget, since the message bounds alone
