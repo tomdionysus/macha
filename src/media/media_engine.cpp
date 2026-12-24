@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "media/media_engine.hpp"
+#include "media/libav_support.hpp"
 #include "media/media_containers.hpp"
 #include "media/subtitle_text.hpp"
 
@@ -55,41 +56,13 @@ struct AvFrameDeleter {
         av_frame_free(&value);
     }
 };
-struct AvPacketDeleter {
-    void operator()(AVPacket* value) const noexcept {
-        av_packet_free(&value);
-    }
-};
-struct AvOutputContextDeleter {
-    void operator()(AVFormatContext* value) const noexcept {
-        if (value)
-            avformat_free_context(value);
-    }
-};
 struct AvCodecContextDeleter {
     void operator()(AVCodecContext* value) const noexcept {
         avcodec_free_context(&value);
     }
 };
 using AvFrameOwner = std::unique_ptr<AVFrame, AvFrameDeleter>;
-using AvPacketOwner = std::unique_ptr<AVPacket, AvPacketDeleter>;
-using AvOutputContextOwner = std::unique_ptr<AVFormatContext, AvOutputContextDeleter>;
 using AvCodecContextOwner = std::unique_ptr<AVCodecContext, AvCodecContextDeleter>;
-
-class AvDictionaryOwner {
-    AVDictionary* value_{};
-
-  public:
-    ~AvDictionaryOwner() {
-        av_dict_free(&value_);
-    }
-    AVDictionary** put() noexcept {
-        return &value_;
-    }
-    AvDictionaryOwner(const AvDictionaryOwner&) = delete;
-    AvDictionaryOwner& operator=(const AvDictionaryOwner&) = delete;
-    AvDictionaryOwner() = default;
-};
 
 class AvChannelLayoutOwner {
     AVChannelLayout value_{};
@@ -113,13 +86,6 @@ AvFrameOwner make_av_frame() {
     return value;
 }
 
-AvPacketOwner make_av_packet() {
-    AvPacketOwner value(av_packet_alloc());
-    if (!value)
-        throw std::bad_alloc();
-    return value;
-}
-
 class AvSubtitleOwner {
     AVSubtitle* value_{};
 
@@ -131,17 +97,6 @@ class AvSubtitleOwner {
     AvSubtitleOwner(const AvSubtitleOwner&) = delete;
     AvSubtitleOwner& operator=(const AvSubtitleOwner&) = delete;
 };
-
-std::string av_error(int code) {
-    std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
-    av_strerror(code, text.data(), text.size());
-    return text.data();
-}
-
-void av_require(int rc, std::string_view operation) {
-    if (rc < 0)
-        throw std::runtime_error(std::string(operation) + ": " + av_error(rc));
-}
 
 uint32_t be32(const uint8_t* p) {
     return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |

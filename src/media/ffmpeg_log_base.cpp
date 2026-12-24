@@ -35,4 +35,17 @@ FfmpegLogLevel parse_ffmpeg_log_level(std::string_view value) {
         " (expected QUIET, PANIC, FATAL, ERROR, WARN, INFO, VERBOSE, DEBUG or TRACE)");
 }
 
+std::string without_addresses(std::string_view text) {
+    static constexpr std::string_view mark{"://"};
+    std::string out;
+    for (;;) {
+        const auto at = text.find(mark);
+        if (at == std::string_view::npos)
+            return out.append(text);
+        out.append(text.substr(0, at + mark.size())).append("...");
+        text.remove_prefix(at + mark.size());
+        text.remove_prefix(std::min(text.find_first_of(" \t\r\n'\"<>"), text.size()));
+    }
+}
+
 } // namespace macha

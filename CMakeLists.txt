@@ -518,6 +518,7 @@ if(MACHA_BUILD_SERVER)
     add_executable(macha
         src/service/main.cpp
         src/config.cpp
+        src/live/libav_ingest.cpp
         src/media/ffmpeg_log.cpp
         src/media/media_engine.cpp
         src/media/media_metadata_ffmpeg.cpp
@@ -791,9 +792,11 @@ if(MACHA_BUILD_TESTS)
             tests/main.cpp
             tests/test_framework.cpp
             tests/test_runtime_dependencies.cpp
+            tests/test_libav_ingest.cpp
             tests/test_transcode_timeline.cpp
             tests/test_lifecycle_record.cpp
             src/config.cpp
+            src/live/libav_ingest.cpp
             src/media/ffmpeg_log.cpp
             src/media/media_engine.cpp
             src/media/media_metadata_ffmpeg.cpp)

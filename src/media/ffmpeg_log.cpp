@@ -77,7 +77,7 @@ void ffmpeg_log_callback(void* avcl, int level, const char* fmt, va_list vl) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
         if (!line.empty())
-            Log::emit(to_macha_level(level), "ffmpeg: " + line);
+            Log::emit(to_macha_level(level), "ffmpeg: " + without_addresses(line));
         if (newline == std::string::npos)
             break;
         offset = newline + 1;
