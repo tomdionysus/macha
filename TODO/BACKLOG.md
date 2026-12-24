@@ -327,7 +327,9 @@ run; 1, 2, 5, 8 and 9 were checked twice. The coordinator puts them in order wit
 
 1. A node that is no longer an owner keeps its copy while a claim retains it, and Macha claims published extents on their
    holders (`node_services.cpp`, `retain_data_here`, `retain_on_peers`), so full nodes do not empty when one joins. Needs Dagda.
-   To confirm for Dagda 0.6.1, and by a test: none found covers it.
+   Confirmed by Dagda (2026-12-24, read from its code) for 0.8.x, develop and 0.9.0: a node holding a DATA claim keeps its copy while
+   the object lives, and there is no call to release one. Dagda proposes that claims follow placement, in its 0.10.0, which
+   waits for the maintainer; Macha changes nothing meanwhile and `retain_data_here` stays right.
 2. Ingest jobs and staging belong to one node (`ingest/jobs.json`) and are lost with it. Replicated state and a lease.
 3. The FUSE spool: what is not yet published is lost with the node. When it is acknowledged is not traced.
 4. The namespace tree is whole on every node and grows with files: the smallest metadata limit caps the cluster. Needs Dagda.
