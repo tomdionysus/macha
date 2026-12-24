@@ -80,6 +80,11 @@ said so to the maintainer; the generic `hls-url` plugin and the plugin protocol 
 
 One plugin program, `macha-live-http`, configured per source; nothing in it names a site. Its configuration comes in Macha's
 `hello`, as `config`, since the sandbox leaves it no file to read.
+- **Configuration, as written:** `name`; `channels` with `url`, `headers`, `refresh_seconds` (3600); `guide` with the same
+  (21600; without a `url` the one the list names is read); `streams.headers`, which win over the list's own. Each section's
+  headers go only with its own requests, so the list's cookie is not sent to the guide's or a stream's server.
+- **Refreshing, as written:** only what changed is said. A failed read keeps what is held and is tried after 60 s, doubling up to
+  the interval. The guide is read for 8 days and read whole once a day even when unchanged, or its later days would stay missing.
 - **Channels:** an M3U/M3U8 channel list by URL (`#EXTINF` with `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`), or
   a JSON document by URL with a field mapping (JSON Pointer per field), or an HTML page with a CSS-selector mapping.
   Refreshed on an interval with ETag/If-Modified-Since; the last good list is kept.

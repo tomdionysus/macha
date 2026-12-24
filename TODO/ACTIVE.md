@@ -14,10 +14,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `macha-live-http` plugin. The configured `hello`, the M3U channel list reader, the XMLTV guide reader and the streaming
-   fetch are finished (library `macha_live_http`). Next: the source itself (its configuration, refreshing on an interval, the
-   last good copy, the lines it says), then the program, and the install of its units and the runner (CMake and
-   `debian/macha.install`). The JSON and HTML mappings and the graphics come after a first working plugin.
+1. The `macha-live-http` plugin. The configured `hello`, the M3U and XMLTV readers and the streaming fetch are finished
+   (library `macha_live_http`).
+   - **Written, neither built nor run yet, not committed (2026-12-24):** the source (`src/live/http_source.*`,
+     `tests/test_http_source.cpp`, 10 cases), its program (`tools/live_http.cpp`, target `macha-live-http`), and the test server
+     moved to `tests/one_answer_server.hpp`. Next: build on build-2 (1 core; a wait is in the queue), run `live_`, then one red
+     run with faults in the source, then commit.
+   - Then the install, in CMake beside `macha.service` and in `debian/macha.install`: both unit templates filled in for `http`,
+     `macha-live-runner` and `macha-live-http` in one directory of their own (`MACHA_LIVE_DIR`). The socket is not enabled until
+     the node uses it. `docs/` gets the source's configuration then.
+   - The JSON and HTML mappings and the graphics come after a first working plugin.
 2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
    `LivePluginSource` into the node yet; its configuration comes with the API.
 
