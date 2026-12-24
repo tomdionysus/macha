@@ -20,11 +20,14 @@ are finished and in `COMPLETED.md`. Next, in order:
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
-   - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, not yet compiled or run**, and not
-     committed. With it: `src/media/libav_support.hpp` (libav owners and errors, moved out of `media_engine.cpp`),
+   - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, compiles, not yet green**, and not
+     committed. First run (2026-12-24, build-2): 6 of 13 passed; the transcode (7) and log (1) cases still pass. The other
+     seven failed alike: AAC from MPEG-TS has ADTS headers, and the MP4 muxer does not take them off with `delay_moov`. Mended
+     in the ingest with an explicit `aac_adtstoasc` filter, not yet run. With it: `src/media/libav_support.hpp` (libav owners and errors, moved out of `media_engine.cpp`),
      `without_addresses` in the ffmpeg log bridge, `tests/synthesized_media.hpp` (moved out of `test_transcode_timeline.cpp`,
-     which must still pass) and `tests/test_libav_ingest.cpp`. Next: build `macha` and `macha-tests-runtime` on build-2, the
-     `libav_ingest`, transcode and log cases green; then faulty copies once, red; restore; commit. How it works:
+     which must still pass) and `tests/test_libav_ingest.cpp`. Next: `build/scratch/ingest-all.sh` on build-2 (green, faulty copies red, restored), then commit.
+     The same script tries a film from MPEG-TS with AAC through `media_engine.cpp`, which copies with `delay_moov` and no filter:
+     **suspected to fail alike, not proven**. If it does, tell the maintainer before mending it. How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
      - Cuts on the reference stream (video, else audio): at a keyframe from half the target on, and before any packet that would
