@@ -51,8 +51,9 @@ Config node_config(std::string_view node, const std::filesystem::path& root) {
     auto config = load_yaml_config(path);
     for (const auto& backend : config.storage_backends)
         std::filesystem::create_directories(backend.path);
-    // A deployed node's key custody, made as the operator makes it.
+    // A deployed node's key custody and first accounts, made as the operator makes them.
     give_custody(config);
+    seed_founding_accounts(config);
     // No plugins: record the build under test, not whatever is installed.
     config.plugin_path = std::filesystem::path{};
     return config;
