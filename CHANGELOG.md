@@ -20,6 +20,10 @@
   longer minds accents, any script's case, or a leading article. `GET /api/v1/catalogue/shards` lets a client keep a copy
   of the catalogue and read only what changed. See [API conventions](docs/api.md#catalogue-lists).
 - Management: `GET` and `PUT /api/v1/manage/catalogue/articles` read and set the articles, for the whole cluster.
+- Upgrade: catalogue shards are written in a new format (`MCAT0024`), and the manifest in another (`MCROOT19`) once
+  articles are set. While nodes are upgraded one at a time, a node still on 0.97.3 cannot read a catalogue written by
+  an upgraded one: it goes on serving the catalogue it last read, refuses catalogue edits and collects no garbage
+  until it is upgraded too. A node cannot go back to 0.97.3 once the catalogue has been written.
 - Docs: [Packaging](docs/packaging.md) tells a sandboxed service that binds a path under the FUSE mount to restart
   with `macha.service` (`PartOf=`, `After=`); otherwise it keeps the connection that ended with the last Macha process.
 

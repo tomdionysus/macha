@@ -23,13 +23,9 @@ failed exactly the five cases that cover them, and the restored files passed aga
    between the replacement's publication and the old one's stop (`playback.cpp`, `run_replacement`), a race in the test. It
    now waits for the stop. `build/scratch/red3.sh` forces that order once on build-2 (the old case must fail, the mended one
    pass, then all of `media_playback`); it was started on 2026-12-24 and releases its claim. Commit the test when it is green.
-2. A case in `test_catalogue_order.cpp` for a window at 99,900 of 100,000: the right items, offset and total. An unfiltered
-   page is an index into the sorted ranks (`CatalogueOrder::page`), so it costs the same at any offset; no time limit is asserted.
-3. What a node on 0.97.3 does with MCAT0024 shards and an articles manifest (MCROOT19) during a rolling upgrade: in hand, by
-   reading `../macha-main` (0.97.3). `load_view` throws on a shard it cannot read. To settle: whether it keeps its last view
-   and recovers once upgraded, whether its garbage collection keeps every object the new root names, and whether it can commit
-   over that root. If any answer is bad, the new shard format is written only once every node reads it.
-4. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
+2. `test_a_window_opens_at_the_end_of_a_large_library` (`test_catalogue_order.cpp`) is written, not yet built or run: a
+   window at 99,900 of 100,000, its items, offset and total. No time limit is asserted.
+3. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
    `LLMS.yaml` is brought up to date at the release.
 
 What is written:
@@ -638,6 +634,13 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+
+- **2026-12-24, rolling upgrade to MCAT0024 and MCROOT19: written at once, no staged switch.** Read in the 0.97.3 source
+  and Dagda's `contract/gates.cpp`, not run on a mixed cluster. A 0.97.3 node throws on either magic, so `install_head`
+  fails and its last view goes on being served; every catalogue mutation installs the head first, so it cannot commit over
+  that root; its inventory is incomplete, which shuts the tombstone, CONTROL and DATA gates, so it deletes nothing. File
+  writes leave the root alone and go on. Upgraded, it reads the root. The CHANGELOG tells the operator.
+
 - 2026-12-24, Macha, told to Dagda: Macha holds no register space, and one it ever opens takes Dagda 0.9.0's default,
   `keep_both`. Reason: an acknowledged write is never dropped unseen; the metadata's own merge is above Dagda.
 - 2026-12-23: Macha has no Tir Admin plugin, so the maintainer's word that those plugins come first (relayed) moves nothing
