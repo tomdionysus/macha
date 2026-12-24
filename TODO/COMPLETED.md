@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: the shared window and the live playlist
+
+On `feature/stack-config`: `LiveWindow` holds a channel's newest segments once for every viewer and gives the HLS live playlist
+over them. Release build on build-2: `live_` 84 of 84, 10 of them new. Thirteen faults failed all 10. No player has read the
+playlist yet, and nothing in the node uses the window. The suite and the sanitizers wait for the gate.
+
 ## 2026-12-24 -- Live inputs: the plugin for HTTP sources, and its install
 
 On `feature/stack-config`: `LiveHttpSource`, the program `macha-live-http`, and the install of it, `macha-live-runner` and the

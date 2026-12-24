@@ -18,10 +18,8 @@ are finished and in `COMPLETED.md`. Next, in order:
    2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
 2. The channel session, in slices:
-   - **Written, neither built nor run yet, not committed (2026-12-24):** `LiveWindow` (`src/live/live_window.*`,
-     `tests/test_live_window.cpp`, 10 cases), the shared rolling buffer and the live playlist over it. A wait for 1 core on
-     build-2 is in the queue. Next: build, `live_`, one red run with faults, commit.
-   - Then the session itself: it opens a channel through `LiveSource` when the first viewer comes, reads the stream through an
+   - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
+   - **Next:** the session itself. It opens a channel through `LiveSource` when the first viewer comes, reads the stream through an
      ingest port (a fake, then libav, copy only) into a `LiveWindow`, reconnects as a new run, and closes after the last
      viewer. The window's bytes go on the node's retained-memory ledger. The ingest must cut within the target duration.
    - Then recording, pause over the recording, and the API, as the plan file has them. Nothing wires `LivePluginSource` into
