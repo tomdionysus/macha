@@ -14,7 +14,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `macha-live-http` plugin, and with it the install of its units and the runner (CMake and `debian/macha.install`).
+1. The `macha-live-http` plugin. Written, in test on build-2: the source's configuration in Macha's `hello`, and the M3U
+   channel list reader (`src/live/m3u_channels.*`), with a red run still to do. Then the XMLTV guide, fetching and refreshing,
+   the program, and the install of its units and the runner (CMake and `debian/macha.install`). The JSON and HTML mappings
+   and the graphics come after a first working plugin.
 2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
    `LivePluginSource` into the node yet; its configuration comes with the API.
 
@@ -22,6 +25,10 @@ The plugin protocol, the channel directory, the source that runs a plugin and it
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
+- node-e does not apply Debian and Raspberry Pi updates itself, against the maintainer's choice of 2026-12-12: read
+  2026-12-24, `unattended-upgrades` and its files are missing there and present on the other three. The fix waits for the
+  maintainer's own yes: `20auto-upgrades` and `52unattended-upgrades-macha` from live-c, the reboot at 04:30 (compare the time
+  zones first), then the package, then a dry run. The coordinator was asked which of us puts it to the maintainer.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
@@ -580,6 +587,11 @@ Its files and history were checked first and four private names folded out; the 
   Each plugin has its own socket and unit from one template, so no name is sent and none is parsed. A small runner is the unit's
   main process, since systemd then ends the whole unit, a process that left its group included. The root is an empty
   directory (`RootDirectory`): with `TemporaryFileSystem=/` the probe still read the secret.
+- **2026-12-24, Macha: a plugin gets its configuration in Macha's `hello`.** An object Macha hands on unread; a change restarts the
+  plugin. Reason: the sandbox leaves it no file to read, and one way in is enough. It must fit one unwaiting write to the
+  socket, so the API is to bound it (64 KiB proposed).
+- **2026-12-24, Macha: a listed channel's id is its `tvg-id`, or else its name, never its address.** Reason: ids are shown by
+  the API, and such addresses often hold a password. A repeated id gets `#2`, `#3` in the list's order.
 - **2026-12-24, Macha: a failing plugin is never given up.** After its restart budget it rests for the policy's window
   (10 minutes) and is tried again. Reason: no event says that a plugin has mended, and one start in 10 minutes costs little.
 - **2026-12-24, Macha: the live plugin protocol, version 1.** JSON lines: a plugin says `hello`, `channels`, `guide`, `graphics`,

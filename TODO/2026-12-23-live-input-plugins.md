@@ -1,7 +1,7 @@
 # Live inputs as plugins (plan, 2026-12-23)
 
 The maintainer, 2026-12-23: "Inputs should be plugin based. A plugin may involve a live catalogue/channel source,
-including text and graphics." Nothing is built. This replaces the fixed adapters (HLS pull, SRT/RTMP) in the live
+including text and graphics." What is built is said below. This replaces the fixed adapters (HLS pull, SRT/RTMP) in the live
 streams entry in `ACTIVE.md`: they become the first plugins.
 
 ## What a plugin is
@@ -78,7 +78,8 @@ said so to the maintainer; the generic `hls-url` plugin and the plugin protocol 
 
 ## Generic HTTP plugins (the maintainer, 2026-12-23: "Build generic plugins for HTTP based sources")
 
-One plugin program, `macha-live-http`, configured per source; nothing in it names a site.
+One plugin program, `macha-live-http`, configured per source; nothing in it names a site. Its configuration comes in Macha's
+`hello`, as `config`, since the sandbox leaves it no file to read.
 - **Channels:** an M3U/M3U8 channel list by URL (`#EXTINF` with `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`), or
   a JSON document by URL with a field mapping (JSON Pointer per field), or an HTML page with a CSS-selector mapping.
   Refreshed on an interval with ETag/If-Modified-Since; the last good list is kept.
