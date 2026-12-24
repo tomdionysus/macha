@@ -171,7 +171,10 @@ With the `/usr` prefix, this installs:
 - `/usr/lib/macha/libmacha_core.so`
 - `/usr/lib/macha/plugins/libmacha-fuse.so` (when FUSE 3 was found)
 - `/usr/lib/macha/plugins/libmacha-torrent.so` (when libtorrent was found)
+- `/usr/lib/macha/live/macha-live-http` and `macha-live-runner` (the live plugin for HTTP sources, and what starts it)
 - `/usr/lib/systemd/system/macha.service`
+- `/usr/lib/systemd/system/macha-live-http.socket` and `macha-live-http@.service` (that plugin's sandbox; leave the
+  socket disabled, since the node does not use it yet)
 - `/usr/lib/sysusers.d/macha.conf` (the `macha` service user)
 - `/etc/macha/macha.yaml.example`
 - `/etc/macha/config.yaml` (copied from the example only if absent)

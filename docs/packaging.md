@@ -11,7 +11,9 @@ Macha ships as one Debian package, `macha`, for Debian trixie (arm64 and x86-64)
 | `/usr/bin/macha-users`, `macha-metadata-dump`, `macha-metadata-repair`, `macha-recover` | administration tools |
 | `/usr/lib/macha/libmacha_core.so` | Macha's private library, found by the binaries' RUNPATH; no `-dev` package |
 | `/usr/lib/macha/plugins/` | the FUSE and torrent subsystem plugins |
+| `/usr/lib/macha/live/` | the live plugins and the runner that starts them; only their units run these |
 | `/usr/lib/systemd/system/macha.service` | the unit, installed disabled |
+| `/usr/lib/systemd/system/macha-live-http.socket`, `macha-live-http@.service` | the sandbox of the live plugin for HTTP sources, installed disabled; the node does not use it yet |
 | `/usr/lib/sysusers.d/macha.conf` | the `macha` system user, in the `fuse` group |
 | `/etc/macha/config.yaml` | the configuration, a conffile: the example until the operator edits it |
 | `/etc/macha/macha.yaml.example` | the example, kept for comparison |

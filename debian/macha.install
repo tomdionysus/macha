@@ -6,7 +6,9 @@ usr/bin/macha-metadata-dump
 usr/bin/macha-users
 usr/bin/macha-recover
 usr/lib/macha/libmacha_core.so
+usr/lib/macha/live/macha-live-*
 usr/lib/macha/plugins/*.so
 usr/lib/systemd/system/macha.service
+usr/lib/systemd/system/macha-live-*
 usr/lib/sysusers.d/macha.conf
 usr/share/doc/macha

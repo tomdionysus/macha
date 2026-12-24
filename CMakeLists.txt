@@ -491,11 +491,19 @@ endif()
 # What the live HTTP plugin's program and its tests share; no part of the node.
 add_library(macha_live_http STATIC
     src/live/http_fetch.cpp
+    src/live/http_source.cpp
     src/live/m3u_channels.cpp
     src/live/xmltv_guide.cpp)
 target_link_libraries(macha_live_http PUBLIC macha_core PkgConfig::LIBXML2 ${MACHA_CURL_TARGET} ZLIB::ZLIB)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     target_compile_options(macha_live_http PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(macha-live-http tools/live_http.cpp)
+target_link_libraries(macha-live-http PRIVATE macha_live_http)
+set_target_properties(macha-live-http PROPERTIES INSTALL_RPATH "${MACHA_RPATH_ORIGIN}/..")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    target_compile_options(macha-live-http PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 # The main process of a live plugin's systemd unit, so for Linux only.
@@ -676,6 +684,7 @@ if(MACHA_BUILD_TESTS)
         tests/test_posix_plugin_process.cpp
         tests/test_socket_plugin_process.cpp
         tests/test_http_fetch.cpp
+        tests/test_http_source.cpp
         tests/test_m3u_channels.cpp
         tests/test_namespace_entries.cpp
         tests/test_root_parts.cpp
@@ -689,6 +698,9 @@ if(MACHA_BUILD_TESTS)
         add_dependencies(macha-tests macha-live-runner)
     endif()
     target_link_libraries(macha-tests PRIVATE macha_core macha_live_http)
+    target_compile_definitions(macha-tests PRIVATE
+        MACHA_LIVE_HTTP="$<TARGET_FILE:macha-live-http>")
+    add_dependencies(macha-tests macha-live-http)
     if(MACHA_ENABLE_BOOKS)
         target_sources(macha-tests PRIVATE
             tests/test_epub_metadata.cpp
@@ -915,6 +927,12 @@ if(TARGET macha-fuse)
     install(TARGETS macha-fuse LIBRARY DESTINATION ${MACHA_PLUGIN_INSTALL_DIR})
 endif()
 
+# Live plugins run only in their systemd units, which bind this directory.
+set(MACHA_LIVE_INSTALL_DIR "${MACHA_PRIVATE_LIBDIR}/live")
+if(TARGET macha-live-runner)
+    install(TARGETS macha-live-runner macha-live-http RUNTIME DESTINATION ${MACHA_LIVE_INSTALL_DIR})
+endif()
+
 if(MACHA_INSTALL_SYSTEMD)
     if(NOT UNIX)
         message(FATAL_ERROR "MACHA_INSTALL_SYSTEMD requires a Unix-like target")
@@ -923,6 +941,16 @@ if(MACHA_INSTALL_SYSTEMD)
                    ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha.service @ONLY)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha.service
             DESTINATION ${MACHA_SYSTEMD_UNIT_INSTALL_DIR})
+    if(TARGET macha-live-runner)
+        macha_full_install_path(MACHA_LIVE_DIR "${MACHA_LIVE_INSTALL_DIR}")
+        foreach(MACHA_LIVE_PLUGIN http)
+            foreach(unit .socket @.service)
+                set(filled ${CMAKE_CURRENT_BINARY_DIR}/generated/systemd/macha-live-${MACHA_LIVE_PLUGIN}${unit})
+                configure_file(systemd/macha-live${unit}.in ${filled} @ONLY)
+                install(FILES ${filled} DESTINATION ${MACHA_SYSTEMD_UNIT_INSTALL_DIR})
+            endforeach()
+        endforeach()
+    endif()
     # The service's user, made by systemd-sysusers (a package's postinst runs it).
     install(FILES packaging/macha.sysusers
             DESTINATION lib/sysusers.d RENAME macha.conf)
