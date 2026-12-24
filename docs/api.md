@@ -66,6 +66,8 @@ without a leading article, in Unicode's root collation: accents and case only
 settle ties, and digits compare as numbers. An item without a year is last
 under both `year` and `-year`. Equal items go by title and then `id`,
 ascending under every sort but `-title`, which reverses throughout.
+A `PATCH` that changes `title` without naming `sort_title` sets `sort_title` to the new
+title, if it was empty or equal to the old one; any other `sort_title` is kept.
 
 **Named items.** `?ids=a&ids=b` answers up to 100 items by `id`, in the order
 asked, leaving out any that are not there. Beside it only `limit` is taken, no less than

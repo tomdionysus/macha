@@ -1164,6 +1164,11 @@ HttpResponse CatalogueApi::handle(const HttpRequest& request) {
                     }
                 }
                 apply_item_fields(item, root, request.method == "PUT");
+                // A rename moves the item in title order, unless someone chose its sort title.
+                if (request.method == "PATCH" && item.title != existing->title &&
+                    !root.find("sort_title") &&
+                    (existing->sort_title.empty() || existing->sort_title == existing->title))
+                    item.sort_title = item.title;
                 validate_parent(catalogue_, item);
                 validate_references(catalogue_, item);
                 auto saved = catalogue_.upsert(std::move(item), expected_revision(request),

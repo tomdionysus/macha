@@ -6796,6 +6796,17 @@ MACHA_TEST("hydration_catalogue", test_catalogue_api_edits_searches_and_signs_ar
         CHECK(stored->year == std::optional<int32_t>{1999});
         CHECK(stored->media_ids.size() == 2);
         CHECK(!stored->external_ids.contains("macha_metadata_locked"));
+        // A rename takes a sort title nobody chose with it, and leaves a chosen one.
+        const auto sorted_as = [&](std::string body) {
+            CHECK(item_call("PATCH", "movie%3Aedit-test", std::move(body)).status == 200);
+            return node.catalogue().get(movie.id)->sort_title;
+        };
+        CHECK(sorted_as(R"({"sort_title":""})").empty());
+        CHECK(sorted_as(R"({"title":"Second Name"})") == "Second Name");
+        CHECK(sorted_as(R"({"title":"Third Name"})") == "Third Name");
+        CHECK(sorted_as(R"({"year":2001})") == "Third Name");
+        CHECK(sorted_as(R"({"title":"Fourth Name","sort_title":"Third Name"})") == "Third Name");
+        CHECK(sorted_as(R"({"title":"Fifth Name"})") == "Third Name");
         CHECK(item_call("PATCH", "movie%3Anope", R"({"year":2000})").status == 404);
         auto malformed = item_call("PATCH", "movie%3Aedit-test", "[1,2]");
         CHECK(malformed.status == 400);
