@@ -1,6 +1,14 @@
 # Completed and tested
 
-Last updated: 2026-12-23. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
+
+## 2026-12-24 -- The operator sets root's first password (CodeQL #2)
+
+`c3f7a8f7` and `21d7a84b` on `feature/stack-config`, pushed to both remotes. `macha-users <state_path> <key_file> init`
+asks for it and stores only its hash; a founding node with an empty account table refuses to start and names that command.
+Release build and tests on build-2 with Dannan 0.13.1 and Dagda 0.6.1: red with the refusal taken out, green with it; suite
+606 of 608, 31 of 32, 21 of 21. The three failures were test setup, mended; those groups then passed (`session` 16 of 16,
+`lifecycle_record` 2 of 2). The whole suite was not run again, and no sanitizer has run on it yet.
 
 ## 2026-12-23 -- 0.97.3: unforeseeable multipart boundaries; the unit starts after the clock is set
 

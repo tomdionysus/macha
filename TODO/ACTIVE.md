@@ -12,19 +12,6 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In progress (2026-12-24): the operator sets root's first password (CodeQL #2).** Written with its tests, docs and
-changelog line in `c3f7a8f7`, built and tested, and pushed to both remotes on 2026-12-24. `macha-users
-<state_path> <key_file> init` asks for the password and stores only its hash; the `Accounts` constructor throws, naming
-that command, on a founding node (no bootstrap) with an empty table; `config_for` in `tests/test_support.hpp` seeds a
-founding node's accounts (`seed_founding_accounts`). Next, in order:
-1. Done on build-2, 2026-12-24 02:07Z, in `/home/maintainer/macha-rootpw` (Dannan 0.13.1 and Dagda 0.6.1 from their tags in a
-   private prefix: this branch does not have the 0.14 port): red with the throw taken out, green with it, then the suite:
-   606 of 608, 31 of 32 and 21 of 21. The three failures were test setup: the two `session` cases made the anonymous account
-   the founding node now has, and `node-c` in `test_lifecycle_record.cpp` had no accounts.
-   Both files are mended and pass on build-2 (`--filter session` 16 of 16, `--filter lifecycle_record` 2 of 2).
-2. CodeQL #2 stays open until this reaches `develop`. Keep the directory while the catalogue lists build on it, then
-   remove it.
-
 **In progress: the catalogue lists.** The ordering is committed locally as `8b7e6098` (not pushed):
 `src/catalogue/catalogue_order.{hpp,cpp}`, `added_ns` on each item (shard format MCAT0024), `CatalogueOrders` held by
 `NodeServices`, the ICU dependency. Built on build-2 on 2026-12-24 without a warning; `--filter catalogue_order` 21 of 21,
@@ -63,8 +50,10 @@ founding node's accounts (`seed_founding_accounts`). Next, in order:
      how a node of the previous version answers it during a rolling upgrade, as for MCAT0024 shards.
 
 **Owed:**
+- CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
+- Remove `/home/maintainer/macha-rootpw` from build-2 once the catalogue lists no longer build in it.
 - Remove the `../macha-main` and `../macha-release` worktrees.
-- Next after the root password: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
+- Order: the catalogue lists (below), then the live plugins, then the rest of 0.98.0.
 
 **Catalogue lists: server sort, paging, search, shard change feed (next, before 0.98.0; asked by the phone client via the
 coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
@@ -78,7 +67,7 @@ coordinator; decided, see Decisions 2026-12-22).** Design, sent and accepted:
   `updated_ns` once at migration, no legacy reader kept after).
 - Change feed: `GET /api/v1/catalogue/shards` lists `root` and the 64 `{index, id}`; `GET /api/v1/catalogue/shards/<id>`
   answers that shard's items (catalogue data only, no availability or artwork tokens), immutable, cached forever.
-- Articles: stored in the catalogue's manifest (step 3 above), read and set by an admin (`GET/PUT /api/v1/manage/...`).
+- Articles: stored in the catalogue's manifest (step 2 above), read and set by an admin (`GET/PUT /api/v1/manage/...`).
 - In-title filtering ("matrix" finds "The Matrix Reloaded"): **Core filters its shard cache** (the maintainer, 2026-12-22,
   direct); the server offers only `title_prefix` and ranked search.
 - Accepted by the coordinator with three conditions, each with a red test before code: (1) the cursor carries the ICU
