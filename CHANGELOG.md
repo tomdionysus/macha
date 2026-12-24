@@ -19,6 +19,7 @@
   without a leading article. Every item carries `added_ns`, `ancestors` and `references`. Search answers `total` and no
   longer minds accents, any script's case, or a leading article. `GET /api/v1/catalogue/shards` lets a client keep a copy
   of the catalogue and read only what changed. See [API conventions](docs/api.md#catalogue-lists).
+- JSON: a text nested more than 64 arrays and objects deep is refused as malformed.
 - Management: `GET` and `PUT /api/v1/manage/catalogue/articles` read and set the articles, for the whole cluster.
 - Upgrade: catalogue shards are written in a new format (`MCAT0024`), and the manifest in another (`MCROOT19`) once
   articles are set. While nodes are upgraded one at a time, a node still on 0.97.3 cannot read a catalogue written by

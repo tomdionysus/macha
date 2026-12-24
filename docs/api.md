@@ -68,7 +68,8 @@ under both `year` and `-year`. Equal items go by title and then `id`,
 ascending under every sort but `-title`, which reverses throughout.
 
 **Named items.** `?ids=a&ids=b` answers up to 100 items by `id`, in the order
-asked, leaving out any that are not there. It takes no other parameter.
+asked, leaving out any that are not there. Beside it only `limit` is taken, no less than
+the number of ids (`bad_limit` otherwise).
 
 **Entries.** Beside the item's own fields, every entry carries `added_ns` (when
 the catalogue first had it), `ancestors` (`{id, kind, title, year}`, nearest first, at most
@@ -76,7 +77,7 @@ the catalogue first had it), `ancestors` (`{id, kind, title, year}`, nearest fir
 series).
 
 `400` refuses a parameter: `bad_type`, `bad_sort`, `bad_offset`, `bad_query` (two starting
-places, a text or list of ids too long, `ids` with another parameter),
+places, a text or list of ids too long, `ids` with a parameter other than `limit`),
 `bad_cursor`, and `stale_cursor` when the order itself has changed since the
 cursor was made (other articles, or a node with another collation): start the
 list again.

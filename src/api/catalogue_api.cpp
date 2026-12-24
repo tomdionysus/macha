@@ -732,10 +732,20 @@ HttpResponse CatalogueApi::list_items(const HttpRequest& request) {
         };
 
     if (const auto named = request.query_all.find("ids"); named != request.query_all.end()) {
-        if (request.query_all.size() > 1 || request.query.size() > 1)
-            return error(400, "bad_query", "ids takes no other parameter");
+        const auto other = [](const auto& parameter) {
+            return parameter.first != "ids" && parameter.first != "limit";
+        };
+        if (std::ranges::any_of(request.query_all, other) ||
+            std::ranges::any_of(request.query, other))
+            return error(400, "bad_query", "ids takes no other parameter but limit");
         if (named->second.size() > max_named_items)
             return error(400, "bad_query", "at most 100 ids");
+        // Named items are one page, so a limit may not leave any of them out.
+        PageQuery named_page;
+        if (auto bad = read_page_query(request, named_page))
+            return *bad;
+        if (named_page.limit && *named_page.limit < named->second.size())
+            return http_error(400, "bad_limit", "limit is less than the number of ids");
         const auto [root, view] = view_of_head("GET /api/v1/catalogue/items");
         CatalogueListPage page;
         for (const auto& id : named->second)

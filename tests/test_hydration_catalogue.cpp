@@ -6446,6 +6446,24 @@ MACHA_TEST("hydration_catalogue", test_the_items_route_answers_named_items) {
 
     name(std::vector<std::string>(101, "book:1"));
     CHECK(api_body(api.handle(request)).find("error")->asString() == "bad_query");
+    // A limit may stand beside them, but not leave one out.
+    const auto limited = [&](const std::string& limit) {
+        request.query["limit"] = limit;
+        request.query_all["limit"] = {limit};
+        return api_body(api.handle(request));
+    };
+    name({"book:1", "author:1"});
+    const auto both = limited("2");
+    REQUIRE(both.find("items") != nullptr);
+    CHECK(both.find("items")->asArray().size() == 2);
+    for (const auto* bad : {"1", "x"}) {
+        const auto answer = limited(bad);
+        REQUIRE(answer.find("status") != nullptr);
+        CHECK(answer.find("status")->asString() == "bad_limit");
+    }
+    request.query.erase("limit");
+    request.query_all.erase("limit");
+
     name({"book:1"});
     request.query["type"] = "book";
     CHECK(api_body(api.handle(request)).find("error")->asString() == "bad_query");
