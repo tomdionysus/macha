@@ -22,14 +22,15 @@ are finished and in `COMPLETED.md`. Next, in order:
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
    - **Now:** `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: **written, 12 of its 13 cases pass**, not committed
      (2026-12-24, build-2, second run; the first failed on AAC's ADTS headers, now taken off by an explicit `aac_adtstoasc` filter).
-     - Failing: `test_a_stream_is_cut_at_its_keyframes`: two of five segments are more than 50 ms from 2.0 s. Cause not known.
-       `build/scratch/ingest-diag2.sh`, queued for any build node (it sets up a cold one), prints the segments' and the source's times; it builds test copies
-       from `build/scratch/red/`, then puts the real files back.
-     - Red: faulty copies i2 (6 further cases failed) and i3 (4 further) were caught; i1 did not compile, so keyframe cuts,
-       clock jumps, the channel's headers, the refused picture and the stop are **not shown red**. i1 is mended in
-       `ingest-red.py` and runs with the next green run (`ingest-all.sh`; run `ingest-red.py` again after any source change).
-     - The diagnostic also tries a film from MPEG-TS with AAC through `media_engine.cpp`, which copies with `delay_moov` and
-       no filter: **suspected to fail as the ingest did, still untested**. If it does, tell the maintainer before mending it.
+     - The 13th was the test's own source, not the ingest: x264 put in a keyframe for a change of scene, and those after it came
+       24 frames apart, just short of half the target. Scene cuts are now off in `synthesized_media.hpp`; not yet run.
+     - Red: i2 and i3 caught (10 cases failed). i1 (keyframe cuts, clock jumps, the channel's headers, the refused picture, the stop) is
+       mended and **still to be seen red**.
+     - **A film from MPEG-TS with AAC:** its picture is never copied (a transport stream has no keyframe index), so a remux is
+       refused or falls back to a transcode. The sound can still be copied there, by a muxer with `delay_moov` and no filter:
+       **suspected to fail as the ingest did, not yet tried**. If it does, tell the maintainer before mending it.
+     - Next: `build/scratch/ingest-final.sh`, queued for any build node: green, i1 with the film trial, the rename test against the
+       old handler and the new, the real files back and compared by sha256. Then commit by named paths.
      - Goes in with it: `src/media/libav_support.hpp` (libav owners and errors, out of `media_engine.cpp`), `without_addresses`
        in the ffmpeg log bridge, `tests/synthesized_media.hpp` (out of `test_transcode_timeline.cpp`),
        `tests/test_libav_ingest.cpp`, `CMakeLists.txt`. Do not edit sources while a run is queued: it copies the tree.
@@ -60,12 +61,12 @@ contract cases when a node runs 0.98.0: tell it then.
   its paged lists on the live nodes; on 0.97.3 the phone falls back to whole lists and locks up. Not a deploy approval: ask
   again when it is released. Tell the phone client (session "Macha Phone Client") as each node reaches 0.98.0; it then checks.
 - "Yes, fix in 0.98.0": a renamed item's sort title follows (`BACKLOG.md`, Catalogue), with tests. **Written, not
-  yet built or committed** (`catalogue_api.cpp`, its case in `test_hydration_catalogue.cpp`, `docs/api.md`, `CHANGELOG.md`). The
-  queued `ingest-diag2.sh` runs that case against the old handler, then the new one. Tell Core when it is on the branch.
+  yet built or committed** (`catalogue_api.cpp`, its case in `test_hydration_catalogue.cpp`, `docs/api.md`, `CHANGELOG.md`). Its
+  test is in `macha-tests`, not `macha-tests-runtime`, so the first run selected nothing; `ingest-final.sh` runs it. Tell Core when it is on the branch.
 
 **Owed:**
-- `libicu-dev` and the private Dannan 0.13.1 / Dagda 0.6.1 prefix on every build node (the maintainer's rule, 2026-12-23): build-2 has
-  both; build-1, build-3 and build-6 lack them. One core claimed and a board note for each; tell the coordinator, who keeps the tally.
+- `libicu-dev` and the private Dannan 0.13.1 / Dagda 0.6.1 prefix on every build node (the maintainer's rule, 2026-12-23): build-1 and
+  build-2 have both; build-3 and build-6 lack them (build-6 went down again 2026-12-24, 19:23Z). One core claimed and a board note for each; tell the coordinator, who keeps the tally.
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
   after the live inputs, a design for each before any code, in this order: 10 (a reinstalled founder founds a second cluster;
   inferred, so prove it first), 2 (ingest jobs lost with their node), 8 (the replica count is each node's), 9 (scans run only on
