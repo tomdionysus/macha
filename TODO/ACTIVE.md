@@ -14,16 +14,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `macha-live-http` plugin. The configured `hello`, the M3U and XMLTV readers and the streaming fetch are finished
-   (library `macha_live_http`).
-   - **Written, neither built nor run yet, not committed (2026-12-24):** the source (`src/live/http_source.*`,
-     `tests/test_http_source.cpp`, 10 cases), its program (`tools/live_http.cpp`, target `macha-live-http`), and the test server
-     moved to `tests/one_answer_server.hpp`. Next: build on build-2 (1 core; a wait is in the queue), run `live_`, then one red
-     run with faults in the source, then commit.
-   - Then the install, in CMake beside `macha.service` and in `debian/macha.install`: both unit templates filled in for `http`,
-     `macha-live-runner` and `macha-live-http` in one directory of their own (`MACHA_LIVE_DIR`). The socket is not enabled until
-     the node uses it. `docs/` gets the source's configuration then.
-   - The JSON and HTML mappings and the graphics come after a first working plugin.
+1. The `macha-live-http` plugin works against a test server and is installed with its runner and units (COMPLETED.md,
+   2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
+   with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
 2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
    `LivePluginSource` into the node yet; its configuration comes with the API.
 
@@ -595,6 +588,13 @@ Its files and history were checked first and four private names folded out; the 
 - **2026-12-24, Macha: a plugin gets its configuration in Macha's `hello`.** An object Macha hands on unread; a change restarts the
   plugin. Reason: the sandbox leaves it no file to read, and one way in is enough. It must fit one unwaiting write to the
   socket, so the API is to bound it (64 KiB proposed).
+- **2026-12-24, Macha: the HTTP source's configuration is in sections (`channels`, `guide`, `streams`), each with its own
+  headers.** Reason: a cookie for the list's server is never sent to the guide's or a stream's.
+- **2026-12-24, Macha: the HTTP source keeps what it holds when a read fails, and says only what changed.** It retries after 60 s,
+  doubling up to the interval, and keeps an ETag only after the document was read well. Reason: a short outage must not empty the
+  channel list, and a bad document must be read again. The guide is read whole once a day, or its later days would stay missing.
+- **2026-12-24, Macha: live plugins install in `/usr/lib/macha/live`, not in `plugins/`.** Reason: Macha loads what is in
+  `plugins/` into itself, and these run only in their own units.
 - **2026-12-24, Macha: a listed channel's id is its `tvg-id`, or else its name, never its address.** Reason: ids are shown by
   the API, and such addresses often hold a password. A repeated id gets `#2`, `#3` in the list's order.
 - **2026-12-24, Macha: a failing plugin is never given up.** After its restart budget it rests for the policy's window

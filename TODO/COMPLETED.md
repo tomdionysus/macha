@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Live inputs: the plugin for HTTP sources, and its install
+
+On `feature/stack-config`: `LiveHttpSource`, the program `macha-live-http`, and the install of it, `macha-live-runner` and the
+filled-in units (CMake and `debian/macha.install`; the socket stays disabled). Release build on build-2: `live_` 74 of 74, 11 of
+them new. Thirteen faults failed all 11 new cases; the first check of the program's last words had passed with its fault in, and
+was tightened. A staged `cmake --install` put the four files in place and the program found `libmacha_core` beside it. Not run:
+the installed units under systemd, the Debian package. The suite and the sanitizers wait for the gate.
+
 ## 2026-12-24 -- The update blacklist covers all of our packages
 
 With the maintainer's direct yes (twice: Tir and our repository's packages, then seven more projects), on the four live nodes in
