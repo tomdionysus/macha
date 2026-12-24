@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- The update blacklist covers all of our packages
+
+With the maintainer's direct yes, on the four live nodes in turn: `Package-Blacklist` in `52unattended-upgrades-macha` now matches
+every one of the 84 package names in our repository, and `tir`, `tir-*`, `libtir*` for those to come, but not Debian's
+`libtirpc`. The files differ only in the reboot time. Each node's dry run was the same after as before; nothing was restarted.
+
 ## 2026-12-24 -- Live inputs: the XMLTV guide and the streaming fetch
 
 On `feature/stack-config`: `XmltvReader` (libxml2, in pieces, only the wanted channels and window), `CurlHttpFetcher` (streams,

@@ -25,11 +25,6 @@ The plugin protocol, the channel directory, the source that runs a plugin and it
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
-- The update blacklist (`52unattended-upgrades-macha`, the same on the four live nodes but for the reboot time) names no Tir
-  package. Read 2026-12-24: our repository holds none either, and of what it does hold, the `liblir-*`, `hackrfduplex-tools`,
-  `radioberry*`, `rpiledconfig*` and `soapysdr*` packages are missing from it. `libtir` alone would also match Debian's
-  `libtirpc`. The allowed origins keep our repository out already. The question of what to add is put to the maintainer
-  directly; then one node at a time, a dry run on each, and the list and summaries to the coordinator.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
