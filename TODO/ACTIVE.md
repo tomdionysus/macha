@@ -14,9 +14,10 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 
 **In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
-1. The `macha-live-http` plugin. The configured `hello` and the M3U channel list reader are finished. Next the XMLTV guide (a
-   streaming parser, since a guide can be larger than the plugin's memory bound), then fetching and refreshing, the program, and the install of its units and the runner (CMake and `debian/macha.install`). The JSON and HTML mappings
-   and the graphics come after a first working plugin.
+1. The `macha-live-http` plugin. The configured `hello` and the M3U channel list reader are finished. The XMLTV guide reader
+   (`src/live/xmltv_guide.*`, library `macha_live_http`) is written but not yet compiled: it waits for a core on build-2, then
+   its tests and a red run. Then fetching and refreshing, the program, and the install of its units and the runner (CMake and
+   `debian/macha.install`). The JSON and HTML mappings and the graphics come after a first working plugin.
 2. The channel session (with a fake `LiveSource`), live playlist, recording and API, as the plan file has them. Nothing wires
    `LivePluginSource` into the node yet; its configuration comes with the API.
 
@@ -586,6 +587,9 @@ Its files and history were checked first and four private names folded out; the 
   Each plugin has its own socket and unit from one template, so no name is sent and none is parsed. A small runner is the unit's
   main process, since systemd then ends the whole unit, a process that left its group included. The root is an empty
   directory (`RootDirectory`): with `TemporaryFileSystem=/` the probe still read the secret.
+- **2026-12-24, Macha: the HTTP plugin reads XML and HTML with libxml2, linked to the plugin only.** Reason: it parses a guide in
+  pieces, so a guide larger than the plugin's memory bound can be read, and it reads HTML for the page mappings. The node does
+  not link it. No outside entity or document is fetched.
 - **2026-12-24, Macha: a plugin gets its configuration in Macha's `hello`.** An object Macha hands on unread; a change restarts the
   plugin. Reason: the sandbox leaves it no file to read, and one way in is enough. It must fit one unwaiting write to the
   socket, so the API is to bound it (64 KiB proposed).
