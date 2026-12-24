@@ -16,18 +16,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 catalogue_order` 21 of 21, `catalogue` 120, `invariants` 22 on build-2; its red run of 2026-12-24 (a reversed `-year`
 tie) failed the one case that covers it, and the restored file passed 21 of 21.
 
-Everything else is written with its tests and docs on 2026-12-24, **uncommitted**. First build on build-2 at 05:34Z: every file
-compiled without a warning but `test_hydration_catalogue.cpp`, whose braced lists inside `CHECK` are since mended; no test has
-run. Waiting for 1 core on build-2 (`claim-board wait`); `build/scratch/lists2-run.sh` then does step 1's build and tests and
-releases the claim. Next, in order:
-1. Sync the changed files to `/home/maintainer/macha-rootpw/macha` (`rsync -rlp --checksum`), configure and build there
-   (`lists.sh`), then `--filter catalogue`, `media_playback`, `invariants`. Then a red run for each part, in the build copy only,
-   as `build/scratch/red1.sh` does it: one change, rebuild, the case fails, restore, delete the object, rebuild.
-2. Commit (one commit: the parts share `catalogue.hpp`, `catalogue_api.cpp` and `test_hydration_catalogue.cpp`); push to both
-   remotes.
-3. The red test for a window at 99,900 of 100,000 within the list budget; what a node of the previous version does with
+The articles, `items`, `shards`, the articles setting, search and their docs are committed. On build-2, 2026-12-24:
+`--filter catalogue` 130 of 130, `invariants` 23 of 23; the red run (`build/scratch/red2.sh`, one break in each of five parts)
+failed exactly the five cases that cover them, and the restored files passed again. Next, in order:
+1. `media_playback` was 19 of 20: `test_an_async_start_answers_at_once_and_reports_its_progress` looked at the old pipeline
+   between the replacement's publication and the old one's stop (`playback.cpp`, `run_replacement`), a race in the test. It
+   now waits for the stop; uncommitted until `build/scratch/red3.sh` (that order forced once: the old case fails, the mended
+   one passes) has run on build-2, for which a wait stands for 1 core.
+2. The red test for a window at 99,900 of 100,000 within the list budget; what a node of the previous version does with
    MCAT0024 shards and an articles manifest during a rolling upgrade.
-4. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
+3. Announce the final contract to Core and every client: `docs/api.md`, "Catalogue lists" and "Catalogue change feed".
    `LLMS.yaml` is brought up to date at the release.
 
 What is written:
