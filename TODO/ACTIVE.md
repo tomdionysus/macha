@@ -35,8 +35,19 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
    Older shards are read and take the new format when next written, so the MCAT0023 reader stays until every shard is
    rewritten once; a rescan that gives a file a new item id dates it as newly added.
 3. The routes (`items`, `search`, `shards`), the articles setting, `docs/api.md`, `LLMS.yaml`, the CHANGELOG.
-   Not begun. `CatalogueApi` (`src/api/catalogue_api.{hpp,cpp}`) must be handed `CatalogueOrders`, which `NodeServices`
-   holds; `items` still sorts by id through `src/api/paging.cpp`, and `item_json` has no `added_ns` or `ancestors` yet.
+   - `items`: written with its tests on 2026-12-24, uncommitted, never compiled: `CatalogueApi::list_items`
+     (`src/api/catalogue_api.cpp`), `CatalogueOrders` handed to `CatalogueApi`, `CatalogueManager::installed` made public (the
+     root and view read together), `added_ns`, `ancestors` and `references` on every item. Tests, in
+     `test_hydration_catalogue.cpp`: `test_the_items_route_sorts_filters_and_places_a_page`,
+     `test_the_items_route_answers_named_items`; the paging test now expects title order. Build it after the articles, in a
+     commit of its own; `--filter catalogue`, `media_playback` and `invariants`.
+   - `shards`, not begun: `GET /api/v1/catalogue/shards` and `/shards/<id>` in `CatalogueApi`, from the view's `shard_ids()`
+     and `shards()`. JSON is already served gzip when asked (`src/http/http.cpp`), so nothing is needed for that.
+   - The articles setting, not begun: `GET` and `PUT /api/v1/manage/catalogue/articles` in `ManageApi::dispatch`
+     (`src/api/manage_api.cpp`), over `CatalogueManager::set_articles`; refused words are `400 bad_articles`.
+   - `search`, not begun: `total`, and the same folding as the lists. `score` (`catalogue.cpp`) folds ASCII only, afresh for
+     every item on every query; ICU folding there needs text folded once per view, charged to the memory ledger.
+   - `docs/api.md`, `LLMS.yaml` and the CHANGELOG go with these commits: nothing in them describes the new routes yet.
    Two points found on reading `src/api/catalogue_api.cpp`:
    - Order within a set (settled with Core 2026-12-23): `sort=number` orders by season, disc, episode, track number, then
      `sort_title`, then id. A missing season, episode or track number goes last, a missing disc counts as disc 1, season 0
@@ -656,6 +667,13 @@ Its files and history were checked first and four private names folded out; the 
   Reason: title order is wrong for episodes and tracks, and albums have no numbers.
 - 2026-12-23, Macha: the order cache is `CatalogueOrders`, held by `NodeServices` beside `CatalogueManager`, not in it.
   Reason: the manager's constructor and its tests stay as they are, and the cache's tests need no store.
+- 2026-12-24, Macha: a shard's items carry only what their own shard says: no `ancestors`, `references` or
+  `effective_artwork` beside no availability and no artwork URL. Reason: a shard is cached for ever under its id, and those
+  come from other shards, so they would go stale. The ids are there to join by. Narrower than what Core was told: tell it.
+- 2026-12-24, Macha: `items?ids=` repeats the parameter (`ids=a&ids=b`), as `kind` does in search, takes no other parameter,
+  answers in the order asked, and leaves out an id that is not there. Refusals: `bad_sort`, `bad_offset`, `bad_query` (two
+  starting places, a text over 256 bytes, over 100 ids), `bad_cursor`, `stale_cursor`. Under `title_from` the default sort
+  is `title`. Reason: an id is free text, so no separator is safe.
 - 2026-12-24, Macha: at most 64 articles of at most 32 bytes, each one word; an empty list is a choice (nothing dropped),
   not a return to the built-in one. A new list is always dated after the one it replaces. Reason: a bounded reader, and a
   node whose clock is behind must not lose its change in a merge.
