@@ -34,8 +34,11 @@ The plugin protocol, the channel directory, the source that runs a plugin and it
 contract cases when a node runs 0.98.0: tell it then.
 
 **Owed:**
-- The node-equality audit went to the coordinator 2026-12-24; its ten gaps are in `BACKLOG.md`. No code change for them until
-  the coordinator and the maintainer have put them in order.
+- The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
+  after the live inputs, a design for each before any code, in this order: 10 (a reinstalled founder founds a second cluster;
+  inferred, so prove it first), 2 (ingest jobs lost with their node), 8 (the replica count is each node's), 9 (scans run only on
+  the lowest id). Which release takes them is the maintainer's to say. Gap 1 is asked of Dagda, whose answer comes here; the
+  coordinator takes the rest to the maintainer.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
