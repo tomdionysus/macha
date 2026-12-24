@@ -12,45 +12,16 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In progress: the catalogue lists.** The ordering (`8b7e6098`) is done and pushed to both remotes: `--filter
-catalogue_order` 21 of 21, `catalogue` 120, `invariants` 22 on build-2; its red run of 2026-12-24 (a reversed `-year`
-tie) failed the one case that covers it, and the restored file passed 21 of 21.
-
-The articles, `items`, `shards`, the articles setting, search and their docs are committed. On build-2, 2026-12-24:
-`--filter catalogue` 130 of 130, `invariants` 23 of 23; the red run (`build/scratch/red2.sh`, one break in each of five parts)
-failed exactly the five cases that cover them, and the restored files passed again. `media_playback` is 20 of 20: one case
-looked at the old pipeline before `run_replacement` had stopped it, and now waits for the stop; with that order forced once
-(`red3.sh`) the old case failed and the mended one passed. Next, in order:
-1. `test_a_window_opens_at_the_end_of_a_large_library` (`test_catalogue_order.cpp`) is written; `build/scratch/red4.sh` runs it on build-2, red then green: a
-   window at 99,900 of 100,000, its items, offset and total. No time limit is asserted.
-2. The final contract was announced on 2026-12-24 to the Core, Tizen TV and phone client sessions (`docs/api.md`, "Catalogue
-   lists" and "Catalogue change feed"). No web or Android TV client session was listed: tell them when one is, or before the
-   release at the latest. `LLMS.yaml` is brought up to date at the release.
-3. Then the live-input plugins (`TODO/2026-12-23-live-input-plugins.md`).
-
-What is written:
-- Articles in the manifest (`catalogue.{hpp,cpp}`): `CatalogueManager::set_articles`, `CatalogueView::article_words`. The
-  manifest keeps today's bytes (`MCROOT18`) until an admin sets a list. Cases in `test_catalogue_maintenance.cpp`.
-- `items`, `shards` and `shards/<id>` (`src/api/catalogue_api.cpp`): cases `test_the_items_route_*` and
-  `test_the_shard_feed_changes_only_where_the_catalogue_did` in `test_hydration_catalogue.cpp`.
-- `GET` and `PUT /api/v1/manage/catalogue/articles` (`src/api/manage_api.cpp`): `test_the_catalogue_articles_are_read_and_set` in
-  `test_invariants.cpp`.
-- Search (`src/catalogue/catalogue_search.{hpp,cpp}`, `tests/test_catalogue_search.cpp`), used by the route and by
-  `CatalogueManager::search`; the ASCII-only `score` and `normalize` are gone from `catalogue.cpp`.
-- `docs/api.md`, `docs/catalogue.md`, `docs/management.md`, the CHANGELOG.
-
-Known: the MCAT0023 reader stays until every shard is rewritten once; a rescan that gives a file a new item id dates it as
-newly added.
+**Next: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists are
+finished and in `COMPLETED.md`.
 
 **Owed:**
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
-- Remove `/home/maintainer/macha-rootpw` from build-2 once the catalogue lists no longer build in it.
-- Remove the `../macha-main` and `../macha-release` worktrees.
-- Order: the catalogue lists, then the live plugins, then the rest of 0.98.0.
-
-**Catalogue lists, as built.** The contract is `docs/api.md`; the decisions and their reasons are below (2026-12-22 to 24).
-Not in the docs: in-title filtering ("matrix" finds "The Matrix Reloaded") is Core's, over its shard cache (the maintainer,
-2026-12-22, direct). Measured on live-a 2026-12-22: 12,456 items, the whole `/items` list 16.9 MB of JSON, 3.4 MB gzipped.
+- Remove `/home/maintainer/macha-rootpw` from build-2 once the live plugins no longer build in it.
+- Tell the web and Android TV clients the catalogue contract (`docs/api.md`) before the release: no session of theirs was
+  listed on 2026-12-24, when Core, Tizen TV and the phone were told. `LLMS.yaml` at the release.
+- The MCAT0023 reader goes once every shard has been rewritten. A rescan that gives a file a new item id dates it as newly
+  added.
 
 **Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
 Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there

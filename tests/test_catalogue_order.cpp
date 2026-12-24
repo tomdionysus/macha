@@ -271,6 +271,35 @@ MACHA_FAST_TEST("catalogue_order", test_an_offset_opens_a_window_anywhere) {
     CHECK(!past.next);
 }
 
+MACHA_FAST_TEST("catalogue_order", test_a_window_opens_at_the_end_of_a_large_library) {
+    const TitleCollator collator;
+    constexpr size_t library = 100000;
+    constexpr size_t from = 99900;
+    std::vector<Entry> entries;
+    entries.reserve(library);
+    for (size_t i = 0; i < library; ++i)
+        entries.push_back({"m" + std::to_string(i), "Reel " + std::to_string(i), {}});
+    const CatalogueOrder order(view_of(entries), CatalogueKind::movie, english, collator);
+    auto query = whole(CatalogueSort::title);
+    query.offset = from;
+    query.limit = 60;
+    const auto page = order.page(query);
+    CHECK(page.total == library);
+    CHECK(page.offset == from);
+    Ids expected;
+    for (size_t i = from; i < from + query.limit; ++i)
+        expected.push_back("m" + std::to_string(i));
+    CHECK(ids(page) == expected);
+    // The cursor goes on from the window to the last item.
+    REQUIRE(page.next.has_value());
+    query.after = page.next;
+    const auto rest = order.page(query);
+    CHECK(rest.offset == from + 60);
+    REQUIRE(rest.items.size() == 40);
+    CHECK(rest.items.back()->id == "m99999");
+    CHECK(!rest.next);
+}
+
 MACHA_FAST_TEST("catalogue_order", test_the_newest_come_first_and_ties_still_ascend) {
     const TitleCollator collator;
     const auto movie = CatalogueKind::movie;

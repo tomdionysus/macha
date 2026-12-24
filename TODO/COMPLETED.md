@@ -2,6 +2,15 @@
 
 Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
 
+## 2026-12-24 -- Catalogue lists sorted, paged and searched by the server
+
+`8b7e6098` (ordering), `21830f17` (articles, `items`, `shards`, the articles setting, search, docs), `091a7cb9` (a playback
+test's race) and the large-library case, on `feature/stack-config`. The contract is `docs/api.md`; the upgrade note is in the
+CHANGELOG. Release build on build-2, no warnings: `catalogue` 130 of 130, `invariants` 23 of 23, `media_playback` 20 of 20,
+then `catalogue_order` 22 of 22 with the window at 99,900 of 100,000. Each part was broken once and failed only the cases that
+cover it. The whole suite was not run on it, and no sanitizer. In-title filtering is Core's, over its shard cache (the
+maintainer, 2026-12-22). Measured on live-a that day: 12,456 items, the whole list 16.9 MB of JSON, 3.4 MB gzipped.
+
 ## 2026-12-24 -- The operator sets root's first password (CodeQL #2)
 
 `c3f7a8f7` and `21d7a84b` on `feature/stack-config`, pushed to both remotes. `macha-users <state_path> <key_file> init`
