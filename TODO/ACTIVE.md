@@ -17,9 +17,18 @@ are finished and in `COMPLETED.md`. Next, in order:
 1. The `macha-live-http` plugin works against a test server and is installed with its runner and units (COMPLETED.md,
    2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
-   **Law 2's new text is in `docs/principles-and-laws.md`** (relayed by LDC from the maintainer, 2026-12-25: "Carry it as
-   written"; source Dagda `eed9af232`). The client repositories carry their own copies. Where Macha does not keep it yet is in
-   `BACKLOG.md`; which release takes that is the maintainer's to say.
+   **Law 2's background share goes into 0.98.0**, the next open minor, after the live inputs and before the release steps
+   (relayed by LDC from the maintainer, 2026-12-25: "On by default, in next minor"). The law's text is in
+   `docs/principles-and-laws.md`. Design first, then each red before green:
+   - `maintenance.collect_garbage` on by default, at the background share. Off stays possible, with a WARN. This replaces the
+     earlier ruling that it is off by default. It removes data on a node that never swept: before the first deploy, show what a
+     sweep would remove on each live node, and name it when asking the maintainer for that deploy.
+   - `busy_bandwidth_fraction` above 0 by default and zero refused, `idle_bandwidth_fraction` likewise.
+   - Repair's share rises with its backlog, to a bound; `repair_weight` is a fixed 5 to 95 now.
+   - To check in code: whether media profiling and the scanner stop outright while something plays (`yielded_to_playback`),
+     what `foreground_quiet_ms` still gates, and the loader's reserved share outside FUSE and memory.
+   - Repair, rebalance, scrub and sweeps run in Dagda (0.6.1 here, on Dannan 0.13.1). LDC names Dannan 0.16.0's shares; that
+     needs a repin of both, so it hangs on the Dagda choice at the release. Until then the shares are Macha's own options.
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).

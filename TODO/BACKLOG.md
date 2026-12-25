@@ -63,21 +63,6 @@ written before the port; re-read the code before acting on one.**
   `RetainedMemoryLedger::acquire`; smooth spool pacing; an end-to-end
   shedding test.
 
-## Law 2's background share (2026-12-25)
-
-The law now reserves a share for every kind of background work, rising with its backlog and never zero
-(`docs/principles-and-laws.md`). Read in the docs and configuration, not measured; where the code does not keep it:
-
-- `maintenance.busy_bandwidth_fraction` is 0 by default and may be set so: rebalance and scrub earn nothing on a busy node.
-  `idle_bandwidth_fraction` may be set to 0 too.
-- `maintenance.collect_garbage` is off by default: no tombstone, claim or sweep is ever retired. The maintainer ruled that
-  gate before this law; ask before changing it.
-- `repair_weight` is a fixed 5 to 95: it does not rise with the backlog.
-- To check in code: whether media profiling and the scanner stop outright while something plays (`yielded_to_playback`),
-  whether `foreground_quiet_ms` still gates anything, and what the loader's reserved share is outside FUSE and memory.
-- Repair, rebalance, scrub and sweeps are Dagda's; its background share is in work there. Macha's part is the options, their
-  defaults and its own scan and profiling. Design first.
-
 ## Fragment plans that promise one too many (2026-12-25)
 
 Found by reading, not reproduced. A player asking for the last listed segment would be answered `500 segment_not_ready`.
