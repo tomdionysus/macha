@@ -87,8 +87,8 @@ differs where live does: what is missed cannot be fetched again, so takeover is 
   state (`waiting`, `recording`, `finishing`, `completed`, `failed`), the parts, and the file at the end. Any node takes the request.
 - **Who records.** A node with that source's plugin and staging room. Nodes rank a recording alike, and each waits its place in the
   ranking before claiming, so healthy nodes do not race. Claims are made a little before the start, not days ahead.
-- **Takeover.** Membership says a node is gone; nothing beats a heartbeat into the metadata. Proposed: the next node claims, with a
-  higher epoch, when the holder has been unreachable for 30 s (a torrent's is 10 minutes). A holder that is up but cannot open or
+- **Takeover.** Membership says a node is gone; nothing beats a heartbeat into the metadata. The next node claims, with a
+  higher epoch, when the holder has been unreachable for 10 s (a torrent's is 10 minutes). A holder that is up but cannot open or
   keep the stream gives its claim up and says why, so a node at another site can try: a camera on one site's LAN is only
   reachable there. A node that gave up is ranked last for that recording until every other one has tried.
 - **Parts, not one file.** The holder writes what the ingest gives it as parts of about 60 s in MachaDFS, out of the
@@ -113,9 +113,11 @@ differs where live does: what is missed cannot be fetched again, so takeover is 
   gives up; both sides of a partition record and one file is left; a cancel beats a claim in either order of merging; two nodes
   expand one schedule into one recording; a gap is in the record; no space ends it with what it has.
 
-**To settle with the maintainer before the code:** the 30 s takeover; the padding before and after a programme (proposed: 1 and 5
-minutes); whether pausing a channel nobody records starts a temporary recording (proposed: yes, up to 2 hours, deleted when its
-viewer leaves); who may record (proposed: whoever may add a torrent). **To check in the code first:** how soon membership calls a node
+**Settled by the maintainer, 2026-12-24 (question dialog):** takeover after **10 seconds**, not the 30 proposed; padding of **1 minute
+before and 5 after**, changeable for each recording; "Make a new role for it": recording has a role of its own, not the right to add
+a torrent. The same question asked whether pausing a channel nobody records starts a temporary recording (up to 2 hours, deleted
+when its viewer leaves); the answer named only the role, so **ask that again, with whether pausing needs the role**. 10 s is
+shorter than `dead_after` (30 s by default), so takeover needs a sign of its own that the holder is gone. **To check in the code first:** how soon membership calls a node
 unreachable, whether a directory can be kept out of scans and listings, and what a commit a minute costs a Pi.
 
 ## Sources and responsibility

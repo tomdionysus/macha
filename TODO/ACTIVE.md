@@ -23,11 +23,11 @@ are finished and in `COMPLETED.md`. Next, in order:
    - `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: done against synthesized streams (`4d31f495`, COMPLETED.md).
      Two of its cases have not been seen to fail for their own reason: the stop when told, and the cut at keyframes. The faults
      tried for them (i1) changed nothing those tests can see. Give each a better fault with the next run of this code.
-   - **Found 2026-12-24, reproduced on build-6, not mended; waits for the maintainer: a film from MPEG-TS with AAC does not play
+   - **Found 2026-12-24, reproduced on build-6, ruled 2026-12-24 "Yes, fix in 0.98.0": a film from MPEG-TS with AAC does not play
      when its sound is copied into fMP4.** Its picture is transcoded (a transport stream has no usable keyframe index), the AAC
      keeps its ADTS headers, and the muxer refuses it: "Malformed AAC bitstream detected", then "drain the interleaver:
      Operation not permitted", before the first fragment. `media_engine.cpp`, `add_stream`'s copy branch, has no
-     `aac_adtstoasc` filter; `libav_ingest.cpp` has one. The trial is `build/scratch/red/film/`. Not looked at: whether the
+     `aac_adtstoasc` filter. **Mend and its test are written, not run**: `aac_filter` is shared from `libav_support.hpp`. Not looked at: whether the
      library holds such a file, and a real one.
    - **Now:** the window's bytes on the node's retained-memory ledger (designed in the plan file), then the owner that keeps one
      session for each channel being watched.
@@ -43,7 +43,7 @@ are finished and in `COMPLETED.md`. Next, in order:
        plain HTTP. It needs a check of its own.
      - Streams not chosen are discarded. Sound that fMP4 copy does not carry (MP2, common on broadcast) is left out with a
        warning until there is an audio transcode; a picture it does not carry, or nothing usable, is `unusable`.
-   - Then recording (lease and takeover designed 2026-12-24 in the plan file, with four questions for the maintainer), pause over
+   - Then recording (lease and takeover designed 2026-12-24 in the plan file, its questions answered but one: does pause start a temporary recording), pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
      the node yet; its configuration comes with the API.
@@ -58,13 +58,13 @@ contract cases when a node runs 0.98.0: tell it then.
 - "Yes, fix in 0.98.0": a renamed item's sort title follows. Done (`03e1f170`, COMPLETED.md).
 
 **Owed:**
-- `libicu-dev` and the private Dannan 0.13.1 / Dagda 0.6.1 prefix on every build node (the maintainer's rule, 2026-12-23): build-1,
-  build-2 and build-6 have both; build-3 is queued. One core claimed and a board note first; tell the coordinator, who keeps the tally.
 - The node-equality audit is with the coordinator, accepted 2026-12-24 (its gaps are numbered in `BACKLOG.md`). Macha's own,
   after the live inputs, a design for each before any code, in this order: 10 (a reinstalled founder founds a second cluster;
   inferred, so prove it first), 2 (ingest jobs lost with their node), 8 (the replica count is each node's), 9 (scans run only on
   the lowest id). Which release takes them is the maintainer's to say. Gap 1 is Dagda's to mend (proposed for its
   0.10.0; `BACKLOG.md`); the coordinator takes the rest to the maintainer.
+- Dagda 0.9.0 (contract version 9), at its repin: a lease answer says how it settled (`lease::Settled`) and carries `proposed`; after
+  `may_land` or `short_of_majority` ask `standing()` with it, and stop parsing `why`. Guide: its `docs/guide/leases.md`.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
 - Remove `/home/maintainer/macha-rootpw` from every build node once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
