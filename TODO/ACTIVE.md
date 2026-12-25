@@ -623,6 +623,15 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-25, the maintainer: a film's copied AAC and its last segment are mended in 0.98.0**, with no patch release and no
+  deploy. Done in `8b779e23`. Reason: the playlist named a segment that was never made, at the end of some films.
+- **2026-12-25, the maintainer, relayed by LDC: law 2's shares are on by default in 0.98.0.** Collection runs at the background
+  share and no bandwidth fraction may be zero. Reason: background work always has a share. It is built after the live inputs.
+- **2026-12-25, the maintainer: a live channel may be paused only by somebody with the recording role.** Reason: a pause keeps
+  bytes on the nodes as a recording does.
+- **2026-12-25, Macha: a live window asks the ledger with its own lock free, and counts the coming segment in the three
+  targets it keeps.** Reason: the ledger may call another holder's shed callback while it answers; and a window of three
+  targets without the new segment would end at four.
 - **2026-12-24, Macha: a plugin's sandbox is a systemd unit, one instance a connection.** `macha-live.socket` with
   `Accept=yes`, not a plain child of Macha. Reason: a child has Macha's user, its credentials directory and
   `CAP_LINUX_IMMUTABLE`; the four live kernels are built without Landlock; and Macha needs no new privilege to connect.
