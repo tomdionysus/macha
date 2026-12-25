@@ -17,6 +17,9 @@ are finished and in `COMPLETED.md`. Next, in order:
 1. The `macha-live-http` plugin works against a test server and is installed with its runner and units (COMPLETED.md,
    2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
+   **Law 2's new text is in `docs/principles-and-laws.md`** (relayed by LDC from the maintainer, 2026-12-25: "Carry it as
+   written"; source Dagda `eed9af232`). The client repositories carry their own copies. Where Macha does not keep it yet is in
+   `BACKLOG.md`; which release takes that is the maintainer's to say.
 2. The channel session, in slices:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).

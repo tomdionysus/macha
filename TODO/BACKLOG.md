@@ -63,13 +63,32 @@ written before the port; re-read the code before acting on one.**
   `RetainedMemoryLedger::acquire`; smooth spool pacing; an end-to-end
   shedding test.
 
+## Law 2's background share (2026-12-25)
+
+The law now reserves a share for every kind of background work, rising with its backlog and never zero
+(`docs/principles-and-laws.md`). Read in the docs and configuration, not measured; where the code does not keep it:
+
+- `maintenance.busy_bandwidth_fraction` is 0 by default and may be set so: rebalance and scrub earn nothing on a busy node.
+  `idle_bandwidth_fraction` may be set to 0 too.
+- `maintenance.collect_garbage` is off by default: no tombstone, claim or sweep is ever retired. The maintainer ruled that
+  gate before this law; ask before changing it.
+- `repair_weight` is a fixed 5 to 95: it does not rise with the backlog.
+- To check in code: whether media profiling and the scanner stop outright while something plays (`yielded_to_playback`),
+  whether `foreground_quiet_ms` still gates anything, and what the loader's reserved share is outside FUSE and memory.
+- Repair, rebalance, scrub and sweeps are Dagda's; its background share is in work there. Macha's part is the options, their
+  defaults and its own scan and profiling. Design first.
+
+## Fragment plans that promise one too many (2026-12-25)
+
+Found by reading, not reproduced. A player asking for the last listed segment would be answered `500 segment_not_ready`.
+
+- **Sound alone in fMP4**: the muxer cuts every `segment_duration`, the plan opens with a 2 s segment, so the counts can
+  differ by one.
+- **A copied film whose sound starts after the first boundary** carries boundaries and makes fewer segments than planned;
+  `test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward` holds that as it is.
+
 ## Catalogue
 
-- **A renamed item keeps its old place in title order** (found by Core, 2026-12-24; read in the code, not reproduced).
-  `PATCH` on `/api/v1/catalogue/items/{id}` with `title` alone leaves `sort_title` as it was (`apply_item_fields`), the scanner
-  sets the two alike, and the lists order by `sort_title`. Proposed: when `title` changes, `sort_title` is not sent, and the
-  stored one is empty or equals the old title, it becomes the new title; one that was chosen is kept. `PUT` is right already.
-  Tests first: both cases, and a `PATCH` that sends both. **Goes into 0.98.0** (the maintainer, 2026-12-24, direct).
 - **The catalogue's cost and residency**: the
   [plan](2026-10-06-catalogue-materialised-view.md) (stages below); `catalogue/status`
   asks the store for every artwork.
