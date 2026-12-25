@@ -28,10 +28,20 @@ are finished and in `COMPLETED.md`. Next, in order:
      - Run on build-6, 2026-12-25: without the filter the new case fails before the first fragment, as reported. With it the
        film is produced to its end (exit 0, no error, 12000 ms), and `libav_ingest` is 13 of 13, the other `media_engine`
        cases 7 of 7.
-     - **The new case still fails, on another matter:** the plan has 7 entries for 12.0607 s and 6 fragments are made, so a playlist
-       would name a last segment, of 0.06 s, that never comes. Cause not known: the generated file's stated length, or the
-       planner. Find out which; if it is the planner, tell the maintainer before mending it.
-     - Then rerun `build/scratch/film-final.sh` (any build node; it needs `film-red.py` run first if sources changed), and commit.
+     - The new case still fails at its fragment count, 6 made for 7 planned, which is an older defect of the planner:
+       `fixed_vod_durations` cuts the container's whole length, so sound that outlasts the picture across a boundary is given a
+       segment of its own, and segments are cut only at pictures. By reading, a player asking for it is answered `500
+       segment_not_ready` for ever; not tried with a player.
+     - **Ruled 2026-12-25, direct: "Fix in 0.98.0".** Design: one planner in `media_vod` (there are two copies of
+       `fixed_vod_durations` now, in `media_engine.cpp` and `media_engine_common.cpp`). It cuts only where more than 0.5 s of
+       picture follows, and the last segment runs to the end of the sound. The picture's end is the stream's own length;
+       Matroska states it only in the `DURATION` tag. An end more than 90 s before the container's is not believed (a stale
+       tag), and the container's is used. `HlsVodPlan` carries the end, so `reseek_hls_vod` plans alike.
+     - Tests: the planner's arithmetic (`test_media_playback.cpp`), a transcoded Matroska film whose sound runs 3 s past its
+       picture, and the film case as it stands. Then `film-red.py`, `film-final.sh` (any build node), and commit.
+     - **Two like faults, found by reading, not reproduced; tell the maintainer, do not mend unasked:** sound alone in fMP4 is
+       cut by the muxer every `segment_duration`, while its plan opens with a 2 s segment, so the counts can differ by one;
+       and a copied film whose sound starts after the first boundary makes fewer segments than planned (a test holds that as it is).
    - **Now:** the window's bytes on the node's retained-memory ledger (designed in the plan file), then the owner that keeps one
      session for each channel being watched.
      How the ingest works:
