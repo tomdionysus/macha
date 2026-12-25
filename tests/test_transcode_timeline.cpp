@@ -343,6 +343,31 @@ MACHA_HEAVY_TEST("transcode_timeline", test_transcoded_audio_and_video_carry_the
     CHECK(run.timeline.audio.span_seconds() > kSourceSeconds * 0.95);
 }
 
+MACHA_TEST("transcode_timeline", test_sound_past_the_picture_belongs_to_the_last_fragment) {
+    // Fragments are cut at pictures, and none follows 10 s: a boundary there would
+    // promise a fragment that is never made.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    REQUIRE(transcode_available(*engine));
+
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 10.0;
+    shape.audio_past_picture_seconds = 3.0;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    const auto run =
+        transcode(*engine, synthesized, temp.path() / "spill", std::chrono::milliseconds{0});
+    report("sound past the picture", run);
+    CHECK(run.production_error.empty());
+    CHECK(run.probed_seconds > 12.9);
+    CHECK(run.segments == run.planned_segments);
+    CHECK(std::fabs(run.planned_seconds - run.probed_seconds) < 0.002);
+    // All of the sound is carried.
+    CHECK(run.timeline.audio.end_seconds > run.probed_seconds - 0.25);
+}
+
 MACHA_HEAVY_TEST("transcode_timeline", test_transcoded_seek_starts_both_streams_at_the_origin) {
     // A seek generation's timeline is relative to zero for both streams; one
     // stream honouring the seek offset and not the other is silent in the playlist.
@@ -684,9 +709,12 @@ struct RemuxRun {
 };
 
 // A stream-copy generation planned by the engine from the source's own keyframe
-// index, consumed in order until the store stops producing.
+// index, or with its picture transcoded for want of one, consumed in order until the store stops
+// producing.
 RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
-               const std::filesystem::path& spill, std::chrono::milliseconds segment_duration) {
+               const std::filesystem::path& spill, std::chrono::milliseconds segment_duration,
+               MediaTransform video = MediaTransform::copy) {
+    const bool may_transcode = video == MediaTransform::transcode;
     const auto source = memory_source(synthesized, "remux");
     const auto probe = engine.probe(source, std::chrono::milliseconds{30000});
 
@@ -698,14 +726,14 @@ RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
     plan.subtitle_stream = -1;
     plan.video = MediaTransform::copy;
     plan.audio = MediaTransform::copy;
-    plan.video_codec = "mpeg4";
+    plan.video_codec = may_transcode ? "h264" : "mpeg4";
     plan.audio_codec = "aac";
 
-    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, segment_duration, false,
-                                      std::chrono::milliseconds{60000});
+    auto vod = engine.prepare_hls_vod(source, plan, probe.duration_seconds, segment_duration,
+                                      may_transcode, std::chrono::milliseconds{60000});
     REQUIRE(!vod.segment_durations.empty());
-    // Still a copy: the planner used the keyframe index rather than refusing it.
-    REQUIRE(vod.playback.video == MediaTransform::copy);
+    // A copy still: the planner used the keyframe index rather than refusing it.
+    REQUIRE(vod.playback.video == video);
     REQUIRE(vod.playback.audio == MediaTransform::copy);
 
     RemuxRun run;
@@ -794,6 +822,30 @@ MACHA_TEST("media_engine",
         boundary += run.planned[i];
         previous = one;
     }
+}
+
+MACHA_TEST("media_engine", test_aac_from_a_transport_stream_is_copied_into_fragments) {
+    // A transport stream has no keyframe index, so the picture is transcoded. Its
+    // AAC frames each carry a header that has to come off on the way into MP4.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 12.0;
+    shape.h264 = true;
+    const auto synthesized = synthesize_source(temp.path() / "source.ts", "mpegts", shape);
+
+    const auto run = remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{2},
+                           MediaTransform::transcode);
+    CHECK(run.exit_code == 0);
+    CHECK(run.state.error.empty());
+    REQUIRE(run.fragments.size() == run.planned.size());
+    const auto whole = measure(run.whole());
+    REQUIRE(whole.video.present);
+    REQUIRE(whole.audio.present);
+    CHECK(whole.video.span_seconds() > shape.seconds - 0.5);
+    CHECK(whole.audio.span_seconds() > shape.seconds - 0.5);
 }
 
 MACHA_TEST("media_engine", test_every_remux_fragment_opens_on_a_sync_sample) {

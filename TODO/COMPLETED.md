@@ -1,6 +1,17 @@
 # Completed and tested
 
-Last updated: 2026-12-24. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-25. Documents named below without a path are in `archive/`.
+
+## 2026-12-25 -- A film's copied AAC, and its last segment
+
+On `feature/stack-config`, both ruled into 0.98.0. AAC from MPEG-TS is given its MP4 header when it is copied into fragments
+(`aac_filter`, shared with the live ingest). One planner, `media_vod::fixed_durations`, replaces two copies: it cuts only where
+more than 0.5 s of picture follows, and the last segment runs to the end of the sound, so every listed segment is made. The
+picture's end is the stream's length, or Matroska's `DURATION` tag; one more than 90 s short of the media's is not believed.
+
+Release build on build-1. Against the old planner the three new cases failed: 6 fragments for 7 planned, 3 for 4, and 5 checks of
+the arithmetic. With the new one: `libav_ingest` 13 of 13, `media_engine` 8 of 8, `transcode_timeline` 8 of 8, `media_playback`
+21 of 21. The sources were synthesized: no real film and no player has been tried. The suite and the sanitizers wait for the gate.
 
 ## 2026-12-24 -- Live inputs: the ingest through libav; a renamed item's sort title
 

@@ -19,6 +19,7 @@ extern "C" {
 #include <libavutil/dovi_meta.h>
 #include <libavutil/error.h>
 #include <libavutil/opt.h>
+#include <libavutil/parseutils.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/version.h>
 #include <libswresample/swresample.h>
@@ -404,29 +405,23 @@ int choose_width(const AVCodecParameters* input, int target_height) {
     return std::max(2, scaled & ~1);
 }
 
-// A transcode generation answers only once its first fragment is encoded, so
-// that fragment is short. The segmenter forces a keyframe at each planned cut,
-// so the encoder's GOP does not constrain it. Later fragments keep the target.
-constexpr double kStartupFragmentSeconds = 2.0;
-
-std::vector<double> fixed_vod_durations(double duration_seconds, double seek_seconds,
-                                        double segment_seconds) {
-    const double remaining = std::max(0.0, duration_seconds - seek_seconds);
-    if (!(remaining > 0.001) || !(segment_seconds > 0.001))
-        throw std::runtime_error("media duration is unavailable for VOD planning");
-    std::vector<double> durations;
-    double left = remaining;
-    const double first = std::min(segment_seconds, kStartupFragmentSeconds);
-    if (left > first + 0.001) {
-        durations.push_back(first);
-        left -= first;
+// Where the picture ends, from the start of the media; zero where the file does
+// not say. Matroska says it only in a tag: libav gives such a stream the
+// container's length.
+double picture_end_seconds(const AVFormatContext* format, const AVStream* stream) {
+    if (const auto* tag =
+            av_dict_get(stream->metadata, "DURATION", nullptr, AV_DICT_IGNORE_SUFFIX)) {
+        int64_t end_us = 0;
+        if (av_parse_time(&end_us, tag->value, 1) >= 0 && end_us > 0)
+            return static_cast<double>(end_us) / AV_TIME_BASE;
     }
-    while (left > segment_seconds + 0.001) {
-        durations.push_back(segment_seconds);
-        left -= segment_seconds;
-    }
-    durations.push_back(std::max(0.001, left));
-    return durations;
+    if (stream->duration == AV_NOPTS_VALUE || stream->duration <= 0)
+        return 0.0;
+    int64_t end_us = av_rescale_q(stream->duration, stream->time_base, AV_TIME_BASE_Q);
+    if (stream->start_time != AV_NOPTS_VALUE && format->start_time != AV_NOPTS_VALUE)
+        end_us += av_rescale_q(stream->start_time, stream->time_base, AV_TIME_BASE_Q) -
+                  format->start_time;
+    return static_cast<double>(end_us) / AV_TIME_BASE;
 }
 
 void materialise_deferred_seek_index(AVFormatContext* format, int video_stream,
@@ -995,8 +990,10 @@ struct StreamPipeline {
     // timebase, since rescaling can collapse two source DTS values into one tick.
     MediaTimestampRepairState copy_timestamps;
     bool copy_repair_reported{};
-    // A packet the decoder refuses as invalid data (a partial AC-3 frame after a container
-    // seek, say) is dropped, as ffmpeg does, and reported once.
+    // For AAC copied into fMP4; null otherwise.
+    AvFilterOwner copy_filter;
+    // A packet the decoder or the filter refuses as invalid data (a partial AC-3 frame after a
+    // container seek, say) is dropped, as ffmpeg does, and reported once.
     bool invalid_packet_reported{};
     // Encoded streams need the same repair: rescaling can collapse adjacent DTS.
     MediaTimestampRepairState encoded_timestamps;
@@ -1656,6 +1653,8 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                 pipe->output_stream->codecpar->codec_tag = codec_tag('h', 'v', 'c', '1');
             pipe->output_stream->time_base = input_stream->time_base;
             pipe->output_stream->sample_aspect_ratio = input_stream->sample_aspect_ratio;
+            if (!mpegts)
+                pipe->copy_filter = aac_filter(input_stream);
         } else if (type == MediaStreamType::video) {
             setup_video_transcode(*pipe, in, out, plan, segment_duration, video_decoder_threads,
                                   video_encoder_threads);
@@ -1777,6 +1776,21 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                     if (presentation != AV_NOPTS_VALUE && presentation < first) {
                         av_packet_unref(packet.get());
                         continue;
+                    }
+                    if (pipe.copy_filter) {
+                        av_require(av_bsf_send_packet(pipe.copy_filter.get(), packet.get()),
+                                   "send packet to AAC filter");
+                        rc = av_bsf_receive_packet(pipe.copy_filter.get(), packet.get());
+                        if (rc == AVERROR_INVALIDDATA) {
+                            if (!pipe.invalid_packet_reported) {
+                                pipe.invalid_packet_reported = true;
+                                Log::warn("libav AAC filter dropping invalid packets media=" +
+                                          source.media_id +
+                                          " stream=" + std::to_string(pipe.input_index));
+                            }
+                            continue;
+                        }
+                        av_require(rc, "receive packet from AAC filter");
                     }
                     const auto repairs_before = pipe.copy_timestamps.repair_count();
                     prepare_copy_packet(pipe, packet.get(), origin);
@@ -2319,8 +2333,9 @@ class LibavMediaEngine final : public MediaEngine {
                                      "VOD planning timed out while loading video seek index");
                 result.video_random_access_points =
                     video_keyframe_seconds(format, result.playback.video_stream);
-                result.segment_durations =
-                    fixed_vod_durations(source_duration_seconds, requested_seek, segment);
+                result.picture_end_seconds = picture_end_seconds(format, stream);
+                result.segment_durations = media_vod::fixed_durations(
+                    source_duration_seconds, result.picture_end_seconds, requested_seek, segment);
                 result.playback.seek = std::chrono::milliseconds(requested_ms);
                 result.playback.seek_offset = {};
                 Log::debug(
@@ -2330,7 +2345,7 @@ class LibavMediaEngine final : public MediaEngine {
             }
         } else {
             result.segment_durations =
-                fixed_vod_durations(source_duration_seconds, requested_seek, target);
+                media_vod::fixed_durations(source_duration_seconds, 0.0, requested_seek, target);
             result.playback.seek = std::chrono::milliseconds(requested_ms);
             result.playback.seek_offset = {};
         }

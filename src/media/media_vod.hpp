@@ -35,6 +35,13 @@ std::optional<IndexedPlan> indexed_plan(std::span<const double> keyframe_seconds
                                         double duration_seconds, int64_t requested_seek_ms,
                                         double target_segment_seconds);
 
+// The segments of a picture Macha encodes, or of sound alone, from the seek to
+// the end of the media. A segment is cut only where picture follows, so sound
+// that outlasts the picture belongs to the last one. `picture_end_seconds` is
+// zero where it is not known or there is no picture.
+std::vector<double> fixed_durations(double duration_seconds, double picture_end_seconds,
+                                    double seek_seconds, double segment_seconds);
+
 // Matroska/WebM defers Cues parsing until a seek; materialise the index before
 // inspecting AVStream's entries, or it can look complete but very sparse.
 bool requires_seek_index_materialisation(std::string_view input_format_name);

@@ -9,31 +9,6 @@
 #include <stdexcept>
 
 namespace macha {
-namespace {
-// Keep in step with media_engine.cpp: a short first fragment so a generation
-// answers sooner.
-constexpr double kStartupFragmentSeconds = 2.0;
-
-std::vector<double> fixed_vod_durations(double duration_seconds, double seek_seconds,
-                                        double segment_seconds) {
-    const double remaining = std::max(0.0, duration_seconds - seek_seconds);
-    if (!(remaining > 0.001) || !(segment_seconds > 0.001))
-        throw std::runtime_error("media duration is unavailable for VOD planning");
-    std::vector<double> durations;
-    double left = remaining;
-    const double first = std::min(segment_seconds, kStartupFragmentSeconds);
-    if (left > first + 0.001) {
-        durations.push_back(first);
-        left -= first;
-    }
-    while (left > segment_seconds + 0.001) {
-        durations.push_back(segment_seconds);
-        left -= segment_seconds;
-    }
-    durations.push_back(std::max(0.001, left));
-    return durations;
-}
-} // namespace
 
 std::optional<HlsVodPlan> reseek_hls_vod(const HlsVodPlan& prepared,
                                          std::chrono::milliseconds requested_seek,
@@ -74,12 +49,13 @@ std::optional<HlsVodPlan> reseek_hls_vod(const HlsVodPlan& prepared,
         result.segment_durations = std::move(indexed->segment_durations);
     } else {
         // Transcoded video: the encoder starts exactly at the request, offset zero,
-        // and lays down its own GOP via fixed_vod_durations, so no keyframe or density
+        // and lays down its own GOP via fixed_durations, so no keyframe or density
         // check applies. Audio alone takes the same plan.
         result.playback.seek = std::chrono::milliseconds(requested_ms);
         result.playback.seek_offset = {};
-        result.segment_durations = fixed_vod_durations(
-            prepared.source_duration_seconds, requested_seconds, prepared.seek_segment_seconds);
+        result.segment_durations = media_vod::fixed_durations(
+            prepared.source_duration_seconds, prepared.picture_end_seconds, requested_seconds,
+            prepared.seek_segment_seconds);
     }
     return result;
 }

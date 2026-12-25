@@ -1077,6 +1077,41 @@ MACHA_FAST_TEST("media_playback", test_vod_plans_follow_the_keyframe_index) {
     CHECK(reason == "no-keyframe-index");
 }
 
+MACHA_FAST_TEST("media_playback", test_a_fixed_plan_cuts_only_where_picture_follows) {
+    using Durations = std::vector<double>;
+    const auto same = [](const Durations& got, const Durations& wanted) {
+        return std::equal(got.begin(), got.end(), wanted.begin(), wanted.end(),
+                          [](double a, double b) { return std::abs(a - b) < 0.0005; });
+    };
+    // A short first segment, then the target, then what is left.
+    CHECK(same(media_vod::fixed_durations(13.0, 0.0, 0.0, 4.0), {2.0, 4.0, 4.0, 3.0}));
+    // A few frames of sound past a boundary are not a segment, stated or not.
+    CHECK(same(media_vod::fixed_durations(10.06, 0.0, 0.0, 4.0), {2.0, 4.0, 4.06}));
+    CHECK(same(media_vod::fixed_durations(10.06, 10.0, 0.0, 4.0), {2.0, 4.0, 4.06}));
+    // The picture ends on the 10 s boundary and the sound goes on.
+    CHECK(same(media_vod::fixed_durations(13.0, 10.0, 0.0, 4.0), {2.0, 4.0, 7.0}));
+    // Both are measured from the seek.
+    CHECK(same(media_vod::fixed_durations(13.0, 10.0, 4.0, 4.0), {2.0, 7.0}));
+    CHECK(same(media_vod::fixed_durations(13.0, 10.0, 11.0, 4.0), {2.0}));
+    // An end that cannot be this picture's is not believed.
+    CHECK(media_vod::fixed_durations(200.0, 100.0, 0.0, 4.0).size() == 51);
+    CHECK(same(media_vod::fixed_durations(13.0, 40.0, 0.0, 4.0), {2.0, 4.0, 4.0, 3.0}));
+    // A target below the start-up length is the first segment's too.
+    CHECK(same(media_vod::fixed_durations(3.0, 0.0, 0.0, 1.0), {1.0, 1.0, 1.0}));
+
+    // A re-seek plans from the same picture.
+    HlsVodPlan prepared;
+    prepared.playback.mode = PlaybackMode::transcode;
+    prepared.playback.video = MediaTransform::transcode;
+    prepared.source_duration_seconds = 13.0;
+    prepared.picture_end_seconds = 10.0;
+    prepared.seek_segment_seconds = 4.0;
+    prepared.reusable_seek = true;
+    const auto sought = reseek_hls_vod(prepared, 4s);
+    REQUIRE(sought.has_value());
+    CHECK(same(sought->segment_durations, {2.0, 7.0}));
+}
+
 MACHA_FAST_TEST("media_playback", test_media_vocabulary_names_containers_codecs_and_subtitles) {
     // Every file the catalogue admits is one playback can name.
     for (std::string_view ext : {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".mpg", ".mpeg",

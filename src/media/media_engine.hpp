@@ -171,6 +171,8 @@ struct HlsVodPlan {
     // Retained seek-planning state, so a seek-only PATCH can create a new
     // generation without reprobing the source or rebuilding its index.
     double source_duration_seconds{};
+    // Of a picture to be encoded; zero where the file does not say.
+    double picture_end_seconds{};
     double seek_segment_seconds{};
     std::vector<double> video_random_access_points;
     bool reusable_seek{};

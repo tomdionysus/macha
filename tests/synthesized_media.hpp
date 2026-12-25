@@ -80,6 +80,8 @@ struct SourceShape {
     // Audio stored this far behind the video it accompanies, as many real files
     // do; written without interleaving so the file keeps that order.
     double audio_lag_seconds{};
+    // Audio that goes on this long after the last picture.
+    double audio_past_picture_seconds{};
     // AC-3 or MP3 rather than AAC.
     bool ac3{};
     bool mp3{};
@@ -334,7 +336,8 @@ inline Synthesized synthesize_source(const std::filesystem::path& path,
     require_av(av_frame_get_buffer(audio_frame, 0), "allocate source audio buffer");
 
     const int64_t total_video_frames = static_cast<int64_t>(shape.seconds * kFrameRate);
-    const int64_t total_audio_samples = static_cast<int64_t>(shape.seconds * kSampleRate);
+    const int64_t total_audio_samples =
+        static_cast<int64_t>((shape.seconds + shape.audio_past_picture_seconds) * kSampleRate);
     const int64_t audio_start_sample =
         static_cast<int64_t>(shape.audio_start_seconds * kSampleRate);
 
@@ -391,8 +394,9 @@ inline Synthesized synthesize_source(const std::filesystem::path& path,
             audio_sample += audio_frame_size;
         }
     }
-    // The lagging audio's tail.
-    while (lag_samples > 0 && audio_sample < total_audio_samples) {
+    // The tail of audio that lags the picture or outlasts it.
+    const bool audio_tail = lag_samples > 0 || shape.audio_past_picture_seconds > 0.0;
+    while (audio_tail && audio_sample < total_audio_samples) {
         require_av(av_frame_make_writable(audio_frame), "make source audio frame writable");
         for (int channel = 0; channel < kChannels; ++channel) {
             auto* samples = reinterpret_cast<float*>(audio_frame->data[channel]);

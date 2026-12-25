@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace macha::media_vod {
 namespace {
@@ -18,6 +19,13 @@ constexpr double kMillisecondSlack = 0.000001;
 // would wait unreasonably (kMaximumFragmentSeconds).
 constexpr double kMaximumFragmentSeconds = 90.0;
 constexpr double kMaximumTailSeconds = 90.0;
+// A generation answers only once its first fragment is encoded, so that fragment
+// is short. The segmenter forces a keyframe at each planned cut, so the encoder's
+// GOP does not constrain it. Later fragments keep the target.
+constexpr double kStartupFragmentSeconds = 2.0;
+// The least picture worth a segment of its own. A file's stated length may be a
+// few audio frames more than its picture's.
+constexpr double kLeastLastSegmentSeconds = 0.5;
 
 bool format_token(std::string_view names, std::string_view wanted) {
     size_t begin = 0;
@@ -120,6 +128,29 @@ std::optional<IndexedPlan> indexed_plan(std::span<const double> keyframe_seconds
         return std::nullopt;
 
     return result;
+}
+
+std::vector<double> fixed_durations(double duration_seconds, double picture_end_seconds,
+                                    double seek_seconds, double segment_seconds) {
+    const double remaining = duration_seconds - seek_seconds;
+    if (!(remaining > kMinimumDuration) || !(segment_seconds > kMinimumDuration))
+        throw std::runtime_error("media duration is unavailable for VOD planning");
+    // An end far short of the media's is a tag left from another file, not a picture.
+    const bool believed =
+        picture_end_seconds > 0.0 && duration_seconds - picture_end_seconds <= kMaximumTailSeconds;
+    const double picture =
+        believed ? std::min(remaining, picture_end_seconds - seek_seconds) : remaining;
+
+    std::vector<double> durations;
+    double planned = 0.0;
+    double next = std::min(segment_seconds, kStartupFragmentSeconds);
+    while (picture - (planned + next) > kLeastLastSegmentSeconds) {
+        durations.push_back(next);
+        planned += next;
+        next = segment_seconds;
+    }
+    durations.push_back(remaining - planned);
+    return durations;
 }
 
 bool requires_seek_index_materialisation(std::string_view input_format_name) {

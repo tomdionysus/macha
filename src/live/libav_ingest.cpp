@@ -6,7 +6,6 @@
 #include "media/media_timestamps.hpp"
 
 extern "C" {
-#include <libavcodec/bsf.h>
 #include <libavutil/mathematics.h>
 #include <libavutil/mem.h>
 }
@@ -114,30 +113,6 @@ class Input {
   private:
     AVFormatContext* format_;
 };
-
-struct AvFilterDeleter {
-    void operator()(AVBSFContext* value) const noexcept {
-        av_bsf_free(&value);
-    }
-};
-using AvFilterOwner = std::unique_ptr<AVBSFContext, AvFilterDeleter>;
-
-// Broadcast AAC has a header on every frame, which MP4 does not take. The muxer
-// adds this filter itself, but not with delay_moov. It leaves other AAC as it is.
-AvFilterOwner aac_filter(const AVStream* from) {
-    if (from->codecpar->codec_id != AV_CODEC_ID_AAC)
-        return nullptr;
-    const auto* kind = av_bsf_get_by_name("aac_adtstoasc");
-    if (!kind)
-        throw std::runtime_error("libav has no aac_adtstoasc filter");
-    AVBSFContext* raw = nullptr;
-    av_require(av_bsf_alloc(kind, &raw), "create the AAC filter");
-    AvFilterOwner filter(raw);
-    av_require(avcodec_parameters_copy(filter->par_in, from->codecpar), "copy AAC parameters");
-    filter->time_base_in = from->time_base;
-    av_require(av_bsf_init(filter.get()), "start the AAC filter");
-    return filter;
-}
 
 struct Track {
     AVStream* from{};

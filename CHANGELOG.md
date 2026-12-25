@@ -21,6 +21,10 @@
   of the catalogue and read only what changed. See [API conventions](docs/api.md#catalogue-lists).
 - API: renaming a catalogue item with a `PATCH` of `title` alone now moves it in title order: `sort_title` follows when
   it was empty or equal to the old title. A `sort_title` someone chose is kept.
+- Playback: a film in an MPEG-TS file whose AAC sound is copied into fragmented MP4 now plays. It failed before its first
+  segment.
+- Playback: a transcoded film whose sound outlasts its picture no longer lists a last segment that is never made. The
+  last segment runs to the end of the sound.
 - JSON: a text nested more than 64 arrays and objects deep is refused as malformed.
 - Management: `GET` and `PUT /api/v1/manage/catalogue/articles` read and set the articles, for the whole cluster.
 - Upgrade: catalogue shards are written in a new format (`MCAT0024`), and the manifest in another (`MCROOT19`) once
