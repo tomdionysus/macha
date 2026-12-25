@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-24, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-25, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -21,14 +21,17 @@ are finished and in `COMPLETED.md`. Next, in order:
    - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
    - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
    - `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: done against synthesized streams (`4d31f495`, COMPLETED.md).
-     Two of its cases have not been seen to fail for their own reason: the stop when told, and the cut at keyframes. The faults
-     tried for them (i1) changed nothing those tests can see. Give each a better fault with the next run of this code.
-   - **Found 2026-12-24, reproduced on build-6, ruled 2026-12-24 "Yes, fix in 0.98.0": a film from MPEG-TS with AAC does not play
-     when its sound is copied into fMP4.** Its picture is transcoded (a transport stream has no usable keyframe index), the AAC
-     keeps its ADTS headers, and the muxer refuses it: "Malformed AAC bitstream detected", then "drain the interleaver:
-     Operation not permitted", before the first fragment. `media_engine.cpp`, `add_stream`'s copy branch, has no
-     `aac_adtstoasc` filter. **Mend and its test are written, not run**: `aac_filter` is shared from `libav_support.hpp`. Not looked at: whether the
-     library holds such a file, and a real one.
+   - **In hand, uncommitted (2026-12-25): a film from MPEG-TS with AAC does not start when its sound is copied into fMP4** (ruled
+     2026-12-24, "Yes, fix in 0.98.0"). The copy branch of `add_stream` (`media_engine.cpp`) had no `aac_adtstoasc` filter; it now
+     uses the ingest's `aac_filter`, moved to `libav_support.hpp`. Files: those, `libav_ingest.cpp`,
+     `tests/test_transcode_timeline.cpp`, `CHANGELOG.md`.
+     - Run on build-6, 2026-12-25: without the filter the new case fails before the first fragment, as reported. With it the
+       film is produced to its end (exit 0, no error, 12000 ms), and `libav_ingest` is 13 of 13, the other `media_engine`
+       cases 7 of 7.
+     - **The new case still fails, on another matter:** the plan has 7 entries for 12.0607 s and 6 fragments are made, so a playlist
+       would name a last segment, of 0.06 s, that never comes. Cause not known: the generated file's stated length, or the
+       planner. Find out which; if it is the planner, tell the maintainer before mending it.
+     - Then rerun `build/scratch/film-final.sh` (any build node; it needs `film-red.py` run first if sources changed), and commit.
    - **Now:** the window's bytes on the node's retained-memory ledger (designed in the plan file), then the owner that keeps one
      session for each channel being watched.
      How the ingest works:
@@ -43,7 +46,7 @@ are finished and in `COMPLETED.md`. Next, in order:
        plain HTTP. It needs a check of its own.
      - Streams not chosen are discarded. Sound that fMP4 copy does not carry (MP2, common on broadcast) is left out with a
        warning until there is an audio transcode; a picture it does not carry, or nothing usable, is `unusable`.
-   - Then recording (lease and takeover designed 2026-12-24 in the plan file, its questions answered but one: does pause start a temporary recording), pause over
+   - Then recording (lease and takeover designed 2026-12-24 in the plan file, all its questions answered), pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
      the node yet; its configuration comes with the API.

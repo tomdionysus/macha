@@ -115,8 +115,8 @@ differs where live does: what is missed cannot be fetched again, so takeover is 
 
 **Settled by the maintainer, 2026-12-24 (question dialog):** takeover after **10 seconds**, not the 30 proposed; padding of **1 minute
 before and 5 after**, changeable for each recording; "Make a new role for it": recording has a role of its own, not the right to add
-a torrent. The same question asked whether pausing a channel nobody records starts a temporary recording (up to 2 hours, deleted
-when its viewer leaves); the answer named only the role, so **ask that again, with whether pausing needs the role**. 10 s is
+a torrent. **Pause (2026-12-25): "Yes, with the role only"**: pausing a channel nobody records starts a temporary recording, up to 2 hours,
+deleted when its viewer leaves, and needs the recording role. Without the role, pause reaches as far back as the live window. 10 s is
 shorter than `dead_after` (30 s by default), so takeover needs a sign of its own that the holder is gone. **To check in the code first:** how soon membership calls a node
 unreachable, whether a directory can be kept out of scans and listings, and what a commit a minute costs a Pi.
 
