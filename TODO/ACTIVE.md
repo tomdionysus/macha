@@ -100,11 +100,11 @@ are finished and in `COMPLETED.md`. Next, in order:
      commit, frozen as `build/scratch/places-tree`, red overlay `red/places`, run by `places-go.sh` (log `places-run.log`) only after the playback run has
      ended, for the same reason. Core, the phone client and Tizen were told of the 20 s limit on a wait, of places and of the quick first segments
      (2026-12-26; no answer needed).
-     **The channel list (ninth commit) is begun, unbuilt and frozen nowhere yet**: every difference between this tree and `places-tree`. Written:
+     **The channel list (ninth commit) is written and unbuilt**: every difference between this tree and `places-tree`:
      a programme's `id`, `subtitle`, `episode`, `live` and `repeat` in the plugin protocol (`live_protocol.*`, its test), in the XMLTV reader and in what the HTTP plugin
      sends, with tests of each; `LiveChannels` revisions (`listing()`, `changes_since()`); `LiveChannelOrder` (`src/live/live_channel_order.*`,
      `tests/test_live_channel_order.cpp`, both in `CMakeLists.txt`); `src/live/live_channels_api.*` (list, one, groups, guides, graphics)
-     with `tests/test_live_channels_api.cpp` (10 cases); the member `live_channels_api_` in `NodeServices`, the route in `Service::handle_http` (before `LiveApi`'s) and
+     with `tests/test_live_channels_api.cpp` (15 cases); the member `live_channels_api_` in `NodeServices`, the route in `Service::handle_http` (before `LiveApi`'s) and
      checks of both in `tests/test_node_services.cpp`. `/api/v1/live/changes` is written too, with its tests, `docs/streaming.md`, `docs/api.md` and the
      CHANGELOG's live entry. All of it unbuilt, and frozen as `build/scratch/channels-tree`, red overlays `red/channels-a` and `red/channels-b`: `bash build/scratch/channels-go.sh` runs it, only after the places run has ended. How it is built: the plan file, "How the channel list is built".
      How the ingest works:
@@ -120,7 +120,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      - Streams not chosen are discarded. Sound that a container does not carry (MP2 in fMP4, common on broadcast) is left
        out of that container with a warning until there is an audio transcode; a picture it does not carry refuses that container alone.
        A stream that no container carries is `unusable`.
-   - Then recording (lease and takeover designed 2026-12-24 in the plan file, all its questions answered), pause over
+   - Then recording, begun 2026-12-26 with the checks the design asked for: one is done (how a lost holder is noticed in 10 s), two remain (a
+     directory out of the library's sight, the cost of a commit); see "Recording" in the plan file, all its questions answered. No code yet. Then pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
 

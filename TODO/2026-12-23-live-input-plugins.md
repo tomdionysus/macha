@@ -287,8 +287,19 @@ differs where live does: what is missed cannot be fetched again, so takeover is 
 before and 5 after**, changeable for each recording; "Make a new role for it": recording has a role of its own, not the right to add
 a torrent. **Pause (2026-12-25): "Yes, with the role only"**: pausing a channel nobody records starts a temporary recording, up to 2 hours,
 deleted when its viewer leaves, and needs the recording role. Without the role, pause reaches as far back as the live window. 10 s is
-shorter than `dead_after` (30 s by default), so takeover needs a sign of its own that the holder is gone. **To check in the code first:** how soon membership calls a node
-unreachable, whether a directory can be kept out of scans and listings, and what a commit a minute costs a Pi.
+shorter than `dead_after` (30 s by default), so takeover needs a sign of its own that the holder is gone. **To check in the code first:** whether a directory can be kept out of
+scans and listings, and what a commit a minute costs a Pi.
+
+**Checked, 2026-12-26: membership cannot tell in 10 s.** Peers beat every 5 s and `Membership::active()` and `directly_reachable()` both go by
+`dead_after`, 30 s by default. Lowering that for the whole cluster would move everything else that goes by it, so a recording has a sign of its own:
+**the nodes next in its ranking ask the holder, every 2 s, over the control class, whether it still holds it, and claim after 10 s without an answer
+(decided by Macha, 2026-12-26).** Nothing is written into the metadata for it, only nodes that could take over ask, and the answer can carry
+the progress the API shows. A holder that answers "no" is taken over from at once.
+
+**Not found so far:** any rule in `src` that hides a path. The only names the source sets apart are ingest's temporary files (`.macha...`,
+`src/acquisition/ingest.cpp`); how the scanner and the listings treat them is still to be read. The model to follow for the record is
+`src/torrent/torrent_request.*` (encode, decode, merge of one, merge of the collection) and, for its place in the snapshot, every use of `torrent_requests` in
+`src/metadata/metadata.cpp` and `metadata_merge.cpp`.
 
 ## Sources and responsibility
 
