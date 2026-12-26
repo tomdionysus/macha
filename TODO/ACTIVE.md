@@ -76,8 +76,13 @@ are finished and in `COMPLETED.md`. Next, in order:
      and unbuilt**, on top of `LiveSessions`: `src/config*`, `src/live/live_channels.*`, `src/live/socket_plugin_process.*`,
      `tests/test_runtime_dependencies.cpp`, `macha.yaml.example`. Frozen in `build/scratch/config-tree`; the queued run proves it last,
      red with the previous `config.cpp`. Commit it after `LiveSessions`, on its own.
-   - **Then:** the owner of the live parts (`LiveInputs`) and its place in the composition root, then the API for watching. Both are
-     designed in the plan file and not written.
+   - The owner of the live parts, `LiveInputs`: written, **unstaged, unbuilt and in no queued run yet** (`src/live/live_inputs.*`,
+     `tests/test_live_inputs.cpp`, two lines of `CMakeLists.txt`). With it: `LivePluginSource::run()` leaves `finish()` to its owner,
+     and `LiveSessions::run_next()` gives a channel's place back when its session throws (`tests/live_fakes.hpp`,
+     `test_a_session_that_throws_gives_its_place_back`). `src/live/live_sessions.cpp` and those tests therefore differ from
+     `build/scratch/sessions-tree`: commit `LiveSessions` from the frozen tree, this after it.
+   - **Then:** its place in the composition root (decided in the plan file, "The wiring"; not written), one build of both, then the
+     API for watching.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.

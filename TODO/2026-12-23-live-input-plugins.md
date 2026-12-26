@@ -97,16 +97,20 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - `settings` goes to the plugin unread, as JSON. A plain scalar that is a JSON number, `true`, `false` or `null` is that, and all else is
     text, so `yes` and `0042` in a header stay as written. It may hold a cookie, so it is never logged.
   - The rules for a name and a socket's path are the live classes' own (`live_source_name`, `SocketPluginProcess::can_reach`).
-- **The wiring (design, 2026-12-26; not written).** `LiveInputs`, one class in `src/live/`, owns the live parts of a node and is started and
-  stopped by `NodeServices` like its neighbours. It is handed, for each enabled source, its name, settings and a `PluginProcess`; and the
-  `LiveIngest`, ledger, clock and logger. It holds `LiveChannels`, a `LivePluginSource` for each source and `LiveSessions`; `start()` runs a
-  supervised thread for each source and `live.channels` workers; `stop()` ends the workers, then the sources. With no source it
-  starts no thread and lists nothing. Tests use fakes for the process and the ingest.
-  - `NodeServices` makes the `SocketPluginProcess`es. It cannot make the `LibavIngest`: that file is compiled into the executables, not into
-    `macha_core`. So `main` makes it and hands it down through `Service`, not through a registered factory as `MediaEngine` has.
-  - A supervised loop runs its body again after a fault, but `LivePluginSource::run()` is called once and `finish()` is for good: settle
-    this first (`finish()` moves out of `run()` to the owner, or the loop runs `step()`).
-  - A `live` change on a reload takes effect at restart, with a WARN that says so.
+- **The wiring.** `LiveInputs` (`src/live/`, written 2026-12-26, not built) owns the live parts of a node: `LiveChannels`, a
+  `LivePluginSource` with a supervised thread for each input, `LiveSessions` with `live.channels` supervised workers. `stop()` ends the
+  sessions, then the plugins. It calls each source's `finish()` itself after the join, since a thread waiting out a fault never would.
+  Each source keeps at most 8 MiB of guides and graphics. Its place in the root (decided, not written):
+  - `NodeServices` holds the `SocketPluginProcess`es and a `unique_ptr<LiveInputs>`, there only when a source is enabled; started
+    after streaming, asked to stop with it and stopped before it. Its lifecycle notes come only when it is there.
+  - `LibavIngest` is compiled into the executables, not into `macha_core`, so `main` makes it and hands it down as a `LiveIngest*`,
+    the last parameter of `Service` and of `NodeServices`. Not in `ServiceInstruments`, which production leaves empty. Sources
+    configured with no ingest is an error at construction.
+  - The live classes take a `Logger&`; the process has the static `Log`, whose logger a reload replaces. A small `Logger` that passes
+    to `Log` (`src/log.hpp`) joins them, so a reload's level reaches the live parts.
+  - A `live` change on a reload (`src/service/service_config.cpp`) takes effect at restart, with a WARN that says so and never prints settings.
+  - Tests: `test_node_services.cpp`, a node with a source whose socket nobody listens on starts, lists nothing and stops; one without
+    has no live part.
   - Before the API, to read: how `playback.cpp` (`parse_stream_route`, `handle_api`, from line 4139) and `service.cpp:260` route, defer
     and count sessions; whether the account limit can be shared without going through `PlaybackManager`.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
