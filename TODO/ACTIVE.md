@@ -17,22 +17,22 @@ missing from its first draft were UPnP replies (udp source port 1900 to random p
 open to any address; 7438 (plain HTTP behind the proxy) from the local subnet only, as a television uses it there; no router forwards it.
 The phone client makes a typed bare name `http://name:7438`; https for DNS names is ruled (below). A new listening port in Macha is named to LDC before it is deployed.
 
-**First: conforming to the cluster model, draft 4f** (`TODO/2026-12-26-cluster-model.md`: the steps, what is needed from Dannan and
-Dagda, the live plan and the decisions). The maintainer, relayed by LDC, 2026-12-26: "the focus is on building out and integrating
-with the new Dannan/Dagda structure". The build stop of that day is over. Questions go to LDC, which puts them to the maintainer.
-Next, in order:
-1. Step 1 there (a head set aside is never dropped by age): written in `../macha-cluster` (branch `feature/cluster-model`),
-   **staged, not committed**. The small rule is written on top of it, **unstaged**. One queued run proves both, red then green
-   (`build/scratch/keep-go.sh`; log `keep-run.log`, which prints `step 1 bad=` and `all bad=`; it builds the frozen copies
-   `build/scratch/keep-tree` and `hold-tree`, so the worktree may move on). When green, commit what is staged (step 1), then the
-   small rule as a commit of its own, push to both servers, tell LDC (it has been told both are written and not proved).
-   Step 2 is being written over the same files, so do not commit the small rule from the worktree: step 1 and the small rule
-   together are frozen as `refs/scratch/hold` (a local ref, never pushed); after step 1 is committed,
-   `git read-tree refs/scratch/hold` puts exactly the proved content in the index. If the run asks for a mend, make the ref again.
-2. Step 2, the standing port: begun; its state is in the plan file. Then steps 3 to 6.
-Waiting: LDC for the critical path and the headers to write against; the maintainer, through LDC, for which release takes it.
+**First: finish and release 0.98.0** (the maintainer, relayed by LDC, 2026-12-26: "0.98.0 first"). It carries the live crash fix. The
+cluster-model work goes in the next minor, on its own branch. The tag waits for the maintainer's fresh yes: send LDC the gate counts and the diff when
+ready. Merges to `develop`, tags and releases need that yes; feature branches are committed and pushed freely, to both servers.
+In order:
+1. **The set-aside head and the small rule.** Both are in 0.98.0. Written in `../macha-cluster` (branch `feature/cluster-model`, from
+   `b68c80ae`), not built until the queued run ends: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
+   the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
+   `keep-run.log`, which prints `step 1 bad=` and `all bad=`). When green: commit the index, then `git read-tree refs/scratch/hold`
+   and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
+   than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
+2. The live inputs, then the rest, as listed below.
 
-**Parked behind it, as they stand: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
+**Next minor: conforming to the cluster model, draft 4f** (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
+parked, unbuilt, in `../macha-cluster` and as `refs/scratch/standing` (local, never pushed).
+
+**The live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
 1. The `macha-live-http` plugin works against a test server and is installed with its runner and units (COMPLETED.md,
    2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
@@ -63,9 +63,9 @@ are finished and in `COMPLETED.md`. Next, in order:
    - A film's copied AAC and a film's last segment: done (COMPLETED.md, 2026-12-25). Two like faults, not reproduced, are in
      `BACKLOG.md` and wait for the maintainer's word.
    - The window's bytes on the node's retained-memory ledger: written, uncommitted in this tree (`src/live/live_window.*`,
-     `live_session.*` and their tests). The red cases fail as intended; the finished code is **not green**:
-     `live_window/test_what_it_holds_is_charged_to_the_node` fails at `tests/test_live_window.cpp:179` (12 of 13; live_session 9
-     of 9; log `build/scratch/window-run.log`). Find why, mend, re-run, then commit.
+     `live_session.*` and their tests). The red cases fail as intended. The one failure of the finished code
+     (`test_what_it_holds_is_charged_to_the_node`) was the test's: a segment a viewer is still being sent stays charged after the
+     window drops it, and the check in the loop left it out. Mended, not yet run (`build/scratch/window-run.sh`). Re-run, then commit.
    - **Then:** `LiveSessions` (a first draft, never compiled, in `build/scratch/sessions/`), the owner that keeps one session for each channel being watched (designed in the plan file).
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the

@@ -40,17 +40,14 @@ Needing nothing from Dannan or Dagda:
    `virgin_follower` (`src/service/maintenance.cpp:292`), and `docs/install-linux.md` and `docs/configuration.md`. A new node
    waits and says which command founds. A node with old stores serves merged reads and writes, alone (R27, 4.4). This also settles
    node-equality gap 10 (`BACKLOG.md`).
-   **Begun, nothing built.** `src/cluster/cluster_standing.hpp` is in the worktree: `ClusterStanding::place()` answers `waiting`,
-   `member` or `founder`; `ConfiguredStanding` answers from the configuration, as now, until Dannan has the founded state (D1). All
-   other edits are in `build/scratch/standing.py`, **not applied**: run it once (it checks each place it edits; `git status` shows
-   whether it ran). It hands the port to `Accounts`, `LocalState`, `LocalServices`, `MetadataManager`, `NodeServices` and
-   `Service` (test instrument `standing`), and adds `FakeStanding` to `tests/test_support.hpp`. Then:
-   - a new `tests/test_cluster_standing.cpp`, listed in `CMakeLists.txt`: a waiting node with no peers configured forms nothing,
-     and forms once it is the founder; a member alone forms nothing; a waiting node with old stores reads and writes; a founder
-     with no accounts is refused and a waiting node is not. Red: the old configuration tests put back in the three sources;
-   - clang-format, docs (`metadata.md`, `cluster.md`, `ath-map.md`; the install guide changes only with the founding act, D2);
-   - not in it: `virgin_follower`, which needs no change (a waiting node is refused in `discover_or_form`); the list with its
-     silent and retired times, which comes with step 3; what wakes a waiting node when it is founded (now the repair retry).
+   **Written, not built, parked for the next minor**: `refs/scratch/standing` in `../macha-cluster` (local; step 1 and the small rule
+   are under it). `src/cluster/cluster_standing.hpp`: `ClusterStanding::place()` answers `waiting`, `member` or `founder`;
+   `ConfiguredStanding` answers from the configuration, as now, until Dannan has the founded state (D1). It is handed to `Accounts`,
+   `LocalState`, `LocalServices`, `MetadataManager`, `NodeServices` and `Service` (test instrument `standing`); `FakeStanding` and
+   `tests/test_cluster_standing.cpp` test it. To do: clang-format; red (the old configuration tests put back) then green; docs
+   (`metadata.md`, `cluster.md`, `ath-map.md`; the install guide changes only with the founding act, D2). Not in it:
+   `virgin_follower`, which needs no change; the list with its times (step 3); what wakes a waiting node when it is founded
+   (now the repair retry).
 3. **Collection asks that port** (R16): an unreferenced object goes only when every member has answered or was retired. After a
    founding again objects are kept 30 days (R28), with a notice before the first removal.
 4. **Lateness in Macha's own history** (4.9): judged from the silent and retired times; an explicit "finished merging" answer to
@@ -77,11 +74,23 @@ needs the maintainer's word. What the new build does in place to the film stores
 
 ## Open
 
-- To the maintainer, through LDC: does this go into 0.98.0, or a later minor with 0.98.0 released first? Sent 2026-12-26. Until
-  answered it is built on a branch of its own.
+- Founding over old stores, proposed by Dagda (relayed by LDC, 2026-12-26): object bytes, identities and keys are never touched; the
+  act first runs read-only as the proof; at the act the old metadata is set aside whole and kept 30 days, nothing it names being
+  collected; the way back is the old build over it, without what was written since. LDC is asking the maintainer whether losing
+  those writes is acceptable. Macha answered: (a) and (b) suit it; the way back must also hold collection before the old build
+  starts, set the newer metadata aside whole, and be shown to open a store whose binding is written. Macha sets aside its own
+  files (accounts, catalogue shards) in the same act. Owed: the metadata's size on each live node.
 
 ## Decisions
 
+- 0.98.0 is released first, without this work, which goes in the next minor on its own branch (the maintainer, relayed by LDC, 2026-12-26).
+  Step 1 and the small rule go in 0.98.0: both mend Macha as it stands and need nothing from Dannan or Dagda.
+- D3, D4 and D6 are answered (LDC, 2026-12-26), declarations only. Dannan contract 2, `feature/contract-2` `ce92a524`,
+  `build/wt-contract2/dannan/cluster/`: `list.h` has Retired with its silent and retired times, and Reach with last heard; `cluster.h`
+  has the states, events and operator acts. Dagda version 10, `feature/cluster-contract` `6ed22b571`,
+  `build/wt-contract/dagda/context_v10.h`. D6: `forget_after` and identity resets work until Dannan's step 7; then a member leaves only
+  by the list (silent then retired, or an operator's word), so Macha stops deciding by its own timer, and an identity reset is the
+  operator's "make this node new".
 - The port answers one of three places and no more until step 3 needs the list. It is passed to each constructor that asks it,
   not hung on the node. A member alone never forms a namespace, whatever the port says: only the founder may take its own lack
   of history for the cluster's.
