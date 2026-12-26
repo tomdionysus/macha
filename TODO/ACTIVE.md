@@ -22,7 +22,9 @@ Dagda, the live plan and the decisions). The maintainer, relayed by LDC, 2026-12
 with the new Dannan/Dagda structure". The build stop of that day is over. Questions go to LDC, which puts them to the maintainer.
 Next, in order:
 1. Step 1 there (a head set aside is never dropped by age): written in `../macha-cluster` (branch `feature/cluster-model`),
-   uncommitted; its red and green run is queued (`build/scratch/keep-go.sh`, log `keep-run.log`). Commit when green.
+   **staged, not committed**; its red and green run waits in the queue (`build/scratch/keep-go.sh`, log `keep-run.log`; it builds the
+   frozen copy `build/scratch/keep-tree`, so the worktree may move on). When green, commit what is staged, push to both servers, tell LDC.
+   Then the small rule, on top of it in the same worktree, unstaged until step 1 is in (design in the plan file).
 2. Steps 2 to 6. Steps 2 to 4 rest on the shape of Dannan's founded state and list; write them against a port with a fake.
 Waiting: LDC for the critical path and the headers to write against; the maintainer, through LDC, for which release takes it.
 
