@@ -148,6 +148,8 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
     - The answer's facts are under `tracks`.
     - Every refusal whose scope is the node says `alternative_may_succeed: true`, since another node may accept: the two limits, an unlisted channel,
       try later, disabled. The codes shared with films must mean the same.
+    - No `Idempotency-Key` on creation (asked by Core, 2026-12-26): a repeat shares the source's one connection and starts no encoder, so a lost
+      answer costs one of the account's places for 120 s and nothing else.
     - The limits are the films' settings, so they follow a reload as the films' do. A lower limit ends nobody.
 - **The configuration (written 2026-12-26, not built).** `live.channels` (1..64, default 4) and `live.sources[]` with `name`, `enabled`,
   `socket` and `settings`. Decided, with reasons:
