@@ -5,6 +5,27 @@ Last rationalised 2026-11-22, after the store cutover. `ACTIVE.md` outranks ever
 are gone (the version before is `archive/2026-11-22-BACKLOG-before-rationalisation.md`). **Line references were
 written before the port; re-read the code before acting on one.**
 
+## The maintenance thread's CPU has no bound (2026-12-25, measured on live-a, 0.97.3 on Dagda 0.5.0)
+
+`macha-maint` averages 31% of a core there. Repair's bytes and turns are paced; this CPU is not. Two patterns, from the node's
+minute records (`observation/observations.jsonl`) and its thread counters:
+- **Mostly one pass a minute** (14:49 to 16:00 UTC): 13.2 to 14.7 s of CPU and about 1.1 million small reads each. Cause not
+  known. Candidates in Dagda: a survey after a gain alone walks everything and does not move the time its pacing counts from
+  (Dagda confirms the defect by reading, mend planned for 0.9.0), and an inventory rebuild with no pacing. Macha's own path
+  table is normally under 0.4 s a build, with a few whole walks of 51 to 92 s.
+- **Fruitless repeats** (from 16:02 UTC, and in many earlier hours): about 32 repair passes a minute, each over the same 27,220
+  listed objects, no byte moved, a third of a core. Likely cause, read and not proven: `Repair::settle` answers `more_work`
+  while the claim walk is unfinished, and `Maintenance::run` then repeats the whole pass every `interval`.
+  This breaks the rule against work that cannot complete.
+
+Belongs with law 2's shares. To settle: the stage by name on a build node, not on the live one; the wake below.
+Dagda's answer, by reading (2026-12-25): its 0.9.0 branch still goes through the list once for each page of the claim walk. It
+proposes the mend inside `repair_step` or `transfer()`, with the walk's position, the reason for `more_work` and pulls due as
+status; LDC placed it in 0.9.0 (2026-12-25). Survey and inventory build are paid from the share on its `feature/background-share`, not yet built.
+At the repin, `Maintenance::run` must handle `inventory_step` answering `held_back` (no sweep that pass) and take
+`InventoryStep::retry_at` into its deadline, or it sleeps until an unrelated event; a held survey is in `availability().due()`.
+`CollectorServices::share_open` becomes `share_wait` (how long until a build may run). Both are on Dagda's branch, not yet built.
+
 ## Status and clients
 
 - **Catalogue routes answer errors in two shapes.** Their own refusals are `{"error": code, "message"}`

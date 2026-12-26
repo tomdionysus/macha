@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-25, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-26, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -12,7 +12,20 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 
-**In progress: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
+**Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
+missing from its first draft were UPnP replies (udp source port 1900 to random ports), IGMP and DHCP; 7437
+open to any address; 7438 (plain HTTP behind the proxy) from the local subnet only, as a television uses it there; no router forwards it.
+The phone client makes a typed bare name `http://name:7438`; https for DNS names is ruled (below). A new listening port in Macha is named to LDC before it is deployed.
+
+**First: conforming to the cluster model, draft 4f** (`TODO/2026-12-26-cluster-model.md`: the steps, what is needed from Dannan and
+Dagda, the live plan and the decisions). The maintainer, relayed by LDC, 2026-12-26: "the focus is on building out and integrating
+with the new Dannan/Dagda structure". The build stop of that day is over. Questions go to LDC, which puts them to the maintainer.
+Next, in order:
+1. Step 1 there (a head set aside is never dropped by age), on a branch of its own in a worktree, red first.
+2. Steps 2 to 6. Steps 2 to 4 rest on the shape of Dannan's founded state and list; write them against a port with a fake.
+Waiting: LDC for the critical path and the headers to write against; the maintainer, through LDC, for which release takes it.
+
+**Parked behind it, as they stand: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
 1. The `macha-live-http` plugin works against a test server and is installed with its runner and units (COMPLETED.md,
    2026-12-24). Not yet seen: the installed units running it under systemd, and the Debian package built with them; both come
@@ -25,6 +38,13 @@ are finished and in `COMPLETED.md`. Next, in order:
      sweep would remove on each live node, and name it when asking the maintainer for that deploy.
    - `busy_bandwidth_fraction` above 0 by default and zero refused, `idle_bandwidth_fraction` likewise.
    - Repair's share rises with its backlog, to a bound; `repair_weight` is a fixed 5 to 95 now.
+   - The maintenance thread's CPU has no upper bound (measured on live-a, 2026-12-25; `BACKLOG.md`): settle it in this design.
+     Asked for by LDC, 2026-12-25: a test that this thread's CPU is bounded by the share, counted on a stepped clock, red first;
+     and a backlog figure an operator can see that falls as repair works, since nothing now tells progress from a stall. It must
+     count only what this node should still copy, not every listed object. No DEBUG logging or profiler on live-a for now.
+     And one of mine: a repair pass with nothing due must not go through the whole list again every second (`BACKLOG.md`).
+     Dagda mends its survey's pacing and puts survey and inventory build under the share in 0.9.0, and proposes the
+     repeated-pass mend there too: both reach Macha only with a repin, so they hang on the Dagda choice at the release.
    - To check in code: whether media profiling and the scanner stop outright while something plays (`yielded_to_playback`),
      what `foreground_quiet_ms` still gates, and the loader's reserved share outside FUSE and memory.
    - Repair, rebalance, scrub and sweeps run in Dagda (0.6.1 here, on Dannan 0.13.1). LDC names Dannan 0.16.0's shares; that
@@ -35,8 +55,11 @@ are finished and in `COMPLETED.md`. Next, in order:
    - `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: done against synthesized streams (`4d31f495`, COMPLETED.md).
    - A film's copied AAC and a film's last segment: done (COMPLETED.md, 2026-12-25). Two like faults, not reproduced, are in
      `BACKLOG.md` and wait for the maintainer's word.
-   - **Now:** the window's bytes on the node's retained-memory ledger (designed in the plan file), then the owner that keeps one
-     session for each channel being watched.
+   - The window's bytes on the node's retained-memory ledger: written, uncommitted in this tree (`src/live/live_window.*`,
+     `live_session.*` and their tests). The red cases fail as intended; the finished code is **not green**:
+     `live_window/test_what_it_holds_is_charged_to_the_node` fails at `tests/test_live_window.cpp:179` (12 of 13; live_session 9
+     of 9; log `build/scratch/window-run.log`). Find why, mend, re-run, then commit.
+   - **Then:** `LiveSessions` (a first draft, never compiled, in `build/scratch/sessions/`), the owner that keeps one session for each channel being watched (designed in the plan file).
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
@@ -56,6 +79,12 @@ are finished and in `COMPLETED.md`. Next, in order:
 
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
+
+**Ruled by the maintainer, 2026-12-25 and 26, direct:**
+- "Yes, https for names": a typed domain name uses https on 443; IP addresses, .local names and anything typed with http:// or a
+  port stay as they are. The phone client's session makes the change; no release or install without the maintainer's word.
+- "Yes, in 0.98.0": the two playback faults in `BACKLOG.md`. First a test that shows each, then only what it proves; after the
+  live inputs, before the release steps.
 
 **Ruled by the maintainer, 2026-12-24, direct:**
 - "Finish live inputs first": 0.98.0 keeps its order (live inputs, then the release steps), although the phone client wants

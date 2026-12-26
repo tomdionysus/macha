@@ -59,18 +59,26 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   64 MiB. A segment stays for the playlist's length and its own after it leaves the playlist (RFC 8216, 6.2.2).
 - `LiveSession` (written 2026-12-24) is one channel being watched: one connection for all its viewers, made again when it is
   lost, and closed when nobody has asked for anything for 30 s. `LiveIngest` is its port to what reads the stream.
-- **The window's memory (design, 2026-12-24; not written).** `LiveWindow` takes the node's `RetainedMemoryLedger&`.
-  - Each segment and each init segment holds its own lease (foreground, owner `playback_segment`), kept with the bytes, so a
-    segment a viewer is still being sent stays charged after it leaves the window.
-  - `publish` asks with `try_acquire`, which never waits. Refused, the window drops its oldest segments and asks again, down
-    to three targets, with one WARN when it starts to shrink and one line when it is back to its length.
-  - At three targets the segment is taken all the same, through `restore`, which is never refused: the bytes are already on
-    the heap, so the ledger must say so. That overcommit holds back other admissions until it drains, so a channel nobody
-    watches yet is not started while the ledger is full: the owner of the sessions answers "try later".
-  - No shed callback: Dannan calls one only for a higher class, and above foreground there is only control, which has its own reserve.
-  - Not covered: the segment the ingest is still assembling (at most 64 MiB, one per channel). To settle with the owner.
-  - Tests, red first: the charge equals `held_bytes()`; a full ledger shortens the window to three targets and no further; a
-    segment held by a reader stays charged; the window grows back; nothing is charged once it is gone.
+- The window's memory (written 2026-12-25): `LiveWindow` charges each segment and init segment to the node's
+  `RetainedMemoryLedger` (foreground, `playback_segment`), and the charge goes with the bytes, so one a viewer is still being
+  sent stays charged. While the ledger is full the window shortens, to three targets at the least, with one WARN and one line
+  when it is back; there it takes the new segment through `restore`, which is never refused.
+- **The sessions' owner, `LiveSessions` (design, 2026-12-25; its first text and tests are in `build/scratch/sessions/`, `install.py` puts them in the tree).** One session for each channel being watched here.
+  - `watch(channel id)` gives the channel's session, started if there is none, or says why not: no such channel; refused, with
+    the source's reason; or try later. It uses `LiveSession::join()`, so nobody is let into a session that is ending.
+  - Try later: the source is down, every worker is busy, or the ledger has no room for the shortest window at the byte limit
+    (`max_bytes` x three targets / `listed`, 19 MiB by default). The room is asked for with `try_acquire` and given back at once.
+  - A refused session is remembered for 30 s and its reason given again, so a player that keeps asking does not make the node
+    ask the source each time.
+  - It names no thread. The composition root starts N workers that call `run(stop)`: each takes a waiting session and runs it to
+    its end. N is the most channels at once (4 by default), so it bounds connections and memory too.
+  - Sources are handed in by name, as `LiveChannels` has them. The window's and the ingest's targets come from one value.
+  - The segment being assembled is not charged: at most 64 MiB for each worker, and 6 s of stream in practice.
+  - Tests, red first: two viewers share one connection; a new viewer after the end gets a new session; each reason to refuse;
+    a refusal is not asked again until its time; stop ends the running ones and those still waiting.
+  - Two nodes number a channel's segments differently, so a viewer must stay on one. Film playback does this already: a session
+    is pinned to its node and the client addresses that node (`docs/streaming.md`). The API is to give each live viewer such a
+    session, with the same limits for an account; it is not read in code yet.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
