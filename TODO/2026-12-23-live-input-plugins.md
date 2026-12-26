@@ -396,8 +396,15 @@ questions put, adds what the schedules make due, and writes all of it in one com
 - A job that ended without doing what was wanted (a discard that failed) is begun again after 30 s.
 - A question is put without waiting for its answer, so a holder that is gone does not slow the turn.
 
-**Next:** the adapters of `RecordingRecords` and `RecordingPeers`. The questions go over the control class, and `RecordingWorker::holds()` answers another node's. The records wait for the
-metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**The questions between nodes, written, unbuilt, 2026-12-26:** `src/live/recording_questions.{hpp,cpp}` (`RecordingQuestions`, the adapter of `RecordingPeers`, and
+`answer_recording_questions()` for the handler), `tests/test_recording_questions.cpp` (4 cases). Two message types on the control lane: `get_recording_claims` (564) and
+`recording_claims_reply` (640), so `src/cluster/{net.hpp,message.cpp,dannan_bridge.cpp}` and `tests/test_dannan_bridge.cpp` belong to this layer too. Decided by Macha:
+- All the questions for one holder go in one call. Nothing waits for it: the worker collects the answers that have come at each turn, so there is no thread and no call back into the worker.
+- A call ends after `silent_for` (10 s). A new one may go out while an older is under way, so one lost call does not make a holder silent.
+- An error, a reply that cannot be read or a holder that is not in the cluster is no answer, never a "no": only a holder that says so has let go.
+- The route is not bound yet: that comes with the wiring in `node_services`, to `RecordingWorker::holds()`.
+
+**Next:** the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
