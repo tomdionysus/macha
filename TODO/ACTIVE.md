@@ -25,7 +25,7 @@ In order:
    `b68c80ae`), not built until the queued run ends: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
-   `window bad=` and `sessions bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
+   `window bad=`, `sessions bad=` and `config bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
    and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
    than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
 2. The live inputs, then the rest, as listed below.
@@ -72,7 +72,12 @@ are finished and in `COMPLETED.md`. Next, in order:
      here** (`src/live/live_sessions.*`, `tests/live_fakes.hpp`, `tests/test_live_sessions.cpp`), with a mend in `LiveSession`: a
      source that throws is a lost connection, not the end of the thread. The queued run's `sessions` step proves it, red then green,
      from `build/scratch/sessions-tree`. Commit it after the window's.
-   - **Then:** the wiring and the API for watching (designed in the plan file, nothing written), the wiring first.
+   - The `live` part of the configuration (`live.channels`, `live.sources[]`; `docs/configuration.md`, "Live channels"): written, **unstaged
+     and unbuilt**, on top of `LiveSessions`: `src/config*`, `src/live/live_channels.*`, `src/live/socket_plugin_process.*`,
+     `tests/test_runtime_dependencies.cpp`, `macha.yaml.example`. Frozen in `build/scratch/config-tree`; the queued run proves it last,
+     red with the previous `config.cpp`. Commit it after `LiveSessions`, on its own.
+   - **Then:** the owner of the live parts (`LiveInputs`) and its place in the composition root, then the API for watching. Both are
+     designed in the plan file and not written.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.

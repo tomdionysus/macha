@@ -63,7 +63,7 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   `RetainedMemoryLedger` (foreground, `playback_segment`), and the charge goes with the bytes, so one a viewer is still being
   sent stays charged. While the ledger is full the window shortens, to three targets at the least, with one WARN and one line
   when it is back; there it takes the new segment through `restore`, which is never refused.
-- **The sessions' owner, `LiveSessions` (design, 2026-12-25; its first text and tests are in `build/scratch/sessions/`, `install.py` puts them in the tree).** One session for each channel being watched here.
+- **The sessions' owner, `LiveSessions` (written 2026-12-26, not built).** One session for each channel being watched here.
   - `watch(channel id)` gives the channel's session, started if there is none, or says why not: no such channel; refused, with
     the source's reason; or try later. It uses `LiveSession::join()`, so nobody is let into a session that is ending.
   - Try later: the source is down, every worker is busy, or the ledger has no room for the shortest window at the byte limit
@@ -90,12 +90,25 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - The playlist and segments come from the `LiveSession`. One that is not there yet is held by the HTTP server's deferral, as a
     film's is (no thread), woken by the window's `wake`; one that is gone is 404.
   - A viewer's session goes when idle, as a film's does; the channel's own session ends 30 s after its last request.
-- **The wiring.** A `live` part of the configuration names each source, its socket and its settings. The composition root builds, for each,
-  a `SocketPluginProcess` and a `LivePluginSource` with a thread for its `run()`; one `LiveChannels`, `LibavIngest` and `LiveSessions`,
-  and `channels` workers for `LiveSessions::run()`. It stops them in reverse, after the HTTP server. No source configured: none of it
-  is made, and the channel list is empty.
-  To read first: how `playback.cpp` (`parse_stream_route`, `handle_api`, from line 4139) and `service.cpp:260` route, defer and
-  count sessions; whether the account limit can be shared without going through `PlaybackManager`.
+- **The configuration (written 2026-12-26, not built).** `live.channels` (1..64, default 4) and `live.sources[]` with `name`, `enabled`,
+  `socket` and `settings`. Decided, with reasons:
+  - `socket` defaults to `/run/macha-live/http.sock`, the packaged plugin's, not to a path made from the source's name: one plugin
+    unit serves several sources, each on a connection of its own (its unit accepts 4).
+  - `settings` goes to the plugin unread, as JSON. A plain scalar that is a JSON number, `true`, `false` or `null` is that, and all else is
+    text, so `yes` and `0042` in a header stay as written. It may hold a cookie, so it is never logged.
+  - The rules for a name and a socket's path are the live classes' own (`live_source_name`, `SocketPluginProcess::can_reach`).
+- **The wiring (design, 2026-12-26; not written).** `LiveInputs`, one class in `src/live/`, owns the live parts of a node and is started and
+  stopped by `NodeServices` like its neighbours. It is handed, for each enabled source, its name, settings and a `PluginProcess`; and the
+  `LiveIngest`, ledger, clock and logger. It holds `LiveChannels`, a `LivePluginSource` for each source and `LiveSessions`; `start()` runs a
+  supervised thread for each source and `live.channels` workers; `stop()` ends the workers, then the sources. With no source it
+  starts no thread and lists nothing. Tests use fakes for the process and the ingest.
+  - `NodeServices` makes the `SocketPluginProcess`es. It cannot make the `LibavIngest`: that file is compiled into the executables, not into
+    `macha_core`. So `main` makes it and hands it down through `Service`, not through a registered factory as `MediaEngine` has.
+  - A supervised loop runs its body again after a fault, but `LivePluginSource::run()` is called once and `finish()` is for good: settle
+    this first (`finish()` moves out of `run()` to the owner, or the loop runs `step()`).
+  - A `live` change on a reload takes effect at restart, with a WARN that says so.
+  - Before the API, to read: how `playback.cpp` (`parse_stream_route`, `handle_api`, from line 4139) and `service.cpp:260` route, defer
+    and count sessions; whether the account limit can be shared without going through `PlaybackManager`.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
