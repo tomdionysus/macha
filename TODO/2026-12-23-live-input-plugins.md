@@ -356,7 +356,15 @@ has no time zones in `std::chrono`), `tests/test_recording_occurrences.cpp` (9 c
 - A part that cannot be written or brought in is dropped, and the recorder gives up.
 - Told to stop, it first takes what the window still holds. Past the recording's stop it writes nothing but stays, so a stop put later is followed.
 
-**Next:** finishing, then the adapter of `RecordingParts`. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**Finishing, first half written, unbuilt, 2026-12-26:** `src/live/recording_cover.{hpp,cpp}`, `tests/test_recording_cover.cpp` (5 cases): which parts make the
+recording, each moment once, and the gaps. Decided by Macha for both halves:
+- It stays with one holder's parts while they go on, then takes the one that reaches furthest. Up to a second is neither gap nor overlap.
+- A part that overlaps the one before is joined from its last keyframe at or before that one's end: it repeats a moment rather than miss one.
+- Gaps are closed up in the file's own time and stand in the record.
+- A second file begins when the tracks or their codec setup differ in any byte, as an MP4 track has one setup.
+- The joined file is written to local staging, its index at the end, and brought in whole. A crash loses only that work, as the parts are deleted last.
+
+**Next:** the joining itself (libav, by copy), then the adapter of `RecordingParts`. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:

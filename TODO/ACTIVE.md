@@ -121,9 +121,9 @@ are finished and in `COMPLETED.md`. Next, in order:
        out of that container with a warning until there is an audio transcode; a picture it does not carry refuses that container alone.
        A stream that no container carries is `unusable`.
    - Then recording, begun 2026-12-26 (see "Recording" in the plan file). The recording's and the schedule's records and their merges are written,
-     and so are the logic that decides who records, the expanding of schedules, the window's read of every segment and the recorder, all unbuilt (12, 6, 15, 9, 3 and 9 cases), the start of a tenth layer above `channels-tree`: `src/live/recording.*`, `src/live/recording_schedule.*`, `src/live/recording_decider.*`, `src/live/recording_occurrences.*`, `src/live/zone_offset.*`,
-     their four tests, `same_folded` made public in `src/catalogue/catalogue_order.*`, eleven lines in `CMakeLists.txt`, `next()` in `src/live/live_window.*` and
-     `live_session.*`, `src/live/recorder.*` with `tests/test_recorder.cpp`. Next finishing, then the store of parts; the snapshot and delta
+     and so are the logic that decides who records, the expanding of schedules, the window's read of every segment, the recorder and the choice of parts to join, all unbuilt (12, 6, 15, 9, 3, 9 and 5 cases), the start of a tenth layer above `channels-tree`: `src/live/recording.*`, `src/live/recording_schedule.*`, `src/live/recording_decider.*`, `src/live/recording_occurrences.*`, `src/live/zone_offset.*`,
+     their four tests, `same_folded` made public in `src/catalogue/catalogue_order.*`, `src/live/recording_cover.*` with its test, thirteen lines in `CMakeLists.txt`, `next()` in `src/live/live_window.*` and
+     `live_session.*`, `src/live/recorder.*` with `tests/test_recorder.cpp`. Next the joining itself, then the store of parts; the snapshot and delta
      only after the small rule is on this branch, as both change `src/metadata/metadata.{hpp,cpp}` (leave those two untouched until then). Then pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
