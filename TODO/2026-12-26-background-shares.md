@@ -22,5 +22,9 @@ Read in the code on 2026-12-26; nothing is written yet.
 carries only backends and cache (`store_node_reload()`), and `Repair` takes its weight when it is built (`dagda/store/repair.cpp:63`, read in Dagda's present
 tree, not in 0.6.1's). So it hangs on the Dagda choice at the release, and goes to the maintainer with it: Dagda's 0.9.0 work has the shares.
 
+**Slice 1b: sweeps run on a busy node too.** `src/service/maintenance.cpp` (~414) sets `garbage_due` and `gc_due` only while `!busy`, so a node that is always
+busy never collects, however the option is set: a share of zero under another name. They take the busy share instead. Red first: a node kept busy on a stepped
+clock still sweeps. Read what else in that loop hangs on `!busy` (rebalance, scrub, the local stages) in the same slice.
+
 **Slice 3: the maintenance thread's CPU is bounded by the share**, counted on a stepped clock; no repeat of a whole pass that has nothing due; the backlog figure
 an operator can see (`BACKLOG.md`, "The maintenance thread's CPU has no bound").
