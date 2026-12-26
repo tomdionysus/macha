@@ -364,7 +364,14 @@ recording, each moment once, and the gaps. Decided by Macha for both halves:
 - A second file begins when the tracks or their codec setup differ in any byte, as an MP4 track has one setup.
 - The joined file is written to local staging, its index at the end, and brought in whole. A crash loses only that work, as the parts are deleted last.
 
-**Next:** the joining itself (libav, by copy), then the adapter of `RecordingParts`. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**Finishing, second half written, unbuilt, 2026-12-26:** the port `src/live/recording_join.hpp`, its libav adapter `src/live/libav_join.{hpp,cpp}`,
+`tests/test_libav_join.cpp` (8 cases, in `macha-tests-runtime`). Decided by Macha:
+- A part whose content cannot be read is left out with a warning and named in the answer; one that is damaged further on is kept up to the damage. A recording is not lost for one bad part.
+- A part that cannot be fetched fails the whole joining, to be tried again: its holder may only be away, and the parts are still there.
+- Pictures that are shown before the keyframe a part is cut at are dropped, as they cannot be decoded without what came before.
+- The length of a file is that of its picture, or of its sound when it has no picture.
+
+**Next:** the adapter of `RecordingParts`, then the owner that runs the decider, records and joins. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
