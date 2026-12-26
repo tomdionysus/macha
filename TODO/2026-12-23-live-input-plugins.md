@@ -458,6 +458,14 @@ the first), `live_programme_id()` (`live_protocol.*`, used by `live_channels_api
   sides of a partition can each add. The adapter of the records must hold the worker's own to the same.
 - The page's key is the start in fixed width, then the id; the cursor names its sort, and is `400 bad_cursor` in the other.
 - Starts at most a year ahead; a recording and each padding at most a day.
+- With no `start_ms` the padding before is 0, or a recording asked for now would report its first minute as a gap.
+- Without `until_ms` every record is listed and schedules are followed for 14 days; with it both end there, and schedules are never followed past 60 days.
+- An ended recording never answers a new request: one that failed may be asked for again while its programme is still on.
+- `stop_now` within the padding before keeps what has arrived: the padded start becomes the start. Before that it is `409 recording_not_started`.
+- `PATCH` of a schedule changes neither `kind` nor `channel_id`; the same rule posted again is judged without its paddings and `enabled`. Schedules are listed in the order made.
+- A field the API does not know is a `400`, so a misspelt one is not silently dropped. One lock over a change's look and write, so two requests at one node make one recording;
+  two at two nodes may make two, which the list shows.
+- A failed read or write of the records is `503 recordings_unavailable`, of node scope.
 
 **Next:** write `src/live/recordings_api.*` and its tests, the API above (it needs no metadata; `tests/test_live_channels_api.cpp` has the rig to follow). Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
