@@ -365,13 +365,18 @@ recording, each moment once, and the gaps. Decided by Macha for both halves:
 - The joined file is written to local staging, its index at the end, and brought in whole. A crash loses only that work, as the parts are deleted last.
 
 **Finishing, second half written, unbuilt, 2026-12-26:** the port `src/live/recording_join.hpp`, its libav adapter `src/live/libav_join.{hpp,cpp}`,
-`tests/test_libav_join.cpp` (8 cases, in `macha-tests-runtime`). Decided by Macha:
+`tests/test_libav_join.cpp` (9 cases, in `macha-tests-runtime`). Decided by Macha:
 - A part whose content cannot be read is left out with a warning and named in the answer; one that is damaged further on is kept up to the damage. A recording is not lost for one bad part.
 - A part that cannot be fetched fails the whole joining, to be tried again: its holder may only be away, and the parts are still there.
 - Pictures that are shown before the keyframe a part is cut at are dropped, as they cannot be decoded without what came before.
+- A part may begin with sound from before its picture, as a broadcast stores sound late: sound goes on from where the sound before it ended, so no join leaves a hole.
 - The length of a file is that of its picture, or of its sound when it has no picture.
 
-**Next:** the adapter of `RecordingParts`, then the owner that runs the decider, records and joins. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**Next:** the adapter of `RecordingParts` (port in `src/live/recorder.hpp`), then the owner that runs the decider, records and joins. The adapter, as designed:
+- `append()` writes to a file of the recording's own in a staging directory under `state_path`; what an earlier run left there is cleared at start.
+- `commit()` copies it into MachaDFS as the ingest does: `create_file` under a temporary name in the recording's directory under `recording_parts_root`, `open_write`, `commit`, and a rename to `recording_part_name()`; re-based on `FsStaleBasis`, a few times at most. A name not whole is never read as a part, as `parse_recording_part_name()` refuses it.
+- The same class lists a recording's parts, opens one as `MediaInput` (over `ReadHandle`, as `src/catalogue/media_information.cpp` does, not tracked as playback), brings a joined file in to its place, and deletes the parts.
+- Tests over a real one-node filesystem (`TestNode` in `tests/test_support.hpp`). `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
