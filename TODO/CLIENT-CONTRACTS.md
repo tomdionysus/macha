@@ -10,6 +10,10 @@ told; the three answered the same day and the design took their points in).** Ad
 `2026-12-23-live-input-plugins.md`, "The API for watching". The channel list, guide, graphics and change feed (`/api/v1/live/channels`, `/groups`,
 `/changes`) are designed there too, "The API for the channel list", and were sent to the same three the same day; no code yet.
 
+**Recording live channels (design only, for 0.98.0; sent 2026-12-26 to Core, the phone client and Tizen; web and Android TV still to be told).** Additive:
+`/api/v1/live/recordings` and `/api/v1/live/schedules`, changes needing a new role `recorder`, which no other role implies and which an existing `root` is not given by
+the upgrade. The shapes and refusals are in `2026-12-23-live-input-plugins.md`, "The recordings' API".
+
 **The next release (told to Core 2026-11-29, which reads each item against the docs; the other clients not yet).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
 audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
 a create that reuses a cached plan, and a seek-only `PATCH`. `seek_ms` is the keyframe at or before the request and

@@ -404,7 +404,34 @@ questions put, adds what the schedules make due, and writes all of it in one com
 - An error, a reply that cannot be read or a holder that is not in the cluster is no answer, never a "no": only a holder that says so has let go.
 - The route is not bound yet: that comes with the wiring in `node_services`, to `RecordingWorker::holds()`.
 
-**Next:** the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**The role and the listing, written, unbuilt, 2026-12-26:** role `recorder` in `src/auth/users.{hpp,cpp}`, its routes in `Service::required_role`
+(any change under `/api/v1/live/recordings` and `/api/v1/live/schedules`), `tests/test_users.cpp`; the viewers' listing of the root leaves out
+`/.macha-recordings` (`src/api/files_api.cpp`, `tests/test_availability.cpp`); `docs/files.md`, `docs/management.md`, `macha.yaml.example`. Decided by Macha:
+- The role implies `media_viewer` as the others do, and none implies it: the maintainer asked for a role of its own.
+- A `root` account founded before it does not have it: an account with `manage_users` grants it. Release note, and a word to the clients.
+
+**The recordings' API (design, decided by Macha, 2026-12-26; not written, not yet announced to Core and the clients, which comes first).** A class `RecordingsApi`
+(`src/live/recordings_api.*`) over `RecordingRecords` (which gains a write of schedules), the channels, `ZoneOffset`, a wall clock and a maker of ids. Reads are
+`media_viewer`'s, changes `recorder`'s.
+- `GET /api/v1/live/recordings?until_ms=` lists by start, paged: the records that are not removed, **and the times schedules stand for that have no record yet**,
+  under the id their recording will have and as `waiting`. A client sees one list and need not know when a record is made. `until_ms` bounds those to come
+  (14 days by default, 60 at most). Times by title are those in this node's own guide.
+- An item: `recording_id`, `channel_id`, `channel_name`, `title`, `description`, `schedule_id`, `temporary`, `state`, `start_ms`, `stop_ms`, `pad_before_ms`, `pad_after_ms`,
+  `node_id` (who records it), `error`, and once there is a result `files` (`path`, `media_id`, `start_ms`, `duration_ms`, `size`) and `gaps`.
+- `POST /recordings` takes `channel_id`, `stop_ms`, and optionally `start_ms` (now), `title` (the programme on at the start, else the channel's name), `description` and
+  the two paddings (1 and 5 minutes). At most 24 hours, and each padding too. The same channel and times asked for again answer the recording there is, so a
+  retried request makes no second one. A channel this node does not list is `404 live_channel_not_found`, of node scope: another node may.
+- `PATCH /recordings/{id}` changes times and paddings only. Stopping early and keeping it is `stop_ms` now with no padding after. `409 recording_ended` once its padded
+  end is past, since the joining may have begun; `409 recording_started` for a new start once it began.
+- `DELETE /recordings/{id}` takes it off the list. One not ended is cancelled and nothing of it kept; of one that ended the file stays in the library, where a manager
+  deletes it. `cancelled_unix_ms` beside `removed_unix_ms` tells the two apart, for a file finished in the same moment. On a time to come it writes that
+  recording early, cancelled and removed: that is how one time of a schedule is left out.
+- `GET`, `POST /api/v1/live/schedules`, `GET`, `PATCH`, `DELETE /schedules/{id}`: `kind`, `channel_id`, `title`, `enabled`, the paddings, and for `weekly` `days`, `start_minute`,
+  `duration_minutes`, `time_zone`. Deleting one leaves the recordings already made of it.
+- A changed time or rule is stamped later than the one it replaces, whatever the node's clock says, or the merge would keep the old one.
+- To check when writing: whether the records' `channel_id` is the source's own or the global `source:channel` (`recorder.cpp:29`, `LiveChannels::guide`).
+
+**Next:** announce the API above, then write it (it needs no metadata; `tests/test_live_channels_api.cpp` has the rig to follow). Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
