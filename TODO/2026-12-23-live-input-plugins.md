@@ -140,12 +140,15 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
     - *Already so in `LiveWindow`:* a segment stays for 66 s after it leaves the playlist (less only when memory is short); media and
       discontinuity sequences; the date and time on every segment. A reconnect stays a discontinuity, since codecs and timestamps may change.
     - *Not known until tried on a television:* discontinuities, a playlist without an end, interlaced video.
-  - **Written 2026-12-26 in `src/live/live_api.*`, not built, not wired.** Decided while writing:
+  - **Written and wired 2026-12-26 in `src/live/live_api.*`, build queued.** Decided while writing:
     - Creation holds the API's lock from the count to the insertion, so there are no reservations as films have: `watch()` never waits for the source.
     - A refusal of one container says `alternative_may_succeed: true`, so a client tries the other; a channel refused altogether says false.
     - Listing one's sessions does not count as watching, since it names none of them. An ended session is not listed.
     - A deleted or closed session is 404 at once; only one that ended by itself is remembered for 5 minutes.
-    - The answer's facts are under `tracks`; `streaming.segment_timeout_ms` of 0 holds for ever, as for films.
+    - The answer's facts are under `tracks`.
+    - Every refusal whose scope is the node says `alternative_may_succeed: true`, since another node may accept: the two limits, an unlisted channel,
+      try later, disabled. The codes shared with films must mean the same.
+    - The limits are the films' settings, so they follow a reload as the films' do. A lower limit ends nobody.
 - **The configuration (written 2026-12-26, not built).** `live.channels` (1..64, default 4) and `live.sources[]` with `name`, `enabled`,
   `socket` and `settings`. Decided, with reasons:
   - `socket` defaults to `/run/macha-live/http.sock`, the packaged plugin's, not to a path made from the source's name: one plugin

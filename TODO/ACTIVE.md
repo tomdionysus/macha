@@ -88,10 +88,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      tests, `tests/synthesized_media.hpp`): written, **unstaged and unbuilt**; frozen in `build/scratch/ts-tree`, on top of `inputs-tree`.
      The queued run's last step, `ts`, proves it. Commit it from that tree, after the live inputs.
      `LiveApi` (`src/live/live_api.*`, `tests/test_live_api.cpp`, `LiveWindow::ready`, `LiveSession::ready`, `LiveNotWatched::other_container`;
-     `session_account` moved to `src/types.*` and `MemoryBody` to `src/http/http.hpp`, both out of `playback.cpp`): written, **unbuilt, not
-     frozen, not wired**. Next, in order: hold it in `NodeServices` beside `LiveInputs`, made whether or not a source is on; in `service.cpp`
-     dispatch `/api/v1/live/` to it and add `LiveApi::capability_request` to `Service::capability_request`; a wiring test in
-     `tests/test_node_services.cpp`; freeze to `build/scratch/api-tree`, a red overlay, a run of its own; `docs/streaming.md`; tell web and Android TV.
+     `session_account` moved to `src/types.*` and `MemoryBody` to `src/http/http.hpp`, both out of `playback.cpp`): written with its wiring, tests and docs, **unbuilt**, frozen as
+     `build/scratch/api-tree` (the sixth layer), its red and green a last step of the queued run. After it: tell web and Android TV.
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
