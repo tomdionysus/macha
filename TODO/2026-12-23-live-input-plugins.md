@@ -78,18 +78,31 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
     a refusal is not asked again until its time; stop ends the running ones and those still waiting.
   - Two nodes number a channel's segments differently, so a viewer must stay on one. Film playback does this already: a session
     is pinned to its node and the client addresses that node (`docs/streaming.md`). The API is to give each live viewer such a
-    session, with the same limits for an account; it is not read in code yet.
+    session (below).
   - A source whose `open()` throws is a lost connection, tried again like any other (2026-12-26): let through, it would end the
     worker's thread and leave viewers with a session that says "connecting" for ever. The owner has no catch of its own.
-- **The API for watching (design, 2026-12-26; not written, and Core and every client session are told before it is).** It follows film playback
-  (`docs/streaming.md`), so a client's player code carries over:
-  - `POST /api/v1/live/sessions` with the channel's id makes one viewer's session, pinned to this node, under the account's bearer
-    token; `GET` and `DELETE /api/v1/live/sessions/{id}`. The answer has the playlist's URL, with a capability of its own in the path,
-    since native players send no headers. It counts in the account's and the node's session limits.
+- **The API for watching (design settled 2026-12-26 after reading the film side; not written, not yet announced).** It follows film
+  playback (`docs/streaming.md`), so a client's player code carries over:
+  - `POST /api/v1/live/sessions` with `channel_id` makes one viewer's session, pinned to this node, under the account's bearer token.
+    `GET /api/v1/live/sessions` lists the caller's own under `items`, with the `account` block. `GET` and `DELETE
+    /api/v1/live/sessions/{id}`; another account's id is 404, as for films. The answer has the state (`connecting`, `live`, `ended`),
+    the reason when there is one, and `stream.url`. The role is `media_viewer`, which `Service::required_role` gives these paths already.
+  - The stream is `/api/v1/live/sessions/{id}/stream/{capability}/live.m3u8` with its segments beside it: no bearer token, since native
+    players send no headers, so `Service::capability_request` must know the path. The capability is compared in constant time. `POST
+    .../stream/{capability}/close` closes it from a page going away, as for films.
   - `LiveNotWatched` answers: `unknown` is 404, `refused` is 422 with the source's reason, `later` is 503 with `Retry-After`.
-  - The playlist and segments come from the `LiveSession`. One that is not there yet is held by the HTTP server's deferral, as a
-    film's is (no thread), woken by the window's `wake`; one that is gone is 404.
-  - A viewer's session goes when idle, as a film's does; the channel's own session ends 30 s after its last request.
+  - What is not there yet is held by the HTTP server's deferral (`HttpDeferral`, `src/http/http.hpp`; no thread), woken by the window's
+    `wake`, up to `streaming.segment_timeout_ms`; then `500 segment_not_ready` with `Retry-After: 1`, the film's answer and for its reason.
+    A segment that has left the window is 404. When the channel's session has ended the stream answers `410 live_session_ended`, and the
+    viewer makes a new one: a new channel session numbers its segments afresh, so the old playlist cannot carry on.
+  - **Counted apart from films**, against the same settings (`streaming.max_sessions_per_account`, `streaming.max_sessions`) and with the same
+    refusals (`429 account_session_limit`, `resource_limit`). The films' count is inside `PlaybackManager`, under its lock, and guards
+    pipelines and transcodes; a live viewer holds one small record, and `live.channels` bounds what costs. So an account may hold the cap of each.
+  - A viewer's session goes after 120 s without a request. Old ones are dropped when the next request comes, so there is no thread
+    for it. The channel's own session ends 30 s after its last request.
+  - One class, `LiveApi`, handed the `LiveSessions`, the entropy, the time source and the limits; `NodeServices` holds it beside
+    `LiveInputs`. With no live source on, these paths answer `503 live_disabled`, as `streaming_disabled` does.
+  - To read before writing: `HttpDeferral` and `HttpWaker` (`http.hpp:60-110`), and the film's admission (`playback.cpp:1602`, `2024`).
 - **The configuration (written 2026-12-26, not built).** `live.channels` (1..64, default 4) and `live.sources[]` with `name`, `enabled`,
   `socket` and `settings`. Decided, with reasons:
   - `socket` defaults to `/run/macha-live/http.sock`, the packaged plugin's, not to a path made from the source's name: one plugin
@@ -111,8 +124,6 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - A `live` change on a reload (`src/service/service_config.cpp`) takes effect at restart, with a WARN that says so and never prints settings.
   - Tests: `test_node_services.cpp`, a node with a source whose socket nobody listens on starts, lists nothing and stops; one with
     no source on has no live part; sources with no ingest are refused. The reload's WARN has no test yet.
-  - Before the API, to read: how `playback.cpp` (`parse_stream_route`, `handle_api`, from line 4139) and `service.cpp:260` route, defer
-    and count sessions; whether the account limit can be shared without going through `PlaybackManager`.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.

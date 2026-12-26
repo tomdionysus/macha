@@ -81,7 +81,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      red without `finish()` and without the place given back, green with the services' and the lifecycle record's tests, then a build
      of `macha` itself. `src/live/live_sessions.cpp`, `tests/test_live_sessions.cpp`, `tests/live_fakes.hpp` and `CMakeLists.txt` hold
      more here than in `sessions-tree` and `config-tree`: commit each layer from its frozen tree, this one last.
-   - **Then:** the API for watching, announced to Core and every client before it is written.
+   - **Then:** the API for watching. Its design is settled in the plan file, "The API for watching". Next steps: announce it to Core, the
+     phone client and the Tizen client (SendMessage), noting it in `CLIENT-CONTRACTS.md`; then `LiveApi`, red tests first.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
