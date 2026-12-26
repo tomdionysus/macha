@@ -21,7 +21,8 @@ The phone client makes a typed bare name `http://name:7438`; https for DNS names
 Dagda, the live plan and the decisions). The maintainer, relayed by LDC, 2026-12-26: "the focus is on building out and integrating
 with the new Dannan/Dagda structure". The build stop of that day is over. Questions go to LDC, which puts them to the maintainer.
 Next, in order:
-1. Step 1 there (a head set aside is never dropped by age), on a branch of its own in a worktree, red first.
+1. Step 1 there (a head set aside is never dropped by age): written in `../macha-cluster` (branch `feature/cluster-model`),
+   uncommitted; its red and green run is queued (`build/scratch/keep-go.sh`, log `keep-run.log`). Commit when green.
 2. Steps 2 to 6. Steps 2 to 4 rest on the shape of Dannan's founded state and list; write them against a port with a fake.
 Waiting: LDC for the critical path and the headers to write against; the maintainer, through LDC, for which release takes it.
 

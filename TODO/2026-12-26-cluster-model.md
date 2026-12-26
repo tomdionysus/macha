@@ -4,7 +4,7 @@ The design is Dannan's: `dannan/build/cluster-design-draft4f-2026-12-26.md`, wit
 `dannan/build/wt-develop/TODO/2026-12-25-cluster-model.md`, which wins where they differ. This file holds only what Macha does
 about it. "Rn" is a round of the maintainer's rulings, relayed by the coordinator (LDC); section numbers are the draft's.
 
-**Status, 2026-12-26: the plan is sent to LDC; no code is written.** The maintainer, relayed by LDC, 14:41Z: "build stop is lifted for
+**Status, 2026-12-26: the plan is sent to LDC; step 1 is written, not proved.** The maintainer, relayed by LDC, 14:41Z: "build stop is lifted for
 everyone - BUT the focus is on building out and integrating with the new Dannan/Dagda structure. All Tir projects must conform
 to it ASAP. Everything comes through you. All questions are posed to me, here." So this work goes first, questions go to LDC, and
 everything else in `ACTIVE.md` waits behind it. Nothing on the several-keys rule (4.7) is built until its model passes (R31).
@@ -22,13 +22,13 @@ everything else in `ACTIVE.md` waits behind it. Nothing on the several-keys rule
 ## Steps (each red first)
 
 Needing nothing from Dannan or Dagda:
-1. **A head set aside is never dropped by age** (R13). Today `MetadataManager::truncate_history`
-   (`src/metadata/metadata_manager.cpp:955`) calls `MetadataReplica::expire_set_aside` (`src/metadata/metadata.cpp:3053`), which
-   erases it from the accepted heads after `garbage_grace`; `test_a_head_set_aside_for_the_horizon_is_dropped`
-   (`tests/test_storage_metadata.cpp:1523`) asserts the loss. It becomes: kept until its content arrives or an operator ends it,
-   and status says since when (the times are already in `metadata/set-aside.meta`). To check: `compact_history_if_safe` wants
-   one head, so history may grow for as long as a head stands; and the reachability hold ("The small rule" in `ACTIVE.md`) must
-   protect what the kept head names. Docs that state the drop: `cluster.md:31`, `metadata.md:38`, `operations.md:34`.
+1. **A head set aside is never dropped by age** (R13). Written, not yet proved. `expire_set_aside` is gone; the head stays
+   accepted until its content arrives, and `heads_set_aside_since_ms` in status says since when. History would then have grown for
+   as long as one stood, so `compact_history_if_safe` now roots it at the working head and each head set aside. Still owed:
+   - an operator's explicit act that ends such a head (R13), with its API and a word to the clients;
+   - the small rule (`ACTIVE.md`), without which what a kept head names can still be collected. It is in `../macha-stack`,
+     uncommitted; its third test, `test_collection_goes_on_once_a_head_set_aside_is_dropped`, relies on the drop by age and must
+     use the operator's act instead.
 2. **A port for the cluster's standing** (founding id, list, member states and times), with a fake. It replaces "no bootstrap
    peers means I found": `src/cluster/local_state.cpp:20`, `MetadataReplica::adopt_committed_head_locked`
    (`metadata.cpp:2900`), `MetadataManager::discover_or_form` (`metadata_manager.cpp:1392`), `src/auth/accounts.cpp:43`,
@@ -66,6 +66,9 @@ needs the maintainer's word. What the new build does in place to the film stores
 
 ## Decisions
 
+- History is compacted around a head set aside, not only when one head is held, since the head may now stand for ever. Two heads
+  that may still merge keep their history as before.
+- The work is on `feature/cluster-model`, from `feature/stack-config`, so either answer about the release stays possible.
 - Macha's answers on the drafts: 4b conditions (all taken), 4c two, 4d two (all taken), 4e and 4f no objection, no conditions.
 - R9, R23 on file calls: O_EXCL, RENAME_NOREPLACE, XATTR_CREATE and XATTR_REPLACE are the node's own guard. EEXIST comes from its
   own view; the write is merged; two names made apart are both kept and reported.
