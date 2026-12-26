@@ -108,9 +108,12 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
       whether it can play them, as with films' facts. Streams are copied, never transcoded. The source still has one connection: the ingest
       muxes a second container from the same packets, only once someone asks for it. Today `LibavIngest` writes fMP4 only and `LiveSessions` asks
       for nothing else, so this is new work in the ingest, `LiveSession` and `LiveSessions`, before `LiveApi`.
-      How (decided 2026-12-26 after reading the ingest; not written; a fifth layer, on top of `inputs-tree`):
+      How (decided 2026-12-26 after reading the ingest; written, not built; a fifth layer, on top of `inputs-tree`):
       - `LiveIngestSink` gets `wants(container)`, asked as each segment begins; `init` and `segment` name their container; `tracks(...)` gives the
         codec, size and interlacing once per connection; `cannot(container, reason)` says that the picture does not fit that container.
+        The connection then stays open while the channel is watched: broadcast's MPEG-2 picture fits MPEG-TS and not fMP4, so a client that
+        is refused one asks for the other, and must not need a second connection. Only a picture that fits neither ends the session.
+        Of several sounds the one that the most containers carry is taken.
       - `LibavIngest`'s `Connection` keeps one `Output` for each wanted container and cuts them together. A container first wanted in the middle
         starts at the next cut that falls on a keyframe. Each output has its own streams and timestamp repair for a track.
       - The MPEG-TS output takes a packet as it came, before the AAC filter: the muxer wants ADTS, or raw AAC with its header data, and

@@ -25,7 +25,7 @@ In order:
    `b68c80ae`), not built until the queued run ends: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
-   `window bad=`, `sessions bad=`, `config bad=` and `inputs bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
+   `window bad=`, `sessions bad=`, `config bad=`, `inputs bad=` and `ts bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
    and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
    than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
 2. The live inputs, then the rest, as listed below.
@@ -83,10 +83,12 @@ are finished and in `COMPLETED.md`. Next, in order:
      more here than in `sessions-tree` and `config-tree`: commit each layer from its frozen tree, this one last.
    - **Then:** the API for watching. Its design is settled in the plan file, "The API for watching". Announced 2026-12-26
      to Core, the phone client and the Tizen client (`CLIENT-CONTRACTS.md`); all three answered, and what they asked for is settled in the plan file ("Settled with Core,
-     the phone client and Tizen"). Web and Android TV are still to be told. Next, red tests first: MPEG-TS beside fMP4 from the one connection
-     (ingest, `LiveSession`, `LiveSessions`), then `LiveApi`.
+     the phone client and Tizen"). Web and Android TV are still to be told.
+     MPEG-TS beside fMP4 from the one connection (`src/live/live_ingest.hpp`, `libav_ingest.cpp`, `live_session.*`, `live_sessions.*`, their
+     tests, `tests/synthesized_media.hpp`): written, **unstaged and unbuilt**; frozen in `build/scratch/ts-tree`, on top of `inputs-tree`.
+     The queued run's last step, `ts`, proves it. Commit it from that tree, after the live inputs. Next, red tests first: `LiveApi`.
      How the ingest works:
-     - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
+     - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
      - Cuts on the reference stream (video, else audio): at a keyframe from half the target on, and before any packet that would
        pass the target. A clock that jumps ends the connection as lost, so the next is a new run.
@@ -95,8 +97,9 @@ are finished and in `COMPLETED.md`. Next, in order:
      - Allow-lists for protocols (never file), demuxers and decoders. Every connection is opened through a hook that sets
        `tls_verify=1`, because HLS is believed not to pass it to its own. **No test covers the TLS check**: the test server is
        plain HTTP. It needs a check of its own.
-     - Streams not chosen are discarded. Sound that fMP4 copy does not carry (MP2, common on broadcast) is left out with a
-       warning until there is an audio transcode; a picture it does not carry, or nothing usable, is `unusable`.
+     - Streams not chosen are discarded. Sound that a container does not carry (MP2 in fMP4, common on broadcast) is left
+       out of that container with a warning until there is an audio transcode; a picture it does not carry refuses that container alone.
+       A stream that no container carries is `unusable`.
    - Then recording (lease and takeover designed 2026-12-24 in the plan file, all its questions answered), pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
