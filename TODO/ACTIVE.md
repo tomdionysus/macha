@@ -82,8 +82,9 @@ are finished and in `COMPLETED.md`. Next, in order:
      of `macha` itself. `src/live/live_sessions.cpp`, `tests/test_live_sessions.cpp`, `tests/live_fakes.hpp` and `CMakeLists.txt` hold
      more here than in `sessions-tree` and `config-tree`: commit each layer from its frozen tree, this one last.
    - **Then:** the API for watching. Its design is settled in the plan file, "The API for watching". Announced 2026-12-26
-     to Core, the phone client and the Tizen client (`CLIENT-CONTRACTS.md`); no answers yet. Web and Android TV are still to be told. Next:
-     `LiveApi`, red tests first, taking in any objection they send.
+     to Core, the phone client and the Tizen client (`CLIENT-CONTRACTS.md`); all three answered, and what they asked for is settled in the plan file ("Settled with Core,
+     the phone client and Tizen"). Web and Android TV are still to be told. Next, red tests first: MPEG-TS beside fMP4 from the one connection
+     (ingest, `LiveSession`, `LiveSessions`), then `LiveApi`.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.

@@ -102,6 +102,26 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
     for it. The channel's own session ends 30 s after its last request.
   - One class, `LiveApi`, handed the `LiveSessions`, the entropy, the time source and the limits; `NodeServices` holds it beside
     `LiveInputs`. With no live source on, these paths answer `503 live_disabled`, as `streaming_disabled` does.
+  - **Settled with Core, the phone client and Tizen (2026-12-26, from their answers; where it differs from the points above, this holds):**
+    - *Container.* The request takes `container`, `fmp4` (the default) or `mpegts`: the television's native player shows HEVC black and AAC
+      silent in fMP4. The answer states the container and, once known, each stream's codec, size and whether it is interlaced; the client judges
+      whether it can play them, as with films' facts. Streams are copied, never transcoded. The source still has one connection: the ingest
+      muxes a second container from the same packets, only once someone asks for it. Today `LibavIngest` writes fMP4 only and `LiveSessions` asks
+      for nothing else, so this is new work in the ingest, `LiveSession` and `LiveSessions`, before `LiveApi`.
+    - *Ready.* `stream.ready` is true once the playlist lists a segment that can be fetched, and stays so while the source reconnects (state
+      `connecting` again). A client hands the address to its player only then, since native players take a 500 as final.
+    - *Ended.* An ended or expired session still answers its owner's `GET`, state `ended` with the reason, for 5 minutes, then 404. It counts in
+      no limit. Players hide the HTTP status, so this is how a client learns why the picture stopped.
+    - *What counts as watching.* Any request on the session, `GET` included, keeps both the viewer's session (120 s) and the channel (30 s).
+      Without one the channel ends after 30 s if nobody else watches it, so a silent pause longer than that ends it. `GET` must therefore call
+      `LiveSession::join()`.
+    - *Also in the answer:* `stream.close_url`, and `stream.hold_ms` (`streaming.segment_timeout_ms`, 6000 by default).
+    - *Codes*, each its own: 404 `live_channel_not_found` (this node does not list it; another may), 422 `live_channel_refused`, 503
+      `live_try_later` with `Retry-After`, 503 `live_disabled`, 429 `account_session_limit` with `kind: live`, 429 `resource_limit`. All carry
+      `scope`, `node_healthy` and `alternative_may_succeed`. The stream itself never answers 503, which Core takes as final.
+    - *Already so in `LiveWindow`:* a segment stays for 66 s after it leaves the playlist (less only when memory is short); media and
+      discontinuity sequences; the date and time on every segment. A reconnect stays a discontinuity, since codecs and timestamps may change.
+    - *Not known until tried on a television:* discontinuities, a playlist without an end, interlaced video.
   - To read before writing: `HttpDeferral` and `HttpWaker` (`http.hpp:60-110`), and the film's admission (`playback.cpp:1602`, `2024`).
 - **The configuration (written 2026-12-26, not built).** `live.channels` (1..64, default 4) and `live.sources[]` with `name`, `enabled`,
   `socket` and `settings`. Decided, with reasons:

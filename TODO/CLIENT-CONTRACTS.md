@@ -5,7 +5,7 @@ because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
 **Watching a live channel (design only, for 0.98.0; sent 2026-12-26 to Core, the phone client and Tizen; web and Android TV still to be
-told; no answers yet).** Additive: `/api/v1/live/sessions`, one session per viewer, with the stream under
+told; the three answered the same day and the design took their points in).** Additive: `/api/v1/live/sessions`, one session per viewer, with the stream under
 `/api/v1/live/sessions/{id}/stream/{capability}/live.m3u8`. The shapes and refusals are in
 `2026-12-23-live-input-plugins.md`, "The API for watching". The channel list, guide, change feed and graphics under
 `/api/v1/live/channels` follow, and are announced when designed.
