@@ -120,8 +120,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      - Streams not chosen are discarded. Sound that a container does not carry (MP2 in fMP4, common on broadcast) is left
        out of that container with a warning until there is an audio transcode; a picture it does not carry refuses that container alone.
        A stream that no container carries is `unusable`.
-   - Then recording, begun 2026-12-26 with the checks the design asked for: one is done (how a lost holder is noticed in 10 s), two remain (a
-     directory out of the library's sight, the cost of a commit); see "Recording" in the plan file, all its questions answered. No code yet. Then pause over
+   - Then recording, begun 2026-12-26: the three checks its design asked for are answered (see "Recording" in the plan file). No code yet; the
+     record and its merge are next, as a tenth layer above `channels-tree`. Then pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
 

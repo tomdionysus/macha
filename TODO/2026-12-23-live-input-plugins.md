@@ -287,8 +287,7 @@ differs where live does: what is missed cannot be fetched again, so takeover is 
 before and 5 after**, changeable for each recording; "Make a new role for it": recording has a role of its own, not the right to add
 a torrent. **Pause (2026-12-25): "Yes, with the role only"**: pausing a channel nobody records starts a temporary recording, up to 2 hours,
 deleted when its viewer leaves, and needs the recording role. Without the role, pause reaches as far back as the live window. 10 s is
-shorter than `dead_after` (30 s by default), so takeover needs a sign of its own that the holder is gone. **To check in the code first:** whether a directory can be kept out of
-scans and listings, and what a commit a minute costs a Pi.
+shorter than `dead_after` (30 s by default), so takeover needs a sign of its own that the holder is gone. The three checks in the code follow.
 
 **Checked, 2026-12-26: membership cannot tell in 10 s.** Peers beat every 5 s and `Membership::active()` and `directly_reachable()` both go by
 `dead_after`, 30 s by default. Lowering that for the whole cluster would move everything else that goes by it, so a recording has a sign of its own:
@@ -296,10 +295,18 @@ scans and listings, and what a commit a minute costs a Pi.
 (decided by Macha, 2026-12-26).** Nothing is written into the metadata for it, only nodes that could take over ask, and the answer can carry
 the progress the API shows. A holder that answers "no" is taken over from at once.
 
-**Not found so far:** any rule in `src` that hides a path. The only names the source sets apart are ingest's temporary files (`.macha...`,
-`src/acquisition/ingest.cpp`); how the scanner and the listings treat them is still to be read. The model to follow for the record is
-`src/torrent/torrent_request.*` (encode, decode, merge of one, merge of the collection) and, for its place in the snapshot, every use of `torrent_requests` in
-`src/metadata/metadata.cpp` and `metadata_merge.cpp`.
+**Checked, 2026-12-26: parts can be kept out of the library by their name.** A scan takes only files under a provider's roots whose extension the
+provider accepts (`accepts_path`), and `.part` is none of them, even with `/` as a root. **Parts are
+`/.macha-recordings/<recording>/<epoch>-<node>-<number>.part` (decided by Macha, 2026-12-26).** Nothing in `src` hides a path from a listing today: the
+viewers' listing (`src/api/files_api.cpp:127`) is to leave that directory out, the management one (`src/api/manage_api.cpp:1491`) and the mount show it,
+so that an operator can see what takes the space.
+
+**Read, not measured, 2026-12-26: a commit a minute looks cheap.** Since 0.90.2 a commit waits on no peer; its stages took under 80 ms on node-f (`CHANGELOG.md`),
+and the catalogue's import commits 80 to 297 ms on node-c. The "costs seconds" in `torrent_request.hpp` is older than that. Measure
+one recording on a node before the release all the same. Progress stays out of the metadata.
+
+**Next: the record**, its merge first (red, then green), on the model of `src/torrent/torrent_request.*` (encode, decode, merge of one, merge of the
+collection); its place in the snapshot follows every use of `torrent_requests` in `src/metadata/metadata.cpp` and `metadata_merge.cpp`.
 
 ## Sources and responsibility
 
