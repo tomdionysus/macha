@@ -317,9 +317,19 @@ one recording on a node before the release all the same. Progress stays out of t
 time is a day mask and a minute by the clock of a named time zone, which the client gives, so that it keeps its hour when the clocks change. The zone is
 resolved through a port when a schedule is expanded. The recording's id is a hash of the schedule's id and the start.
 
-**Next: the deciding logic, before the snapshot (decided by Macha, 2026-12-26).** The snapshot's code, `src/metadata/metadata.{hpp,cpp}`, is also changed by the
-small rule, which is not on this branch yet and is brought over by cherry-pick: an uncommitted edit there would stop it. So those two files stay
-untouched until the small rule is in.
+**The deciding logic is written, unbuilt, 2026-12-26:** `src/live/recording_decider.{hpp,cpp}`, `tests/test_recording_decider.cpp` (15 cases, several nodes over one
+set of records, or two sets while apart). Decided by Macha while writing it:
+- Claims are made from 45 s before the padded start and streams opened 10 s before it. Turns are 2 s apart in the placement's rendezvous order. A node
+  without the source or room lets its turn pass, so no node need know what the others have.
+- Silence is 10 s **and** four questions unanswered, so a node that was itself stopped does not blame the holder.
+- A holder that restarted claims again under a new epoch, as no part's name may be written twice.
+- Giving up is a refusal at the claim's own epoch: the claim stays in the record, as an emptied one would come back from the other side of a merge. The
+  node goes to the end of the line and tries again after 10 s for each epoch so far, at most a minute.
+- After the end any node may take over, as joining the parts needs no source. One nobody could record is claimed then too, and ends as failed.
+- The work given out is the whole of what a node should be doing, each pass, so nothing is lost by a missed event.
+
+**Next:** expanding schedules (a port for time zones), then the recorder. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it
+changes them too and comes by cherry-pick, which an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
 - `metadata.cpp`: `snapshot_resident_bytes` (~173), `encode_snapshot_v14` (~771 to 836) and `decode_snapshot_v14` (~941 to 970), `decode_snapshot`'s magics, `encode_metadata_delta`
