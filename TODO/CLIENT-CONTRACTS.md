@@ -4,6 +4,12 @@ Contracts settled with the client sessions (from 2026-09-13), kept here
 because they were agreed across sessions and exist nowhere else in this
 repository. A server change that breaks one breaks four clients at once.
 
+**Watching a live channel (design only, for 0.98.0; sent 2026-12-26 to Core, the phone client and Tizen; web and Android TV still to be
+told; no answers yet).** Additive: `/api/v1/live/sessions`, one session per viewer, with the stream under
+`/api/v1/live/sessions/{id}/stream/{capability}/live.m3u8`. The shapes and refusals are in
+`2026-12-23-live-input-plugins.md`, "The API for watching". The channel list, guide, change feed and graphics under
+`/api/v1/live/channels` follow, and are announced when designed.
+
 **The next release (told to Core 2026-11-29, which reads each item against the docs; the other clients not yet).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
 audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
 a create that reuses a cached plan, and a seek-only `PATCH`. `seek_ms` is the keyframe at or before the request and
