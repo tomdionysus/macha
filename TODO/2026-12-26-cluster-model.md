@@ -92,7 +92,11 @@ needs the maintainer's word. What the new build does in place to the film stores
   its objects; a revert moves the newer metadata aside whole, puts the copy back and holds collection until the operator has the report. Macha's
   conditions, sent to LDC: nothing the old metadata names is collected by the new build either while the copy stands, as the objects are not copied; the copy
   is flushed and read back before the new build opens the store, and the act is refused by name where there is no room; a restored writer never issues a
-  write number twice, by a way that needs nothing of the old build. Dagda has these word for word (LDC, 2026-12-26); if
+  write number twice, by a way that needs nothing of the old build. Dagda accepts all three (LDC, 2026-12-26; by reading only): while the copy stands a
+  node frees nothing its old ledgers name, and nothing at all if they cannot be read; status shows the bytes held; an operator ends the copy; Macha names its own files to the act;
+  and an empty file `author-chain-broken` in each directory under `heads/`, put there before the old build first starts, makes the node take a new writer
+  identity numbered from one (read at 0.5.0 and 0.6.1). **That covers Dagda's commit numbers only. Macha's own counters (inode numbers, for example) go
+  back with its files and are Macha's to answer: open, to be listed file by file before the act is designed here.** If
   the revert cannot be proved without the old build, it goes to the maintainer before any live act. To prove on a copy at the version live then, before any live act: the packs (the old
   build finds objects its ledgers do not name) and the writer counters. The binding and the store mark lie only at the top of the
   state and storage directories, which Dagda 0.5.0 does not list. The later move to layout v20 is a step of its own, taken when the operator says there is no
