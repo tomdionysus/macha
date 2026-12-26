@@ -108,7 +108,7 @@ needs the maintainer's word. What the new build does in place to the film stores
   id comes from the entry's own content. Dannan took Macha's condition on 110 (now entry 126); its wording in 4.7 was read (sha256 `ded9142444be5229`) and is what was asked for, but for its one exception, a store carried whole as 4.7's close states it, not checked. Dannan read
   0.12.4 and 0.13.1: neither sweeps the state directory, so the way back stands.
 - Entries 126 and 127: no objection (sent 2026-12-26). Entry 128 meets the condition on 124: the id comes from the founding's id and the sign-in name.
-- Entries 128 to 131 (text `f3dba9e4e561105e`): no objection, with a reading of 128 to confirm (**not delivered**: LDC's inbox timed out at 18:40Z on 2026-12-26; send again): Macha's own users table counts as the old
+- Entries 128 to 131 (text `f3dba9e4e561105e`): no objection, with a reading of 128 to confirm (**not delivered**: LDC's inbox timed out at 18:31Z on 2026-12-26; send again): Macha's own users table counts as the old
   state's administrators, so an upgraded cluster seeds nothing from a file and carries the table over. The hold covers only the engine's own decided
   change over several keys or sets.
 - The 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 as releases (the same relay): the next minor repins to that line, and what other plan files
