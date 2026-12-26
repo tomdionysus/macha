@@ -172,7 +172,7 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - A `live` change on a reload (`src/service/service_config.cpp`) takes effect at restart, with a WARN that says so and never prints settings.
   - Tests: `test_node_services.cpp`, a node with a source whose socket nobody listens on starts, lists nothing and stops; one with
     no source on has no live part; sources with no ingest are refused. The reload's WARN has no test yet.
-- **The API for the channel list (design, 2026-12-26; announced to Core, the phone client and Tizen; nothing written).** All reads, role
+- **The API for the channel list (design, 2026-12-26; announced to Core, the phone client and Tizen; the protocol's new fields are written, the rest is not).** All reads, role
   `media_viewer`, and `503 live_disabled` with no source on. It says what this node's own sources list; other nodes may list others.
   - `GET /api/v1/live/channels` answers `{revision, time_ms, total, offset, items, next_cursor}`. An item: `channel_id`, `source`, `name`, `number`,
     `group`, `logo_url`, `available` (its source is up), `now` and `next` (programmes, or null). Parameters: `source`, `group`, `name_prefix`,
@@ -210,6 +210,17 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
       naming the nodes that can play it. It is wanted (no node is special) and needs nodes to tell each other their lists; whether the answer can
       already say that others list other sources depends on what nodes exchange now: to check when writing.
     - Following a score in the background needs push, a design of its own; nobody asks for it now.
+- **How the channel list is built (decided 2026-12-26):**
+  - A class of its own, `LiveChannelsApi`, answers `/api/v1/live/channels`, `/groups`, `/guide` and `/changes`; `LiveApi` keeps `/sessions`. They share no
+    state: one reads what the sources listed, the other owns viewers. It is handed the channels (null: `503 live_disabled`), the services' one
+    `TitleCollator`, a wall clock as a function (`now` and `next` are wall time; `TimeSource` is steady only) and the node's id.
+  - A pure order (`src/live/live_channel_order.*`): each sort is a key compared by bytes, then the channel's listed place, ascending under both directions.
+    A cursor carries the sort, the key, the place and the collation's version; another version is `stale_cursor`, as in the catalogue. It is built once for each
+    revision of the list and kept, since a node may list 20,000 channels and their collation keys are too dear to make for each request on a Pi.
+  - `LiveChannels` keeps one counter, and its value at the last change of the list (channels or `available`) and of each channel's guide and
+    graphics. The same content sent again moves nothing, or a plugin that repeats its list would wake every client.
+  - The new programme fields are optional in the protocol, so a plugin written without them still works. From XMLTV: `sub-title`; `episode-num` only
+    when it is `onscreen` or names no system, as the others are for programs to read; `live`; `previously-shown` is a repeat, `new` and `premiere` are not one.
 - **Added to watching, asked by Tizen, 2026-12-26: written, unbuilt** (`build/scratch/places-tree`, on top of `playback-tree`; what it does is in
   `docs/streaming.md`, "Watch a live channel"). Decided while writing:
   - `wait_ms` is held 20 s at most, not the 30 s first told to clients: a channel nobody has asked for in 30 s is left, so a wait that long could end the

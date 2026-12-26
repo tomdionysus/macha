@@ -81,7 +81,7 @@ are finished and in `COMPLETED.md`. Next, in order:
      more here than in `sessions-tree` and `config-tree`: commit each layer from its frozen tree, this one last.
    - **Then:** the API for watching. Its design is settled in the plan file, "The API for watching". Announced 2026-12-26
      to Core, the phone client and the Tizen client (`CLIENT-CONTRACTS.md`); all three answered, and what they asked for is settled in the plan file ("Settled with Core,
-     the phone client and Tizen"). Web and Android TV are still to be told.
+     the phone client and Tizen"). Core carries it to web and Android TV when their sessions start.
      MPEG-TS beside fMP4 from the one connection (`src/live/live_ingest.hpp`, `libav_ingest.cpp`, `live_session.*`, `live_sessions.*`, their
      tests, `tests/synthesized_media.hpp`): written, **unstaged and unbuilt**; frozen in `build/scratch/ts-tree`, on top of `inputs-tree`.
      The queued run's `ts` step proves it. Commit it from that tree, after the live inputs.
@@ -98,7 +98,12 @@ are finished and in `COMPLETED.md`. Next, in order:
      red `test_a_plan_has_no_boundary_before_the_sound_begins` and `test_sound_alone_is_cut_where_its_plan_says`, then green with the whole of
      `media_engine` and `media_playback` (`build/scratch/playback-go.sh`, log `playback-run.log`; start it only after the queued run ends, as both use one directory on a Pi). **The three additions to watching are written and unbuilt**: the eighth
      commit, frozen as `build/scratch/places-tree`, red overlay `red/places`, run by `places-go.sh` (log `places-run.log`) only after the playback run has
-     ended, for the same reason. New live code (the channel list first) goes above it.
+     ended, for the same reason. Core, the phone client and Tizen were told of the 20 s limit on a wait, of places and of the quick first segments
+     (2026-12-26; no answer needed).
+     **The channel list (ninth commit) is begun, unbuilt and frozen nowhere yet**: every difference between this tree and `places-tree`. Written:
+     a programme's `id`, `subtitle`, `episode`, `live` and `repeat` in the plugin protocol (`live_protocol.*`, its test), in the XMLTV reader and in what the HTTP plugin
+     sends. Owed there: XMLTV and HTTP plugin tests. Next, in order, tests first: `LiveChannels` revisions, the order, the channels API with its route and
+     wiring, `docs/streaming.md`, `docs/api.md`, CHANGELOG (no live entry yet). How it is built: the plan file, "How the channel list is built".
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
