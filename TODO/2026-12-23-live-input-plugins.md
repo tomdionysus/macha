@@ -448,7 +448,18 @@ After the clients' answers (Core, the phone client, Tizen, 2026-12-26), decided 
   overlapping in time may not fit (`live.channels` is each node's own).
 - Release note: a role editor that sends only the roles it knows would take `recorder` away again.
 
-**Next:** write the API above (it needs no metadata; `tests/test_live_channels_api.cpp` has the rig to follow). Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+Written of it, unbuilt: the record's new fields (`recording.*`), `coming_recordings()` and `describe_recording()` (`recording_occurrences.*`; `due_recordings()` is now a filter over
+the first), `live_programme_id()` (`live_protocol.*`, used by `live_channels_api.cpp` too), the port `RecordingRecords` in its own `recording_records.hpp` with
+`write_schedules()`, `icu_local_zone()` (`zone_offset.*`), and the tests of these. Rules for `RecordingsApi` itself, decided by Macha:
+- It takes the records, the channels (null where there is no live source: it still lists), this node's id, `ZoneOffset`, the local zone's name, a wall clock and a maker of ids.
+  The records and `coming_recordings()` make one list, and `PATCH`, `DELETE` and the search for a recording asked for twice all work on that list.
+- "Ended" for `DELETE` means a result or `failed`; anything else is cancelled as well as removed. A `removed` record is `404 recording_not_found`.
+- A new recording or schedule is refused at half of `max_recordings` or `max_recording_schedules` (`409`), tombstones counted: the decoder refuses more than the whole, and two
+  sides of a partition can each add. The adapter of the records must hold the worker's own to the same.
+- The page's key is the start in fixed width, then the id; the cursor names its sort, and is `400 bad_cursor` in the other.
+- Starts at most a year ahead; a recording and each padding at most a day.
+
+**Next:** write `src/live/recordings_api.*` and its tests, the API above (it needs no metadata; `tests/test_live_channels_api.cpp` has the rig to follow). Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:

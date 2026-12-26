@@ -12,7 +12,9 @@ told; the three answered the same day and the design took their points in).** Ad
 
 **Recording live channels (design only, for 0.98.0; sent 2026-12-26 to Core, the phone client and Tizen; web and Android TV still to be told).** Additive:
 `/api/v1/live/recordings` and `/api/v1/live/schedules`, changes needing a new role `recorder`, which no other role implies and which an existing `root` is not given by
-the upgrade. The shapes and refusals are in `2026-12-23-live-input-plugins.md`, "The recordings' API".
+the upgrade. The shapes and refusals are in `2026-12-23-live-input-plugins.md`, "The recordings' API". The three
+answered the same day and were told what was taken in ("After the clients' answers" there). Core adds `recorder` to its closed list of roles once its development resumes;
+until then no client can offer it, and a role editor that sends only the roles it knows may take it away.
 
 **The next release (told to Core 2026-11-29, which reads each item against the docs; the other clients not yet).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
 audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,
