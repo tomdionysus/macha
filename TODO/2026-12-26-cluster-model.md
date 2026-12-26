@@ -78,7 +78,11 @@ needs the maintainer's word. What the new build does in place to the film stores
   act first runs read-only as the proof; at the act the old metadata is set aside whole and kept 30 days, nothing it names being
   collected; the way back is the old build over it, without what was written since. The maintainer accepts a revert that
   keeps the newer metadata aside ("Decisions"). Macha sets aside its own files (accounts, catalogue shards) in the same act. Still open: whether Dannan at the
-  live nodes' pin opens over a binding file (Dagda asked Dannan). The metadata's size on each live node was sent to LDC on 2026-12-26.
+  live nodes' pin opens over a binding file. Dannan says yes for 0.14.1 and 0.15.0 (relayed by LDC, 2026-12-26), read from its present tree; Macha's old build is
+  on 0.12.4 (live) or 0.13.1 (0.98.0), so LDC is asked to have those two confirmed, and the proof on a copy (step 2's tests) must run the version live then.
+  Two rules hold the new build to it: what the founding writes are files of their own, under names no released build opens; and until the layout move it never
+  rewrites, renames or removes a file the old build owns. A node put back finds its state as at the act and joins as one that was away. A store is not read by
+  the old build after its first write on the new one. Draft 4g's text that counts is Dannan's `6cbc000e`. The metadata's size on each live node was sent to LDC on 2026-12-26.
 
 ## Decisions
 
