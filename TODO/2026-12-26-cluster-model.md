@@ -79,7 +79,7 @@ needs the maintainer's word. What the new build does in place to the film stores
   collected; the way back is the old build over it, without what was written since. LDC is asking the maintainer whether losing
   those writes is acceptable. Macha answered: (a) and (b) suit it; the way back must also hold collection before the old build
   starts, set the newer metadata aside whole, and be shown to open a store whose binding is written. Macha sets aside its own
-  files (accounts, catalogue shards) in the same act. Owed: the metadata's size on each live node.
+  files (accounts, catalogue shards) in the same act. The metadata's size on each live node was sent to LDC on 2026-12-26.
 
 ## Decisions
 

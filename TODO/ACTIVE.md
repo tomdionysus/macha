@@ -25,7 +25,7 @@ In order:
    `b68c80ae`), not built until the queued run ends: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
-   `window bad=`, `sessions bad=` and `config bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
+   `window bad=`, `sessions bad=`, `config bad=` and `inputs bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
    and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
    than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
 2. The live inputs, then the rest, as listed below.
@@ -76,13 +76,12 @@ are finished and in `COMPLETED.md`. Next, in order:
      and unbuilt**, on top of `LiveSessions`: `src/config*`, `src/live/live_channels.*`, `src/live/socket_plugin_process.*`,
      `tests/test_runtime_dependencies.cpp`, `macha.yaml.example`. Frozen in `build/scratch/config-tree`; the queued run proves it last,
      red with the previous `config.cpp`. Commit it after `LiveSessions`, on its own.
-   - The owner of the live parts, `LiveInputs`: written, **unstaged, unbuilt and in no queued run yet** (`src/live/live_inputs.*`,
-     `tests/test_live_inputs.cpp`, two lines of `CMakeLists.txt`). With it: `LivePluginSource::run()` leaves `finish()` to its owner,
-     and `LiveSessions::run_next()` gives a channel's place back when its session throws (`tests/live_fakes.hpp`,
-     `test_a_session_that_throws_gives_its_place_back`). `src/live/live_sessions.cpp` and those tests therefore differ from
-     `build/scratch/sessions-tree`: commit `LiveSessions` from the frozen tree, this after it.
-   - **Then:** its place in the composition root (decided in the plan file, "The wiring"; not written), one build of both, then the
-     API for watching.
+   - The owner of the live parts, `LiveInputs`, and its place in the composition root (the plan file, "The wiring"): written,
+     **unstaged and unbuilt**; frozen in `build/scratch/inputs-tree`, on top of `config-tree`. The queued run's `inputs` step proves it:
+     red without `finish()` and without the place given back, green with the services' and the lifecycle record's tests, then a build
+     of `macha` itself. `src/live/live_sessions.cpp`, `tests/test_live_sessions.cpp`, `tests/live_fakes.hpp` and `CMakeLists.txt` hold
+     more here than in `sessions-tree` and `config-tree`: commit each layer from its frozen tree, this one last.
+   - **Then:** the API for watching, announced to Core and every client before it is written.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
