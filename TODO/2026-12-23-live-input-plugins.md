@@ -467,7 +467,10 @@ the first), `live_programme_id()` (`live_protocol.*`, used by `live_channels_api
   two at two nodes may make two, which the list shows.
 - A failed read or write of the records is `503 recordings_unavailable`, of node scope.
 
-**Next:** write `src/live/recordings_api.*` and its tests, the API above (it needs no metadata; `tests/test_live_channels_api.cpp` has the rig to follow). Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+`RecordingsApi` is written too, unbuilt: `src/live/recordings_api.*`, `tests/test_recordings_api.cpp` (12 cases), `docs/streaming.md` ("Record a live channel"),
+`docs/api.md`, CHANGELOG. Not bound in the service yet.
+
+**Next:** the change feed's `recordings`. Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
