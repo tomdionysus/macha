@@ -101,6 +101,12 @@ needs the maintainer's word. What the new build does in place to the film stores
   build finds objects its ledgers do not name) and the writer counters. The binding and the store mark lie only at the top of the
   state and storage directories, which Dagda 0.5.0 does not list. The later move to layout v20 is a step of its own, taken when the operator says there is no
   going back: 0.5.0 refuses that layout, so no revert is offered after it. Every node or none.
+- **Hold (Dannan, by LDC, 2026-12-26): build nothing that changes several keys or several sets** until LDC says it is over; the model broke section 4.7, and
+  one break brings a removed value back. Macha builds nothing of the kind.
+- Draft 4g, entries 120 to 125: Macha has no objection, with one condition on 124: a seeded administrator's id must not rest on the entry's place in the
+  seed, as an edited file would give a removed id to another person, who could then never be seeded. Either the founding record carries the seed as read, or the
+  id comes from the entry's own content. Dannan took Macha's condition on 110 (now entry 126); its wording in 4.7 is still to be checked. Dannan read
+  0.12.4 and 0.13.1: neither sweeps the state directory, so the way back stands.
 - The 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 as releases (the same relay): the next minor repins to that line, and what other plan files
   expect of 0.16.0 and 0.9.0 is to be looked for there.
 - 0.98.0 is released first, without this work, which goes in the next minor on its own branch (the maintainer, relayed by LDC, 2026-12-26).

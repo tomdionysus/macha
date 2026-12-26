@@ -43,17 +43,18 @@ unreferenced. Rebalance, retention compaction, pack compaction and scrub take `b
 at 0.6.1 is still to be confirmed.
 Slices 1 and 1b are frozen as layer 11: `build/scratch/shares-tree`, red in `red/shares/`, `shares-go.sh` and `shares-run.log` (`shares bad=`).
 
-**Slice 3: a repair turn that found nothing rests by the share (designed 2026-12-26).** The backlog's two patterns ("The maintenance thread's CPU has no
-bound") both begin in Dagda, which mends them in its next line: the survey and inventory builds under the share, and the walk through the list once per page
-of claims. Macha's own part is that `Maintenance::run` repeats the whole pass every `interval` on `more_work`. Read at 0.6.1: `Repair::settle` answers
-`more_work` for an unfinished claim walk alone. So:
-- A turn found nothing when it settled `more_work` with its list complete, nothing in flight, no byte moved and no claim restored. Only that case is slowed.
-- Its next turn follows a rest in proportion to what the turn took, at `busy_bandwidth_fraction`, never under `interval`: `BusyTurns`' own rule, so the
-  class becomes `PacedTurns` (`src/service/paced_turns.hpp`) and serves both.
-- New lists from the survey end the rest at once (`new_repair_work`), so an object that needs a copy does not wait for it. A plain event does not end it.
-- Red first, on the stepped clock: more claims than one page of the walk (`step_bound` in Dagda's `ledger/claim_walk`; read its value), the
-  `network-repair-begin` hook moving the clock 600 ms a turn; the turns over ten minutes stay within the share.
-- What stays open until the repin: the survey's and the inventory's own CPU, both Dagda's. It is not worked round here.
-- The backlog figure for operators: count only what this node should still copy, not every listed object. See what `repair_diagnostics()` gives at 0.6.1
+**Slice 3: a repair turn that found nothing rests by the share (written 2026-12-26, unbuilt, frozen with layer 11).** The backlog's two patterns ("The
+maintenance thread's CPU has no bound") both begin in Dagda, which mends them in its next line: the survey and inventory builds under the share, and the walk
+through the list once per page of claims. Macha's own part is that `Maintenance::run` repeated the whole pass every `interval` on `more_work`. At 0.6.1
+`Repair::settle` answers `more_work` for an unfinished claim walk alone, and a page of that walk is 16 claims. So:
+- A turn found nothing when it settled `more_work` with its list complete, nothing in flight, no byte moved and no claim restored. Only that case rests.
+- The rest is `rest_after` (`src/service/busy_turns.hpp`), which `BusyTurns` uses too: in proportion to what the walk and the transfer step took, at
+  `busy_bandwidth_fraction` or `idle_bandwidth_fraction` as the pass was, never under `interval`. The idle share on an idle node, because the cost is
+  time: a lap over 27,220 claims is about 1,700 turns, so at 0.6 s a turn (an estimate from the measured pattern, not a measurement) about three hours
+  idle and nearly six busy, where it was under one. The walk finds claimed copies lost here that no list names. Measure both on a node before release.
+- New lists from the survey end the rest at once; a plain event does not.
+- Red first, on the stepped clock: `test_repair_turns_that_find_nothing_stay_within_their_share` (ten pages of claims, 600 ms a turn). Watch at the run
+  whether the trace fixtures move, as an event inside a rest no longer starts a repair turn.
+- **It does not bound the whole thread.** The survey's and the inventory's own CPU stay Dagda's until the repin; the test counts repair turns only.
+- Still to do: the backlog figure for operators, counting only what this node should still copy. See what `repair_diagnostics()` gives at 0.6.1
   (`src/api/status_api.cpp:1356`) before adding a field; a new status field is announced to Core and every client first.
-Not frozen with layer 11 until written; layer 11 has not run, so it may be frozen again with this in it.

@@ -42,7 +42,7 @@ are finished and in `COMPLETED.md`. Next, in order:
    with the node's first use of the socket. The JSON and HTML mappings and the graphics come after the channel session.
    **Law 2's background share goes into 0.98.0**, the next open minor, after the live inputs and before the release steps
    (relayed by LDC from the maintainer, 2026-12-25: "On by default, in next minor"). The law's text is in
-   `docs/principles-and-laws.md` and every client repository's copy. Design: `TODO/2026-12-26-background-shares.md`. Slices 1 (defaults, zero refused, the WARN) and 1b (a busy node collects in short turns) are written, unbuilt and frozen as the eleventh layer (`shares-go.sh`, run after `recording-go.sh`). **Next code:** slice 3. Each red before green:
+   `docs/principles-and-laws.md` and every client repository's copy. Design: `TODO/2026-12-26-background-shares.md`. Slices 1 (defaults, zero refused, the WARN), 1b (a busy node collects in short turns) and 3 (a repair turn that found nothing rests) are written, unbuilt and frozen together as the eleventh layer (`shares-go.sh`, run after `recording-go.sh`). **Next code:** slice 3's backlog figure for operators. Each red before green:
    - `maintenance.collect_garbage` on by default, at the background share. Off stays possible, with a WARN. This replaces the
      earlier ruling that it is off by default. It removes data on a node that never swept: before the first deploy, show what a
      sweep would remove on each live node, and name it when asking the maintainer for that deploy.
