@@ -25,7 +25,7 @@ In order:
    `b68c80ae`), not built until the queued run ends: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
-   `window bad=`, `sessions bad=`, `config bad=`, `inputs bad=` and `ts bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
+   `window bad=`, `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=` and `api bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
    and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
    than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
 2. The live inputs, then the rest, as listed below.
@@ -86,10 +86,12 @@ are finished and in `COMPLETED.md`. Next, in order:
      the phone client and Tizen"). Web and Android TV are still to be told.
      MPEG-TS beside fMP4 from the one connection (`src/live/live_ingest.hpp`, `libav_ingest.cpp`, `live_session.*`, `live_sessions.*`, their
      tests, `tests/synthesized_media.hpp`): written, **unstaged and unbuilt**; frozen in `build/scratch/ts-tree`, on top of `inputs-tree`.
-     The queued run's last step, `ts`, proves it. Commit it from that tree, after the live inputs.
+     The queued run's `ts` step proves it. Commit it from that tree, after the live inputs.
      `LiveApi` (`src/live/live_api.*`, `tests/test_live_api.cpp`, `LiveWindow::ready`, `LiveSession::ready`, `LiveNotWatched::other_container`;
      `session_account` moved to `src/types.*` and `MemoryBody` to `src/http/http.hpp`, both out of `playback.cpp`): written with its wiring, tests and docs, **unbuilt**, frozen as
-     `build/scratch/api-tree` (the sixth layer), its red and green a last step of the queued run. After it: tell web and Android TV.
+     `build/scratch/api-tree` (the sixth layer), its red and green the queued run's last step, `api`. Commit it after the MPEG-TS. Core has the contract
+     (`docs/streaming.md`, "Watch a live channel") and was asked, 2026-12-26, to carry it to web and Android TV, whose sessions are not running.
+     Next: the channel list, guide and change feed: design, announce, then write.
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
