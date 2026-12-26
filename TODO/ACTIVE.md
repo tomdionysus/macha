@@ -24,9 +24,12 @@ Next, in order:
 1. Step 1 there (a head set aside is never dropped by age): written in `../macha-cluster` (branch `feature/cluster-model`),
    **staged, not committed**. The small rule is written on top of it, **unstaged**. One queued run proves both, red then green
    (`build/scratch/keep-go.sh`; log `keep-run.log`, which prints `step 1 bad=` and `all bad=`; it builds the frozen copies
-   `build/scratch/keep-tree` and `hold-tree`, so the worktree may move on). When green, commit what is staged, then the small rule as
-   a commit of its own, push to both servers, tell LDC.
-2. Steps 2 to 6. Steps 2 to 4 rest on the shape of Dannan's founded state and list; write them against a port with a fake.
+   `build/scratch/keep-tree` and `hold-tree`, so the worktree may move on). When green, commit what is staged (step 1), then the
+   small rule as a commit of its own, push to both servers, tell LDC (it has been told both are written and not proved).
+   Step 2 is being written over the same files, so do not commit the small rule from the worktree: step 1 and the small rule
+   together are frozen as `refs/scratch/hold` (a local ref, never pushed); after step 1 is committed,
+   `git read-tree refs/scratch/hold` puts exactly the proved content in the index. If the run asks for a mend, make the ref again.
+2. Step 2, the standing port: begun; its state is in the plan file. Then steps 3 to 6.
 Waiting: LDC for the critical path and the headers to write against; the maintainer, through LDC, for which release takes it.
 
 **Parked behind it, as they stand: the live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists

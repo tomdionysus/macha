@@ -40,6 +40,17 @@ Needing nothing from Dannan or Dagda:
    `virgin_follower` (`src/service/maintenance.cpp:292`), and `docs/install-linux.md` and `docs/configuration.md`. A new node
    waits and says which command founds. A node with old stores serves merged reads and writes, alone (R27, 4.4). This also settles
    node-equality gap 10 (`BACKLOG.md`).
+   **Begun, nothing built.** `src/cluster/cluster_standing.hpp` is in the worktree: `ClusterStanding::place()` answers `waiting`,
+   `member` or `founder`; `ConfiguredStanding` answers from the configuration, as now, until Dannan has the founded state (D1). All
+   other edits are in `build/scratch/standing.py`, **not applied**: run it once (it checks each place it edits; `git status` shows
+   whether it ran). It hands the port to `Accounts`, `LocalState`, `LocalServices`, `MetadataManager`, `NodeServices` and
+   `Service` (test instrument `standing`), and adds `FakeStanding` to `tests/test_support.hpp`. Then:
+   - a new `tests/test_cluster_standing.cpp`, listed in `CMakeLists.txt`: a waiting node with no peers configured forms nothing,
+     and forms once it is the founder; a member alone forms nothing; a waiting node with old stores reads and writes; a founder
+     with no accounts is refused and a waiting node is not. Red: the old configuration tests put back in the three sources;
+   - clang-format, docs (`metadata.md`, `cluster.md`, `ath-map.md`; the install guide changes only with the founding act, D2);
+   - not in it: `virgin_follower`, which needs no change (a waiting node is refused in `discover_or_form`); the list with its
+     silent and retired times, which comes with step 3; what wakes a waiting node when it is founded (now the repair retry).
 3. **Collection asks that port** (R16): an unreferenced object goes only when every member has answered or was retired. After a
    founding again objects are kept 30 days (R28), with a notice before the first removal.
 4. **Lateness in Macha's own history** (4.9): judged from the silent and retired times; an explicit "finished merging" answer to
@@ -71,6 +82,9 @@ needs the maintainer's word. What the new build does in place to the film stores
 
 ## Decisions
 
+- The port answers one of three places and no more until step 3 needs the list. It is passed to each constructor that asks it,
+  not hung on the node. A member alone never forms a namespace, whatever the port says: only the founder may take its own lack
+  of history for the cluster's.
 - The small rule's hold is worked out when asked, not kept as a flag settled at each change of the heads: the collector already
   takes the replica's lock for the generation, and one place then decides.
 - It holds for any second accepted head, not only one set aside or unreadable: an inventory covers one head, so a head waiting to
