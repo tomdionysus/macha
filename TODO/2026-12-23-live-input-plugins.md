@@ -189,8 +189,24 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - Reasons: a revision is the node's start and a counter, kept for each channel's guide and graphics, so no log of changes is needed and
     `since` never grows too old. `now` and `next` are the server's work, since clients would else fetch every guide to draw one list; they move with
     the clock and not with the revision, so a client reads its visible page again when the first `now` ends.
-  - Open, asked of the clients: `logo_url` and `artwork_url` are the source's own addresses. A page on https may not load one on http, and the address sees the
-    viewer. Serving them through the node needs a fetch of an address that a plugin names, so it is a design of its own.
+  - **Settled with Core and the phone client, 2026-12-26; this wins over the lines above. Tizen's answer is still to come.**
+    - *The guide of many channels:* `GET /api/v1/live/guide?from_ms=&until_ms=` with `ids` or the list's own filters, sort and paging, grouped by channel:
+      `{channel_id, revision, known_until_ms, programmes}`. `known_until_ms` is the end of the last programme the source gave, null when it gave
+      none, so "nothing scheduled" and "not known" differ. The one-channel guide has the same shape.
+    - *A programme:* `programme_id`, `start_ms`, `end_ms` (its real times, also outside the span), `title`, `subtitle`, `episode`, `description`, `category`,
+      `artwork`, `live`, `repeat` (true, false or null where the source does not say). The plugin protocol gains `id`, `subtitle`, `episode`, `live` and
+      `repeat`, all optional. Without an `id` from the source, the channel and start time make it, and it changes if the start moves.
+    - *Pictures:* `logo` and `artwork` are `{source_url}`. `url` is only ever an address the node serves, absent until the node can; serving them is
+      an addition of its own, wanted by web (https) and iPhone (no plain http), in the sizes film artwork has.
+    - *The change feed:* an optional `ids` (at most 100) wakes the caller for those channels only. `guides` and `graphics` hold at most 100 ids each;
+      past that `guides_all` or `graphics_all` is true. Changes are gathered for 1 s before an answer, so constant change cannot make a client loop.
+      `available` changing is a change of the list. The guide and graphics answers carry `revision` too. The client chooses `wait_ms`, at most 30000.
+    - *`now` and `next`:* read again at the earliest `now` end or `next` start on the page, spread a little by the client.
+    - *One node's list:* the answer carries `node_id` and `sources` (`{source, available}`). The same source name on two nodes must mean the same source, so a
+      `channel_id` holds after a failover; the documentation says so. **Not in the first version:** one node answering for the whole cluster, each channel
+      naming the nodes that can play it. It is wanted (no node is special) and needs nodes to tell each other their lists; whether the answer can
+      already say that others list other sources depends on what nodes exchange now: to check when writing.
+    - Following a score in the background needs push, a design of its own; nobody asks for it now.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
