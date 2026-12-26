@@ -32,7 +32,7 @@ In order:
 
 **Releases:** the 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 (relayed by LDC, 2026-12-26 16:00Z). Read every "0.16.0" and "0.9.0" below as that line.
 
-**Next minor: conforming to the cluster model, drafts 4f and 4g** (4g answered 2026-12-26: no objection; its entries 89 to 114 with one condition, on 110) (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
+**Next minor: conforming to the cluster model, drafts 4f and 4g** (4g answered 2026-12-26: no objection; its entries 89 to 119 with one condition, on 110) (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
 parked, unbuilt, in `../macha-cluster` and as `refs/scratch/standing` (local, never pushed).
 
 **The live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists

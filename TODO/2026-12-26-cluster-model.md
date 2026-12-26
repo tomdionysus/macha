@@ -87,8 +87,13 @@ needs the maintainer's word. What the new build does in place to the film stores
 ## Decisions
 
 - A revert after founding over keeps the newer metadata aside, and that is acceptable (the maintainer, relayed by LDC, 2026-12-26 16:00Z).
-  As Dagda has it: the act records in each store where its writes began. A revert first holds collection, then moves the objects written since aside with
-  the newer metadata, by rename and whole, so nothing is lost and the old build never sees them. The binding and the store mark lie only at the top of the
+  How, as Dagda now has it (relayed 2026-12-26; by reading only, nothing run): a rename is not enough, since the upgrade rewrites custody and appends to the
+  journal, ledgers, heads' history and packs in forms 0.5.0 cannot read. So at the act, the node stopped, each node keeps a whole copy of its metadata, not of
+  its objects; a revert moves the newer metadata aside whole, puts the copy back and holds collection until the operator has the report. Macha's
+  conditions, sent to LDC: nothing the old metadata names is collected by the new build either while the copy stands, as the objects are not copied; the copy
+  is flushed and read back before the new build opens the store, and the act is refused by name where there is no room; a restored writer never issues a
+  write number twice, by a way that needs nothing of the old build. To prove on a copy at the version live then, before any live act: the packs (the old
+  build finds objects its ledgers do not name) and the writer counters. The binding and the store mark lie only at the top of the
   state and storage directories, which Dagda 0.5.0 does not list. The later move to layout v20 is a step of its own, taken when the operator says there is no
   going back: 0.5.0 refuses that layout, so no revert is offered after it. Every node or none.
 - The 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 as releases (the same relay): the next minor repins to that line, and what other plan files
@@ -118,7 +123,10 @@ needs the maintainer's word. What the new build does in place to the film stores
   and any end after sending is `timed_out` with `not_known`.
 - Entries 89 to 114 of 4g (sha256 `bfea9e73`): no objection, one condition on 110: a restored member's old store is silent for the
   set's registers only; its objects and merged items are still offered, and a register value the opening did not take is kept aside and
-  told. Asked because Macha must not lose data where that member was the last holder. No answer yet.
+  told. Asked because Macha must not lose data where that member was the last holder. Dagda agrees; it is with Dannan.
+- Entries 115 to 119 (sha256 `cbe832b1`): no objection. What an opening does not take from an adopter's state is handed over and told.
+- "Older by stamp" is never proof that a write is earlier (lagging clocks, late writes kept as written): Macha uses `BroughtStanding`'s answer
+  for each writer, "cannot be told" included (Dagda, 2026-12-26).
 - A fixed domain that has not reached this node answers 503 by name, never 404 (Louhi's finding): the thing may exist. For step 3 on;
   Macha has no fixed domain today.
 - Macha does not use the admin kit's `UserStore`: its accounts are its own, in its metadata.

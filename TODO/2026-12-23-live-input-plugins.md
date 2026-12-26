@@ -470,7 +470,10 @@ the first), `live_programme_id()` (`live_protocol.*`, used by `live_channels_api
 `RecordingsApi` is written too, unbuilt: `src/live/recordings_api.*`, `tests/test_recordings_api.cpp` (11 cases), `docs/streaming.md` ("Record a live channel"),
 `docs/api.md`, CHANGELOG. Not bound in the service yet.
 
-**Next:** the change feed's `recordings`. Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+The change feed's `recordings` is written, unbuilt: `LiveChannels::recordings_changed()`, told by `/api/v1/live/changes` whatever `ids` are asked for. Who calls it
+comes with the wiring. A node with no live source answers the feed `503 live_disabled`, so a client there reads the lists again itself.
+
+**Next:** the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
