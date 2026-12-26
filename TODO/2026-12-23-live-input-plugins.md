@@ -229,6 +229,11 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - A sort goes by at most 512 bytes of a name's key, which bounds the cursor; names alike that far keep their listed order.
   - The new programme fields are optional in the protocol, so a plugin written without them still works. From XMLTV: `sub-title`; `episode-num` only
     when it is `onscreen` or names no system, as the others are for programs to read; `live`; `previously-shown` is a repeat, `new` and `premiere` are not one.
+- **How the change feed waits (decided 2026-12-26):** `LiveChannels` wakes who waits once, at the next change, with nothing locked; a waiter is kept only as long as
+  its request, so clients that time out leave nothing behind on a quiet node. Woken, the request is parked again for the second in which changes are gathered,
+  also when changes were there on arrival, so a source that never rests costs each client one answer a second at most. A wait never outlasts its
+  `wait_ms`. With `ids` a change of the list still ends the wait: the channel followed may be what went. Past 100 ids the array is empty and `..._all` is true.
+  An answer with `reset` also says `channels`, `guides_all` and `graphics_all`, so a client that only looks at those does right.
 - **Added to watching, asked by Tizen, 2026-12-26: written, unbuilt** (`build/scratch/places-tree`, on top of `playback-tree`; what it does is in
   `docs/streaming.md`, "Watch a live channel"). Decided while writing:
   - `wait_ms` is held 20 s at most, not the 30 s first told to clients: a channel nobody has asked for in 30 s is left, so a wait that long could end the
