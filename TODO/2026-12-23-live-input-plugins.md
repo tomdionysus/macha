@@ -338,7 +338,19 @@ has no time zones in `std::chrono`), `tests/test_recording_occurrences.cpp` (9 c
   follow the guide yet; the padding covers a small move.
 - A title is matched whole, whatever its case.
 
-**Next:** the recorder. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**The recorder's design (decided by Macha, 2026-12-26; not written):**
+- **It is one more viewer of the channel's session** (`LiveSessions::watch`), so a channel watched and recorded has one connection. A camera or tuner may allow no
+  second one. While it records, its session counts as watched and is never ended to make room.
+- It reads the window's segments themselves, not the playlist: `LiveWindow` and `LiveSession` gain a read of every segment after a number, each with its init
+  segment, run, length and wall-clock start, and a wake for the next. One that fell out of the window before it was read is a gap.
+- **The container is fMP4.** A part is its run's init segment followed by its segments, so it plays by itself. A new run starts a new part.
+- A part is closed at 60 s, at a new run, and at the end. It is written to a local staging file as it comes and brought into MachaDFS whole when closed, as its
+  name holds its length and memory must not hold a minute of picture.
+- Ports: the watching, the store of parts (begin, append, commit under a name, list, read, delete) and the time. The composition root wires them.
+- Pieces, in order: the window's read; the recorder; finishing (one MP4 by copy, epochs lined up by the wall clock, gaps noted); the store's adapter; the
+  owner that runs the decider each second and asks holders over the control class; role, API, listing and docs; then pause over it.
+
+**Next:** the window's read, then the recorder. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
