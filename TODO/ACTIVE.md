@@ -103,8 +103,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      **The channel list (ninth commit) is begun, unbuilt and frozen nowhere yet**: every difference between this tree and `places-tree`. Written:
      a programme's `id`, `subtitle`, `episode`, `live` and `repeat` in the plugin protocol (`live_protocol.*`, its test), in the XMLTV reader and in what the HTTP plugin
      sends, with tests of each; `LiveChannels` revisions (`listing()`, `changes_since()`); `LiveChannelOrder` (`src/live/live_channel_order.*`,
-     `tests/test_live_channel_order.cpp`, both in `CMakeLists.txt`); `src/live/live_channels_api.hpp`, the header only. Next, in order: `live_channels_api.cpp` and
-     `tests/test_live_channels_api.cpp` (add both to `CMakeLists.txt`); `LiveInputs` giving out its channels; the member in `NodeServices` and the route in
+     `tests/test_live_channel_order.cpp`, both in `CMakeLists.txt`); `src/live/live_channels_api.*` (list, one, groups, guides, graphics;
+     unbuilt, no test yet, both it and its test named in `CMakeLists.txt`). Next, in order: `tests/test_live_channels_api.cpp`; the member in `NodeServices` and the route in
      `Service::handle_http` (before `LiveApi`'s); `/changes`, which needs waiters in `LiveChannels`; `docs/streaming.md`, `docs/api.md`, CHANGELOG (no live entry yet);
      then freeze it as `build/scratch/channels-tree` with a red overlay and a script like `places-go.sh`, to run after the places run. How it is built: the plan file, "How the channel list is built".
      How the ingest works:
