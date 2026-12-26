@@ -317,9 +317,17 @@ one recording on a node before the release all the same. Progress stays out of t
 time is a day mask and a minute by the clock of a named time zone, which the client gives, so that it keeps its hour when the clocks change. The zone is
 resolved through a port when a schedule is expanded. The recording's id is a hash of the schedule's id and the start.
 
-**Next:** both collections in the snapshot and delta, following every use of `torrent_requests` in `src/metadata/metadata.cpp` and `metadata_merge.cpp`: a new
-snapshot format that is SM19 followed by the two collections, and a new delta that is DLT11 followed by their changes, each written only while a recording
-or schedule exists. Then the deciding logic.
+**Next: the deciding logic, before the snapshot (decided by Macha, 2026-12-26).** The snapshot's code, `src/metadata/metadata.{hpp,cpp}`, is also changed by the
+small rule, which is not on this branch yet and is brought over by cherry-pick: an uncommitted edit there would stop it. So those two files stay
+untouched until the small rule is in.
+
+**Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
+- `metadata.cpp`: `snapshot_resident_bytes` (~173), `encode_snapshot_v14` (~771 to 836) and `decode_snapshot_v14` (~941 to 970), `decode_snapshot`'s magics, `encode_metadata_delta`
+  (~1009 to 1166), `decode_metadata_delta` (~1178 to 1415), `metadata_delta` (~1592), `apply_metadata_delta_in_place` (~1712).
+- `metadata_merge.cpp:354`, which joins with an empty base, so a record erased on one side after its grace comes back from a branch still holding it, tombstone and
+  all: harmless, it is erased again.
+- The snapshot: SM19 followed by the two collections (SM19's batch count may then be zero, which its reader refuses today). The delta: DLT11 followed by
+  their changes and erasures. Each is written only while a recording or schedule exists or changes. `docs/metadata.md` says what every node must read.
 
 ## Sources and responsibility
 

@@ -122,7 +122,8 @@ are finished and in `COMPLETED.md`. Next, in order:
        A stream that no container carries is `unusable`.
    - Then recording, begun 2026-12-26 (see "Recording" in the plan file). The recording's and the schedule's records and their merges are written,
      unbuilt (12 and 6 cases), the start of a tenth layer above `channels-tree`: `src/live/recording.*`, `src/live/recording_schedule.*`, their
-     two tests, four lines in `CMakeLists.txt`. Next both in the snapshot and delta, then the deciding logic. Then pause over
+     two tests, four lines in `CMakeLists.txt`. Next the deciding logic; the snapshot and delta
+     only after the small rule is on this branch, as both change `src/metadata/metadata.{hpp,cpp}` (leave those two untouched until then). Then pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
 
