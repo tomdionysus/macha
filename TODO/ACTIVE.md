@@ -91,8 +91,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      `session_account` moved to `src/types.*` and `MemoryBody` to `src/http/http.hpp`, both out of `playback.cpp`): written with its wiring, tests and docs, **unbuilt**, frozen as
      `build/scratch/api-tree` (the sixth layer), its red and green the queued run's last step, `api`. Commit it after the MPEG-TS. Core has the contract
      (`docs/streaming.md`, "Watch a live channel") and was asked, 2026-12-26, to carry it to web and Android TV, whose sessions are not running.
-     Next: the channel list, guide, graphics and change feed. Designed in the plan file, "The API for the channel list", and sent to Core, the phone
-     client and Tizen; take in their answers, then write it. Meanwhile the red tests for the two playback faults (`BACKLOG.md`).
+     Next: the channel list, guide, graphics and change feed. Designed in the plan file, "The API for the channel list", with the answers of
+     Core, the phone client and Tizen taken in. First three additions to watching (same file, "To add to watching"), then the list. Meanwhile the red tests for the two playback faults (`BACKLOG.md`).
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.

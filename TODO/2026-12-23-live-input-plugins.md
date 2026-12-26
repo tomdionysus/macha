@@ -189,7 +189,7 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - Reasons: a revision is the node's start and a counter, kept for each channel's guide and graphics, so no log of changes is needed and
     `since` never grows too old. `now` and `next` are the server's work, since clients would else fetch every guide to draw one list; they move with
     the clock and not with the revision, so a client reads its visible page again when the first `now` ends.
-  - **Settled with Core and the phone client, 2026-12-26; this wins over the lines above. Tizen's answer is still to come.**
+  - **Settled with Core, the phone client and Tizen, 2026-12-26; this wins over the lines above.**
     - *The guide of many channels:* `GET /api/v1/live/guide?from_ms=&until_ms=` with `ids` or the list's own filters, sort and paging, grouped by channel:
       `{channel_id, revision, known_until_ms, programmes}`. `known_until_ms` is the end of the last programme the source gave, null when it gave
       none, so "nothing scheduled" and "not known" differ. The one-channel guide has the same shape.
@@ -200,13 +200,23 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
       an addition of its own, wanted by web (https) and iPhone (no plain http), in the sizes film artwork has.
     - *The change feed:* an optional `ids` (at most 100) wakes the caller for those channels only. `guides` and `graphics` hold at most 100 ids each;
       past that `guides_all` or `graphics_all` is true. Changes are gathered for 1 s before an answer, so constant change cannot make a client loop.
+      Any smaller `wait_ms` is kept, 0 answers at once (an old television cannot abandon a request, and asks for about 10 s).
       `available` changing is a change of the list. The guide and graphics answers carry `revision` too. The client chooses `wait_ms`, at most 30000.
     - *`now` and `next`:* read again at the earliest `now` end or `next` start on the page, spread a little by the client.
+    - *Finding a place:* `around=<channel_id>` answers the page that holds the channel, under the same sort and filters, with its `offset`; `available=true` leaves out
+      channels whose source is down. `number=<n>` answers every match: exact ones first, then `5.1` and `5.2` for `5`, each with `exact`.
     - *One node's list:* the answer carries `node_id` and `sources` (`{source, available}`). The same source name on two nodes must mean the same source, so a
       `channel_id` holds after a failover; the documentation says so. **Not in the first version:** one node answering for the whole cluster, each channel
       naming the nodes that can play it. It is wanted (no node is special) and needs nodes to tell each other their lists; whether the answer can
       already say that others list other sources depends on what nodes exchange now: to check when writing.
     - Following a score in the background needs push, a design of its own; nobody asks for it now.
+- **To add to watching, asked by Tizen, 2026-12-26 (a layer of its own on `api-tree`, after the queued run; each test first):**
+  - *A channel nobody watches gives up its place when another is wanted.* As written it keeps its worker for 30 s after the last request, so five quick channel
+    changes meet `503 live_try_later` at the default of 4, even with every session deleted. `LiveSessions` is told when a viewer leaves; with all places
+    taken, `watch()` ends the channel longest without a viewer and queues the new one. One with a viewer is never ended for another.
+  - *A sooner first picture.* `LibavIngest` cuts at the first keyframe after half the target, 3 s. The first segments of a new connection are cut at the
+    first keyframe after 1 s instead; the target duration is a maximum, so the playlist stays valid.
+  - *`GET /api/v1/live/sessions/{id}?wait_ms=`* is held until the stream is ready or the state changes, at most 30000, by the same deferral.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
