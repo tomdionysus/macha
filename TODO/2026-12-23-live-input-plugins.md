@@ -379,7 +379,13 @@ brings a joined file to its place and removes the parts. Decided by Macha:
 - It is brought in through the recording's own directory, not beside its destination, where a scan would find it half written; the temporary name holds the node's id, as two nodes may join on two sides of a partition.
 - An id that could be a path is refused, as it comes from the cluster's metadata.
 
-**Next:** the owner that runs the decider, records and joins.
+**Next:** first the finishing of one recording (`src/live/recording_finish.*`: parts, cover, join, place, and a `RecordingReport` with its `RecordingResult`), then the owner that
+runs the decider, records and finishes. Decided by Macha for the finishing:
+- A file goes to `<root>/<title>/<title> <date> <time>Z.mp4`, the root a setting, the time that of its first picture in UTC, as a recording asked for by itself names no zone; a name that is taken gets ` (2)` and so on.
+- Parts that could not be read leave a gap in the record, as if they had not been written.
+- No parts, or none readable, is `failed` with `recording_empty`; anything else that goes wrong is `refused`, so that another node may try, as the parts are still there.
+
+`src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
