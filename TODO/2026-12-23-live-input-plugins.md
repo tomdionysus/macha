@@ -305,7 +305,7 @@ so that an operator can see what takes the space.
 and the catalogue's import commits 80 to 297 ms on node-c. The "costs seconds" in `torrent_request.hpp` is older than that. Measure
 one recording on a node before the release all the same. Progress stays out of the metadata.
 
-**The record is written, unbuilt, 2026-12-26:** `src/live/recording.{hpp,cpp}`, `tests/test_recording.cpp` (12 cases). Decided by Macha while writing it:
+**The record is written, unbuilt, 2026-12-26:** `src/live/recording.{hpp,cpp}`, `tests/test_recording.cpp` (11 cases). Decided by Macha while writing it:
 - **Parts are not in the record.** Their file names carry epoch, node, number, start and length (`recording_part_name`), so the files are the list. A record
   that grew by a part a minute would be sent whole each time, and the files already merge by path.
 - **What a holder finished is kept apart from the state** (`result`). Otherwise a file finished on one side of a partition would be forgotten for a later
@@ -467,7 +467,7 @@ the first), `live_programme_id()` (`live_protocol.*`, used by `live_channels_api
   two at two nodes may make two, which the list shows.
 - A failed read or write of the records is `503 recordings_unavailable`, of node scope.
 
-`RecordingsApi` is written too, unbuilt: `src/live/recordings_api.*`, `tests/test_recordings_api.cpp` (12 cases), `docs/streaming.md` ("Record a live channel"),
+`RecordingsApi` is written too, unbuilt: `src/live/recordings_api.*`, `tests/test_recordings_api.cpp` (11 cases), `docs/streaming.md` ("Record a live channel"),
 `docs/api.md`, CHANGELOG. Not bound in the service yet.
 
 **Next:** the change feed's `recordings`. Then the adapter of `RecordingRecords`, which waits for the metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
