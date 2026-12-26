@@ -71,7 +71,8 @@ are finished and in `COMPLETED.md`. Next, in order:
    - `LiveSessions`, the owner that keeps one session for each channel being watched (designed in the plan file): written, **unstaged
      here** (`src/live/live_sessions.*`, `tests/live_fakes.hpp`, `tests/test_live_sessions.cpp`), with a mend in `LiveSession`: a
      source that throws is a lost connection, not the end of the thread. The queued run's `sessions` step proves it, red then green,
-     from `build/scratch/sessions-tree`. Commit it after the window's. **Then:** the API and the wiring.
+     from `build/scratch/sessions-tree`. Commit it after the window's.
+   - **Then:** the wiring and the API for watching (designed in the plan file, nothing written), the wiring first.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.

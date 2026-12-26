@@ -79,6 +79,23 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - Two nodes number a channel's segments differently, so a viewer must stay on one. Film playback does this already: a session
     is pinned to its node and the client addresses that node (`docs/streaming.md`). The API is to give each live viewer such a
     session, with the same limits for an account; it is not read in code yet.
+  - A source whose `open()` throws is a lost connection, tried again like any other (2026-12-26): let through, it would end the
+    worker's thread and leave viewers with a session that says "connecting" for ever. The owner has no catch of its own.
+- **The API for watching (design, 2026-12-26; not written, and Core and every client session are told before it is).** It follows film playback
+  (`docs/streaming.md`), so a client's player code carries over:
+  - `POST /api/v1/live/sessions` with the channel's id makes one viewer's session, pinned to this node, under the account's bearer
+    token; `GET` and `DELETE /api/v1/live/sessions/{id}`. The answer has the playlist's URL, with a capability of its own in the path,
+    since native players send no headers. It counts in the account's and the node's session limits.
+  - `LiveNotWatched` answers: `unknown` is 404, `refused` is 422 with the source's reason, `later` is 503 with `Retry-After`.
+  - The playlist and segments come from the `LiveSession`. One that is not there yet is held by the HTTP server's deferral, as a
+    film's is (no thread), woken by the window's `wake`; one that is gone is 404.
+  - A viewer's session goes when idle, as a film's does; the channel's own session ends 30 s after its last request.
+- **The wiring.** A `live` part of the configuration names each source, its socket and its settings. The composition root builds, for each,
+  a `SocketPluginProcess` and a `LivePluginSource` with a thread for its `run()`; one `LiveChannels`, `LibavIngest` and `LiveSessions`,
+  and `channels` workers for `LiveSessions::run()`. It stops them in reverse, after the HTTP server. No source configured: none of it
+  is made, and the channel list is empty.
+  To read first: how `playback.cpp` (`parse_stream_route`, `handle_api`, from line 4139) and `service.cpp:260` route, defer and
+  count sessions; whether the account limit can be shared without going through `PlaybackManager`.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
