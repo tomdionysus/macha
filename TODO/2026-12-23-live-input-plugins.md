@@ -305,8 +305,16 @@ so that an operator can see what takes the space.
 and the catalogue's import commits 80 to 297 ms on node-c. The "costs seconds" in `torrent_request.hpp` is older than that. Measure
 one recording on a node before the release all the same. Progress stays out of the metadata.
 
-**Next: the record**, its merge first (red, then green), on the model of `src/torrent/torrent_request.*` (encode, decode, merge of one, merge of the
-collection); its place in the snapshot follows every use of `torrent_requests` in `src/metadata/metadata.cpp` and `metadata_merge.cpp`.
+**The record is written, unbuilt, 2026-12-26:** `src/live/recording.{hpp,cpp}`, `tests/test_recording.cpp` (12 cases). Decided by Macha while writing it:
+- **Parts are not in the record.** Their file names carry epoch, node, number, start and length (`recording_part_name`), so the files are the list. A record
+  that grew by a part a minute would be sent whole each time, and the files already merge by path.
+- **What a holder finished is kept apart from the state** (`result`). Otherwise a file finished on one side of a partition would be forgotten for a later
+  holder still recording on the other. The later holder's join takes an existing result in as it takes parts. Of two, the one covering more time.
+- **Each group of fields written together is joined by itself**, the greater taken whole, so the order of merging never shows.
+- A cancel means "throw it away"; to stop early and keep it, the stop time is changed.
+
+**Next:** its place in the snapshot and delta, following every use of `torrent_requests` in `src/metadata/metadata.cpp` and `metadata_merge.cpp`, together with
+the schedule's record, so that the formats change once. A weekly time needs a time zone: open. Then the deciding logic.
 
 ## Sources and responsibility
 
