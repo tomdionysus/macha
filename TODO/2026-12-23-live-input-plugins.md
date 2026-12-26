@@ -375,17 +375,18 @@ recording, each moment once, and the gaps. Decided by Macha for both halves:
 **The store of parts, written, unbuilt, 2026-12-26:** `src/live/recording_files.{hpp,cpp}` (`RecordingFiles`), `tests/test_recording_files.cpp` (5 cases, over a real one-node filesystem).
 A part is staged on this node's own disk, then copied in under a hidden name and renamed when whole. It also lists and opens parts, gives a directory to join in,
 brings a joined file to its place and removes the parts. Decided by Macha:
-- A joined file never replaces another: `EEXIST`, and the owner picks another name.
+- A joined file never replaces another: `EEXIST`, and the finishing picks another name. The very same content is not another.
 - It is brought in through the recording's own directory, not beside its destination, where a scan would find it half written; the temporary name holds the node's id, as two nodes may join on two sides of a partition.
 - An id that could be a path is refused, as it comes from the cluster's metadata.
 
-**Next:** first the finishing of one recording (`src/live/recording_finish.*`: parts, cover, join, place, and a `RecordingReport` with its `RecordingResult`), then the owner that
-runs the decider, records and finishes. Decided by Macha for the finishing:
+**The finishing of one recording, written, unbuilt, 2026-12-26:** `src/live/recording_finish.{hpp,cpp}` (`RecordingFinish`), `tests/test_recording_finish.cpp` (7 cases). `safe_component()` moved
+from `ingest.cpp` to `types.hpp`, as both name files after titles from outside. Decided by Macha:
 - A file goes to `<root>/<title>/<title> <date> <time>Z.mp4`, the root a setting, the time that of its first picture in UTC, as a recording asked for by itself names no zone; a name that is taken gets ` (2)` and so on.
 - Parts that could not be read leave a gap in the record, as if they had not been written.
 - No parts, or none readable, is `failed` with `recording_empty`; anything else that goes wrong is `refused`, so that another node may try, as the parts are still there.
+- Finishing again after a crash finds the file it left, by its media id, and makes no second one.
 
-`src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**Next:** the owner that runs the decider, records and finishes. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
