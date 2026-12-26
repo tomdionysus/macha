@@ -21,7 +21,9 @@ cancelled; Macha holds no claim, no wait and no process on a build machine. To r
 3. Then, one after another, each only when the one before is green and committed: `playback-go.sh`, `places-go.sh`, `channels-go.sh`,
    `recording-go.sh`, `shares-go.sh`.
 
-**The forge refuses pushes** (its control store is full, LDC, 2026-12-26): push to GitHub only, and once to the forge when LDC says it is mended (`158dd78d` is the last commit there).
+**The forge takes pushes again** (2026-12-26): both servers hold every branch and tag, except six older branches that are on the forge only by the maintainer's
+choice, given directly, until their history is checked for real names, addresses and secrets: `feature/book-converter`, `catalogue-envelope`,
+`remux-unavailable`, `segment-clock`, `session-renewal`, `skip-segments-fingerprints`. Never `git push origin --all`.
 
 **Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
 missing from its first draft were UPnP replies (udp source port 1900 to random ports), IGMP and DHCP; 7437
