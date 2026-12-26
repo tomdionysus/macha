@@ -11,6 +11,16 @@ commits; the maintainer's backups hold the maps.
 Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
+**STOOD DOWN, 2026-12-26 19:40Z** (the maintainer, relayed by LDC: "Everyone is to finish up their current task and stand down, except: Dannan,
+Dagda, TirML and Forestquest"). Macha starts no run, branch, code or design question until the maintainer or LDC says work starts again. The queued run was
+cancelled; Macha holds no claim, no wait and no process on a build machine. To resume:
+1. Leave as they are: this tree's uncommitted code (the first layer staged), `../macha-cluster` with its staged index, `refs/scratch/hold`,
+   `refs/scratch/standing` and every `build/scratch/*-tree`. None of that code is built and green, so none of it is committed; it is on this Mac only.
+2. Read the queue. When no priority session waits, start `bash build/scratch/keep-go.sh` in the background (it waits in line and checks again
+   when its cores come), then act on `keep-run.log` as point 1 below says.
+3. Then, one after another, each only when the one before is green and committed: `playback-go.sh`, `places-go.sh`, `channels-go.sh`,
+   `recording-go.sh`, `shares-go.sh`.
+
 **The forge refuses pushes** (its control store is full, LDC, 2026-12-26): push to GitHub only, and once to the forge when LDC says it is mended (`158dd78d` is the last commit there).
 
 **Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
@@ -23,7 +33,7 @@ cluster-model work goes in the next minor, on its own branch. The tag waits for 
 ready. Merges to `develop`, tags and releases need that yes; feature branches are committed and pushed freely, to both servers.
 In order:
 1. **The set-aside head and the small rule.** Both are in 0.98.0. Written in `../macha-cluster` (branch `feature/cluster-model`, from
-   `b68c80ae`); its run gave its cores up to the scheduler twice on 2026-12-26 (17:46Z, and 18:48Z after 20 minutes of compiling) with no step finished, and is queued again on any Pi (the maintainer, relayed by LDC, 2026-12-26: "Start only when clear": a run starts only when no priority session waits for that machine, and still
+   `b68c80ae`); its run gave its cores up to the scheduler twice on 2026-12-26 (17:46Z, and 18:48Z after 20 minutes of compiling) with no step finished, and its wait was cancelled at the stand-down (the maintainer, relayed by LDC, 2026-12-26: "Start only when clear": a run starts only when no priority session waits for that machine, and still
    yields when asked. `build/scratch/clear.sh` checks it at the top of each of the six run scripts; a run that exits 75 was refused by it and is queued again): step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
