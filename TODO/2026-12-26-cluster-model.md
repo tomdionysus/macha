@@ -114,7 +114,14 @@ needs the maintainer's word. What the new build does in place to the film stores
 - Macha's answers on the drafts: 4b conditions (all taken), 4c two, 4d two (all taken), 4e, 4f and 4g no objection, no conditions.
   With 4g (read at sha256 `6cbc000e`) went two remarks: the draft calls `timed_out` the one fault after which a write may yet land, while
   Dannan's `reason.h` says the same of `cancelled`; and the arrival of a fixed domain's identity should be told by an event, so that
-  Macha opens the domain then and does not retry on a timer. Until settled, treat `cancelled` as "may yet land".
+  Macha opens the domain then and does not retry on a timer. Both are taken (entries 106 and 112): `cancelled` means nothing was sent,
+  and any end after sending is `timed_out` with `not_known`.
+- Entries 89 to 114 of 4g (sha256 `bfea9e73`): no objection, one condition on 110: a restored member's old store is silent for the
+  set's registers only; its objects and merged items are still offered, and a register value the opening did not take is kept aside and
+  told. Asked because Macha must not lose data where that member was the last holder. No answer yet.
+- A fixed domain that has not reached this node answers 503 by name, never 404 (Louhi's finding): the thing may exist. For step 3 on;
+  Macha has no fixed domain today.
+- Macha does not use the admin kit's `UserStore`: its accounts are its own, in its metadata.
 - R9, R23 on file calls: O_EXCL, RENAME_NOREPLACE, XATTR_CREATE and XATTR_REPLACE are the node's own guard. EEXIST comes from its
   own view; the write is merged; two names made apart are both kept and reported.
 - R24 to R26: a node never founds by itself, there is no "may found" flag, and there are no forks. Founding is an explicit,
