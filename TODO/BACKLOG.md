@@ -84,23 +84,11 @@ At the repin, `Maintenance::run` must handle `inventory_step` answering `held_ba
   `RetainedMemoryLedger::acquire`; smooth spool pacing; an end-to-end
   shedding test.
 
-## Fragment plans that promise one too many (2026-12-25)
+## A film silent for more than its first 30 s of picture (2026-12-26)
 
-Found by reading, not reproduced. A player asking for the last listed segment would be answered `500 segment_not_ready`.
-
-The maintainer, 2026-12-25: mend both in 0.98.0, a test that shows each first. Read further 2026-12-26, no code or test written yet:
-
-- **Sound alone in fMP4**: the muxer cuts every `segment_duration` (`frag_duration` in `run_pipeline`, `src/media/media_engine.cpp`), the plan opens
-  with a 2 s segment. With a 4 s target the plan has one entry too many when what is left over whole 4 s pieces is above 2 s and up to 4 s (11 s
-  of sound and 15 s, not 9 s), and at every length its times are not the fragments'. As MPEG-TS, sound alone looks never to be cut at all: only
-  a picture's keyframe calls `cut_fragment`. The mend: no `frag_duration`; cut by `FragmentCuts` before the audio packet that reaches the planned
-  boundary, for both containers, copied and encoded sound, and a resumed pipeline too. Tests in `tests/test_transcode_timeline.cpp`, from a source with
-  `sound_alone` (`tests/synthesized_media.hpp`): fragments as many as planned, each starting where the plan says.
-- **A copied film whose sound starts after the first boundary** carries boundaries and makes fewer segments than planned;
-  `test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward` holds that as it is. The mend: `prepare_hls_vod` leaves
-  out the boundaries before the sound's start (`AVStream::start_time`, measured from the seek, with a margin for how the file interleaves), for a
-  copied and an encoded picture alike; that test then asks for as many fragments as planned. Where the container does not say when the
-  sound starts, the carrying stays as now: to settle when written.
+Where a file holds no sound packet at all in its first 30 s of picture, the planner stops looking (`picture_before_sound_seconds`,
+`src/media/media_engine.cpp`), the plan keeps its early boundaries, and the pipeline carries them: the playlist lists segments that are never made.
+Reading further would cost start-up time. Found by reading; no such file is known.
 
 ## Catalogue
 

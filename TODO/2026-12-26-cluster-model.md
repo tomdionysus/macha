@@ -76,13 +76,19 @@ needs the maintainer's word. What the new build does in place to the film stores
 
 - Founding over old stores, proposed by Dagda (relayed by LDC, 2026-12-26): object bytes, identities and keys are never touched; the
   act first runs read-only as the proof; at the act the old metadata is set aside whole and kept 30 days, nothing it names being
-  collected; the way back is the old build over it, without what was written since. LDC is asking the maintainer whether losing
-  those writes is acceptable. Macha answered: (a) and (b) suit it; the way back must also hold collection before the old build
-  starts, set the newer metadata aside whole, and be shown to open a store whose binding is written. Macha sets aside its own
-  files (accounts, catalogue shards) in the same act. The metadata's size on each live node was sent to LDC on 2026-12-26.
+  collected; the way back is the old build over it, without what was written since. The maintainer accepts a revert that
+  keeps the newer metadata aside ("Decisions"). Macha sets aside its own files (accounts, catalogue shards) in the same act. Still open: whether Dannan at the
+  live nodes' pin opens over a binding file (Dagda asked Dannan). The metadata's size on each live node was sent to LDC on 2026-12-26.
 
 ## Decisions
 
+- A revert after founding over keeps the newer metadata aside, and that is acceptable (the maintainer, relayed by LDC, 2026-12-26 16:00Z).
+  As Dagda has it: the act records in each store where its writes began. A revert first holds collection, then moves the objects written since aside with
+  the newer metadata, by rename and whole, so nothing is lost and the old build never sees them. The binding and the store mark lie only at the top of the
+  state and storage directories, which Dagda 0.5.0 does not list. The later move to layout v20 is a step of its own, taken when the operator says there is no
+  going back: 0.5.0 refuses that layout, so no revert is offered after it. Every node or none.
+- The 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 as releases (the same relay): the next minor repins to that line, and what other plan files
+  expect of 0.16.0 and 0.9.0 is to be looked for there.
 - 0.98.0 is released first, without this work, which goes in the next minor on its own branch (the maintainer, relayed by LDC, 2026-12-26).
   Step 1 and the small rule go in 0.98.0: both mend Macha as it stands and need nothing from Dannan or Dagda.
 - D3, D4 and D6 are answered (LDC, 2026-12-26), declarations only. Dannan contract 2, `feature/contract-2` `ce92a524`,

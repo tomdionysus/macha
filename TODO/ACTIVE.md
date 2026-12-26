@@ -30,6 +30,8 @@ In order:
    than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
 2. The live inputs, then the rest, as listed below.
 
+**Releases:** the 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 (relayed by LDC, 2026-12-26 16:00Z). Read every "0.16.0" and "0.9.0" below as that line.
+
 **Next minor: conforming to the cluster model, draft 4f** (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
 parked, unbuilt, in `../macha-cluster` and as `refs/scratch/standing` (local, never pushed).
 
@@ -88,8 +90,13 @@ are finished and in `COMPLETED.md`. Next, in order:
      `build/scratch/api-tree` (the sixth layer), its red and green the queued run's last step, `api`. Commit it after the MPEG-TS. Core has the contract
      (`docs/streaming.md`, "Watch a live channel") and was asked, 2026-12-26, to carry it to web and Android TV, whose sessions are not running.
      Next: the channel list, guide, graphics and change feed. Designed in the plan file, "The API for the channel list", with the answers of
-     Core, the phone client and Tizen taken in. First three additions to watching (same file, "To add to watching"), then the list. Meanwhile the red tests for the two playback faults: where they come from and
-     how to mend them is in `BACKLOG.md`, "Fragment plans that promise one too many"; no code yet. They go on a tree of their own, not on the live layers.
+     Core, the phone client and Tizen taken in. First three additions to watching (same file, "To add to watching"), then the list. **The two playback faults are written, tests
+     and mends, and unbuilt** (frozen as `build/scratch/playback-tree`, the seventh commit, on top of the six; red overlay `build/scratch/red/playback` = the code
+     as it was). Sound alone is cut by the plan before its packets, no `frag_duration`; `prepare_hls_vod` reads the file's opening for how much picture
+     comes before the sound (`picture_before_sound_seconds`) and drops the boundaries within it, on a re-seek too. Read, not taken from
+     `AVStream::start_time`, because Matroska need not give one, and because the pipeline's own reading order is what decides. They need a run of their own:
+     red `test_a_plan_has_no_boundary_before_the_sound_begins` and `test_sound_alone_is_cut_where_its_plan_says`, then green with the whole of
+     `media_engine` and `media_playback` (`build/scratch/playback-go.sh`, log `playback-run.log`; start it only after the queued run ends, as both use one directory on a Pi). New live code goes above it.
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
@@ -105,8 +112,7 @@ are finished and in `COMPLETED.md`. Next, in order:
        A stream that no container carries is `unusable`.
    - Then recording (lease and takeover designed 2026-12-24 in the plan file, all its questions answered), pause over
      the recording, and the API. A recording and its schedule are
-     held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24). Nothing wires `LivePluginSource` into
-     the node yet; its configuration comes with the API.
+     held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
 
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
 contract cases when a node runs 0.98.0: tell it then.
