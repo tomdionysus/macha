@@ -32,7 +32,7 @@ In order:
 
 **Releases:** the 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 (relayed by LDC, 2026-12-26 16:00Z). Read every "0.16.0" and "0.9.0" below as that line.
 
-**Next minor: conforming to the cluster model, draft 4f** (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
+**Next minor: conforming to the cluster model, drafts 4f and 4g** (4g answered 2026-12-26: no objection) (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
 parked, unbuilt, in `../macha-cluster` and as `refs/scratch/standing` (local, never pushed).
 
 **The live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
@@ -175,17 +175,6 @@ requests."
   made answers the next size up that exists, else the original, not immutable (short max-age), and adds a request hint.
 - Tests from the spec, red first: the queue order and dedup, never upscaling, the fallback, the signature over every size.
 
-**The small rule (resumed).**
-- **Cut off:** the ordinary suite of the small rule's tree on build-5, since retired (`build/gate-098/hold-tests.sh`), at 441 passed and 3 failed,
-  without a result; the runtime and torrent suites had not begun.
-- **Shown:** the tree compiles (0 warnings). The three new tests fail alike on the old and the new `macha_reachability.cpp`,
-  before they reach the rule, so **neither the red nor the green run counts and the rule is unproven**:
-  `test_maintenance_trace.cpp:804` and `:859`, `set_aside(...)` answers false; `:826`, the head is not listed as
-  unreadable, because the start cut the damaged last history frame off ("metadata history recovered ... discarded_bytes=320").
-- **Next:** find by reading why `set_aside` refuses there and what a start does with a head whose record was cut off (does the
-  hold stand then?); mend the tests' set-up, or the rule if that shows a gap; then red, green and the suite, once each. The
-  build trees and logs were on build-5 and are gone with it (its disk is node-e's now): rebuild on build-1 or build-3.
-
 **Outbound-only nodes must hold extents (the maintainer, 2026-12-19, direct): "macha needs to sync extents to nodes that are
 outbound only".** It is not true today. In automatic mode `resolve_hosts_extents` (`src/cluster/dannan_bridge.cpp`) gives
 `hosts_extents = storage configured && inbound_capable`, so a node behind carrier NAT is never a DATA owner or fallback holder,
@@ -222,15 +211,8 @@ the upgrade and refused-store tests), pushed to GitHub, reported to the coordina
     Status if that needs no stored format;
   - forced tests, red first, once each: one per kind of head (the claim stays and the object stays), and one that collection goes
     on once the head is usable or dropped. No stored format changes.
-  **Written, compiled, not proven, not committed** (2026-12-11, in `../macha-stack`, on top of `719f2595`): the flag
-  `MetadataReplica::collection_held()` is settled in `settle_collection_hold_locked` (metadata.cpp), asked by
-  `MachaReachability` in `known_generation`, `release_head`, `release` and `within_control_epoch`; Status has
-  `diagnostics.metadata.collection_held` and `heads_not_counted`; docs, CHANGELOG and `LLMS.yaml` are written with it.
-  No stored format changed. Tests in `tests/test_maintenance_trace.cpp`: `test_a_head_set_aside_holds_claims_and_objects`,
-  `test_an_unreadable_head_holds_claims_and_objects`, `test_collection_goes_on_once_a_head_set_aside_is_dropped`; more checks in
-  `tests/test_storage_metadata.cpp`. The red
-  run is the same tree with `src/ledger/macha_reachability.cpp` as at `719f2595` (the first two tests must fail), the green run
-  with the new one, then the ordinary suite once. Found by reading: the
+  An earlier version, in `../macha-stack`, kept a flag; its tests failed in their set-up, and it is superseded by the one written in
+  `../macha-cluster` ("Resume here", point 1; how it works: `2026-12-26-cluster-model.md`, step 1). Found by reading: the
   CONTROL sweep asks the flag before every removal; the DATA sweep asks it before every delete only from Dagda 0.8.5 on (in 0.8.2
   once, as a sweep starts). `gate.sh`'s TSan step has `-fsigned-char`.
   Macha never calls Dagda's direct removal (`Objects::remove`), so nothing goes round the collector; the sentence in

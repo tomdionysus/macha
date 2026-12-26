@@ -1,6 +1,6 @@
-# Conforming to the cluster model (draft 4f)
+# Conforming to the cluster model (drafts 4f, 4g)
 
-The design is Dannan's: `dannan/build/cluster-design-draft4f-2026-12-26.md`, with its record of rulings in
+The design is Dannan's: `dannan/build/cluster-design-draft4g-2026-12-26.md` (4f before it), with its record of rulings in
 `dannan/build/wt-develop/TODO/2026-12-25-cluster-model.md`, which wins where they differ. This file holds only what Macha does
 about it. "Rn" is a round of the maintainer's rulings, relayed by the coordinator (LDC); section numbers are the draft's.
 
@@ -107,7 +107,10 @@ needs the maintainer's word. What the new build does in place to the film stores
 - History is compacted around a head set aside, not only when one head is held, since the head may now stand for ever. Two heads
   that may still merge keep their history as before.
 - The work is on `feature/cluster-model`, from `feature/stack-config`, so either answer about the release stays possible.
-- Macha's answers on the drafts: 4b conditions (all taken), 4c two, 4d two (all taken), 4e and 4f no objection, no conditions.
+- Macha's answers on the drafts: 4b conditions (all taken), 4c two, 4d two (all taken), 4e, 4f and 4g no objection, no conditions.
+  With 4g (read at sha256 `6cbc000e`) went two remarks: the draft calls `timed_out` the one fault after which a write may yet land, while
+  Dannan's `reason.h` says the same of `cancelled`; and the arrival of a fixed domain's identity should be told by an event, so that
+  Macha opens the domain then and does not retry on a timer. Until settled, treat `cancelled` as "may yet land".
 - R9, R23 on file calls: O_EXCL, RENAME_NOREPLACE, XATTR_CREATE and XATTR_REPLACE are the node's own guard. EEXIST comes from its
   own view; the write is merged; two names made apart are both kept and reported.
 - R24 to R26: a node never founds by itself, there is no "may found" flag, and there are no forks. Founding is an explicit,
