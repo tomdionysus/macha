@@ -7,8 +7,8 @@ repository. A server change that breaks one breaks four clients at once.
 **Watching a live channel (design only, for 0.98.0; sent 2026-12-26 to Core, the phone client and Tizen; web and Android TV still to be
 told; the three answered the same day and the design took their points in).** Additive: `/api/v1/live/sessions`, one session per viewer, with the stream under
 `/api/v1/live/sessions/{id}/stream/{capability}/live.m3u8`. The shapes and refusals are in
-`2026-12-23-live-input-plugins.md`, "The API for watching". The channel list, guide, change feed and graphics under
-`/api/v1/live/channels` follow, and are announced when designed.
+`2026-12-23-live-input-plugins.md`, "The API for watching". The channel list, guide, graphics and change feed (`/api/v1/live/channels`, `/groups`,
+`/changes`) are designed there too, "The API for the channel list", and were sent to the same three the same day; no code yet.
 
 **The next release (told to Core 2026-11-29, which reads each item against the docs; the other clients not yet).** Playback, from `feature/copied-video-plan`: a playback session whose video is copied and whose
 audio is transcoded (`mode: transcode`, `output.video.transform: copy`) is seeked like a remux on every path: create,

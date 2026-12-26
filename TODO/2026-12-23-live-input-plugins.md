@@ -172,6 +172,25 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - A `live` change on a reload (`src/service/service_config.cpp`) takes effect at restart, with a WARN that says so and never prints settings.
   - Tests: `test_node_services.cpp`, a node with a source whose socket nobody listens on starts, lists nothing and stops; one with
     no source on has no live part; sources with no ingest are refused. The reload's WARN has no test yet.
+- **The API for the channel list (design, 2026-12-26; announced to Core, the phone client and Tizen; nothing written).** All reads, role
+  `media_viewer`, and `503 live_disabled` with no source on. It says what this node's own sources list; other nodes may list others.
+  - `GET /api/v1/live/channels` answers `{revision, time_ms, total, offset, items, next_cursor}`. An item: `channel_id`, `source`, `name`, `number`,
+    `group`, `logo_url`, `available` (its source is up), `now` and `next` (programmes, or null). Parameters: `source`, `group`, `name_prefix`,
+    `sort` (`listed`, the source's own order and the default; `number`; `name`; reversed by a leading `-`), `limit`, and `cursor` or `offset`;
+    or `ids`, up to 100, in the order asked. Names compare as the catalogue's titles do (`TitleCollator`); `number` by its numeric parts,
+    so 5.1 < 5.2 < 5.10, and a channel without one is last under both directions.
+  - `GET /api/v1/live/channels/{id}` is one item. `GET .../{id}/guide?from_ms=&until_ms=` gives the programmes that touch that span, by start,
+    paged; by default from now to the end of what is known. `GET .../{id}/graphics` gives the graphics as they stand, with their times.
+  - `GET /api/v1/live/groups` gives `{group, channels}` for the group filter. Not under `channels/`, where an id goes.
+  - `GET /api/v1/live/changes?since=<revision>&wait_ms=` is the change feed: `{revision, reset, channels, guides: [ids], graphics: [ids]}`. `channels` is
+    true when the list itself changed. It is held (the HTTP server's deferral, no thread) until something changes or `wait_ms` (at most
+    30000) is over, then answers with nothing changed. `reset: true` means read all again: the node restarted, or `since` is not its own.
+    One feed for all channels: a client follows a score and the list with one request.
+  - Reasons: a revision is the node's start and a counter, kept for each channel's guide and graphics, so no log of changes is needed and
+    `since` never grows too old. `now` and `next` are the server's work, since clients would else fetch every guide to draw one list; they move with
+    the clock and not with the revision, so a client reads its visible page again when the first `now` ends.
+  - Open, asked of the clients: `logo_url` and `artwork_url` are the source's own addresses. A page on https may not load one on http, and the address sees the
+    viewer. Serving them through the node needs a fetch of an address that a plugin names, so it is a design of its own.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
