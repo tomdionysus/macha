@@ -21,9 +21,9 @@ cancelled; Macha holds no claim, no wait and no process on a build machine. To r
 3. Then, one after another, each only when the one before is green and committed: `playback-go.sh`, `places-go.sh`, `channels-go.sh`,
    `recording-go.sh`, `shares-go.sh`.
 
-**The forge takes pushes again** (2026-12-26): both servers hold every branch and tag, except six older branches that are on the forge only by the maintainer's
-choice, given directly, until their history is checked for real names, addresses and secrets: `feature/book-converter`, `catalogue-envelope`,
-`remux-unavailable`, `segment-clock`, `session-renewal`, `skip-segments-fingerprints`. Never `git push origin --all`.
+**Both servers hold every branch and tag** (2026-12-26). The maintainer had the redundant branches removed that day: `feature/book-converter`
+(`910e21ba`, its one unmerged commit puts book conversion behind an interface) and `feature/catalogue-envelope` (`a2a6cb10`, its work is in 0.97.0). Both are in
+`build/2026-12-26-removed-branches.bundle`, on this Mac only. The four other older branches were scanned whole, nothing new private found, and pushed.
 
 **Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
 missing from its first draft were UPnP replies (udp source port 1900 to random ports), IGMP and DHCP; 7437
@@ -893,7 +893,7 @@ Its files and history were checked first and four private names folded out; the 
   `develop` or `main` on both servers; its name and tip are recorded here first; deleted by name, never by pattern.
   A squash-merged branch goes too, once its work is shown to be in develop by content and the maintainer says yes here.
   First pass done 2026-12-10 (COMPLETED.md).
-  Kept: `feature/catalogue-envelope` `a2a6cb10`, whose worktree `../macha-envelope` holds a staged, unfinished revert of
+  Kept: the worktree `../macha-envelope`, detached at `a2a6cb10`, which holds a staged, unfinished revert of
   `d22c7914` (conflict in `src/api/catalogue_api.cpp`), the start of the error envelope planned below.
 - **Standing order** (the maintainer, 2026-12-10, relayed): "Before any release, LLMS.yaml MUST be updated and
   rationalised." No tag, patch releases included, until it is done: the whole file read against the release, what
