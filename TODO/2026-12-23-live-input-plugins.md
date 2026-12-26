@@ -219,6 +219,14 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
     revision of the list and kept, since a node may list 20,000 channels and their collation keys are too dear to make for each request on a Pi.
   - `LiveChannels` keeps one counter, and its value at the last change of the list (channels or `available`) and of each channel's guide and
     graphics. The same content sent again moves nothing, or a plugin that repeats its list would wake every client.
+  - A revision told to clients is `<epoch>.<counter>`, the epoch drawn at each start, so one from before a restart is known. Every answer takes the revision
+    before it reads anything: a change in between is told again, never missed. A channel new to the list counts as changed in its guide and graphics,
+    since one that went and came back has lost them. Each guide also carries the revision of its own last change, so an unchanged one can be skipped.
+  - `around` gives the page of the usual pages (`limit` long, from 0) that holds the channel; one the filters do not keep is `404 live_channel_not_found`.
+  - `number=` sorts by number, where the number itself always precedes those under it; another `sort` beside it is refused.
+  - The guide of many channels has a page of 50 channels by default and 100 at most, since each may have 2,000 programmes. The guide of one is not paged: its
+    span bounds it. `programme_id` is `<channel_id>/<id>`, or `<channel_id>@<start_ms>` without an id.
+  - A sort goes by at most 512 bytes of a name's key, which bounds the cursor; names alike that far keep their listed order.
   - The new programme fields are optional in the protocol, so a plugin written without them still works. From XMLTV: `sub-title`; `episode-num` only
     when it is `onscreen` or names no system, as the others are for programs to read; `live`; `previously-shown` is a repeat, `new` and `premiere` are not one.
 - **Added to watching, asked by Tizen, 2026-12-26: written, unbuilt** (`build/scratch/places-tree`, on top of `playback-tree`; what it does is in
