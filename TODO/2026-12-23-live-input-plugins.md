@@ -328,8 +328,18 @@ set of records, or two sets while apart). Decided by Macha while writing it:
 - After the end any node may take over, as joining the parts needs no source. One nobody could record is claimed then too, and ends as failed.
 - The work given out is the whole of what a node should be doing, each pass, so nothing is lost by a missed event.
 
-**Next:** expanding schedules (a port for time zones), then the recorder. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it
-changes them too and comes by cherry-pick, which an uncommitted edit there would stop.
+**Expanding schedules is written, unbuilt, 2026-12-26:** `src/live/recording_occurrences.{hpp,cpp}`, `src/live/zone_offset.{hpp,cpp}` (ICU, already linked, as Apple's library
+has no time zones in `std::chrono`), `tests/test_recording_occurrences.cpp` (9 cases). Decided by Macha while writing it:
+- **A recording is made of a schedule only 2 minutes before its first second**, not days ahead, so a schedule may change or go with nothing to take back. What is
+  to come is worked out for the API when asked. One time is left out by making its recording early, and cancelled.
+- So a tombstone of a scheduled recording must outlive its time as well as the seven days: to be kept when the erasing of old records is written.
+- Nodes take turns of 2 s to make one, so they do not all write it at once.
+- A programme the guide moves after its recording was made is still that recording, found by schedule and overlapping time. The recording's own times do not
+  follow the guide yet; the padding covers a small move.
+- A title is matched whole, whatever its case.
+
+**Next:** the recorder. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
 - `metadata.cpp`: `snapshot_resident_bytes` (~173), `encode_snapshot_v14` (~771 to 836) and `decode_snapshot_v14` (~941 to 970), `decode_snapshot`'s magics, `encode_metadata_delta`
