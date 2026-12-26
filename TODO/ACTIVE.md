@@ -58,11 +58,7 @@ are finished and in `COMPLETED.md`. Next, in order:
    - Repair, rebalance, scrub and sweeps run in Dagda (0.6.1 here, on Dannan 0.13.1). LDC names Dannan 0.16.0's shares; that
      needs a repin of both, so it hangs on the Dagda choice at the release. Until then the shares are Macha's own options.
 2. The channel session, in slices:
-   - `LiveWindow`, the shared rolling buffer and its live playlist: done (COMPLETED.md, 2026-12-24).
-   - `LiveSession` and its port `LiveIngest`: done against fakes (COMPLETED.md, 2026-12-24).
-   - `LibavIngest` (`src/live/libav_ingest.*`), the real `LiveIngest`: done against synthesized streams (`4d31f495`, COMPLETED.md).
-   - A film's copied AAC and a film's last segment: done (COMPLETED.md, 2026-12-25). Two like faults, not reproduced, are in
-     `BACKLOG.md` and wait for the maintainer's word.
+   - Done and in COMPLETED.md: `LiveWindow`, `LiveSession` against fakes, `LibavIngest`, a film's copied AAC and last segment.
    - The window's bytes on the node's retained-memory ledger: written, uncommitted in this tree (`src/live/live_window.*`,
      `live_session.*` and their tests). The red cases fail as intended. The one failure of the finished code
      (`test_what_it_holds_is_charged_to_the_node`) was the test's: a segment a viewer is still being sent stays charged after the
@@ -92,7 +88,8 @@ are finished and in `COMPLETED.md`. Next, in order:
      `build/scratch/api-tree` (the sixth layer), its red and green the queued run's last step, `api`. Commit it after the MPEG-TS. Core has the contract
      (`docs/streaming.md`, "Watch a live channel") and was asked, 2026-12-26, to carry it to web and Android TV, whose sessions are not running.
      Next: the channel list, guide, graphics and change feed. Designed in the plan file, "The API for the channel list", with the answers of
-     Core, the phone client and Tizen taken in. First three additions to watching (same file, "To add to watching"), then the list. Meanwhile the red tests for the two playback faults (`BACKLOG.md`).
+     Core, the phone client and Tizen taken in. First three additions to watching (same file, "To add to watching"), then the list. Meanwhile the red tests for the two playback faults: where they come from and
+     how to mend them is in `BACKLOG.md`, "Fragment plans that promise one too many"; no code yet. They go on a tree of their own, not on the live layers.
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
