@@ -210,23 +210,13 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
       naming the nodes that can play it. It is wanted (no node is special) and needs nodes to tell each other their lists; whether the answer can
       already say that others list other sources depends on what nodes exchange now: to check when writing.
     - Following a score in the background needs push, a design of its own; nobody asks for it now.
-- **To add to watching, asked by Tizen, 2026-12-26 (a layer of its own on `api-tree`, after the queued run; each test first):**
-  - *A channel nobody watches gives up its place when another is wanted.* As written it keeps its worker for 30 s after the last request, so five quick channel
-    changes meet `503 live_try_later` at the default of 4, even with every session deleted. `LiveSessions` is told when a viewer leaves; with all places
-    taken, `watch()` ends the channel longest without a viewer and queues the new one. One with a viewer is never ended for another.
-  - *A sooner first picture.* `LibavIngest` cuts at the first keyframe after half the target, 3 s. The first segments of a new connection are cut at the
-    first keyframe after 1 s instead; the target duration is a maximum, so the playlist stays valid.
-  - *`GET /api/v1/live/sessions/{id}?wait_ms=`* is held until the stream is ready or the state changes, at most 30000, by the same deferral.
-  - *How each is built (settled 2026-12-26; no code yet):*
-    - *Place:* `LiveSessions::watch()` counts a viewer in; `left(id, session)` counts one out and notes when the last went. It does nothing if that session is no
-      longer the watched one. Places in use are the watched channels not `ended`. When full, the one with no viewers and the oldest such time is
-      taken out under the lock, then closed with the lock released; the new one starts when a thread frees. `LiveSession::close(reason)` ends it from another
-      thread: it finishes the windows, stops the connection and wakes `run()`. `lost()` and the sink must not overwrite `ended`, nor publish into a
-      finished window (`LiveWindow::publish` throws then). `LiveApi` calls `left()` at DELETE, `close` and in `sweep()`.
-    - *First picture:* in `LibavIngest`'s `follow()`, a cut at a keyframe needs 1 s, not half the target, for the first segments of a connection. The tests that expect
-      2 s segments from the start (`test_a_stream_is_cut_at_its_keyframes`, `test_both_containers_come_from_one_connection`) change with it.
-    - *`wait_ms`:* `LiveApi`'s `one` registers through `LiveWindow::playlist(wake)`, which already fires at the first segment or the finish; `connecting` to
-      `live` needs its own wake. A resumed request keeps `resume_deadline`. No lock of `LiveApi` is kept while it is held; the hold counts as asking.
+- **Added to watching, asked by Tizen, 2026-12-26: written, unbuilt** (`build/scratch/places-tree`, on top of `playback-tree`; what it does is in
+  `docs/streaming.md`, "Watch a live channel"). Decided while writing:
+  - `wait_ms` is held 20 s at most, not the 30 s first told to clients: a channel nobody has asked for in 30 s is left, so a wait that long could end the
+    channel it waits for. More is taken as 20000, so a client that sends 30000 is answered sooner and asks again.
+  - The wait ends when the stream is ready or the session has ended, not at every change of `state`: the first segment is what makes it `live`, and a
+    reconnection gives the client nothing to do.
+  - The first three segments of a connection may be 1 s long; after a reconnection too.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.

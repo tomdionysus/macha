@@ -90,13 +90,15 @@ are finished and in `COMPLETED.md`. Next, in order:
      `build/scratch/api-tree` (the sixth layer), its red and green the queued run's last step, `api`. Commit it after the MPEG-TS. Core has the contract
      (`docs/streaming.md`, "Watch a live channel") and was asked, 2026-12-26, to carry it to web and Android TV, whose sessions are not running.
      Next: the channel list, guide, graphics and change feed. Designed in the plan file, "The API for the channel list", with the answers of
-     Core, the phone client and Tizen taken in. First three additions to watching (same file, "To add to watching"), then the list. **The two playback faults are written, tests
+     Core, the phone client and Tizen taken in. Next is the list. **The two playback faults are written, tests
      and mends, and unbuilt** (frozen as `build/scratch/playback-tree`, the seventh commit, on top of the six; red overlay `build/scratch/red/playback` = the code
      as it was). Sound alone is cut by the plan before its packets, no `frag_duration`; `prepare_hls_vod` reads the file's opening for how much picture
      comes before the sound (`picture_before_sound_seconds`) and drops the boundaries within it, on a re-seek too. Read, not taken from
      `AVStream::start_time`, because Matroska need not give one, and because the pipeline's own reading order is what decides. They need a run of their own:
      red `test_a_plan_has_no_boundary_before_the_sound_begins` and `test_sound_alone_is_cut_where_its_plan_says`, then green with the whole of
-     `media_engine` and `media_playback` (`build/scratch/playback-go.sh`, log `playback-run.log`; start it only after the queued run ends, as both use one directory on a Pi). New live code goes above it.
+     `media_engine` and `media_playback` (`build/scratch/playback-go.sh`, log `playback-run.log`; start it only after the queued run ends, as both use one directory on a Pi). **The three additions to watching are written and unbuilt**: the eighth
+     commit, frozen as `build/scratch/places-tree`, red overlay `red/places`, run by `places-go.sh` (log `places-run.log`) only after the playback run has
+     ended, for the same reason. New live code (the channel list first) goes above it.
      How the ingest works:
      - fMP4 and MPEG-TS out, each once wanted, copy only. In fMP4 each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
