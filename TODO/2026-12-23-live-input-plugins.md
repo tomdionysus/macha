@@ -108,6 +108,19 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
       whether it can play them, as with films' facts. Streams are copied, never transcoded. The source still has one connection: the ingest
       muxes a second container from the same packets, only once someone asks for it. Today `LibavIngest` writes fMP4 only and `LiveSessions` asks
       for nothing else, so this is new work in the ingest, `LiveSession` and `LiveSessions`, before `LiveApi`.
+      How (decided 2026-12-26 after reading the ingest; not written; a fifth layer, on top of `inputs-tree`):
+      - `LiveIngestSink` gets `wants(container)`, asked as each segment begins; `init` and `segment` name their container; `tracks(...)` gives the
+        codec, size and interlacing once per connection; `cannot(container, reason)` says that the picture does not fit that container.
+      - `LibavIngest`'s `Connection` keeps one `Output` for each wanted container and cuts them together. A container first wanted in the middle
+        starts at the next cut that falls on a keyframe. Each output has its own streams and timestamp repair for a track.
+      - The MPEG-TS output takes a packet as it came, before the AAC filter: the muxer wants ADTS, or raw AAC with its header data, and
+        puts H.264 into its own form itself. `resend_headers` is set at each cut so that every segment opens with its tables. One muxer runs for
+        the whole connection, so the packet counters carry on. What fits is asked of `mpegts_video_copy_supported` and its audio twin; sound
+        that does not fit is left out with a warning.
+      - `LiveSession` has one `LiveWindow` for each container; asking for one makes it wanted until the session ends. `playlist` and `object` take
+        the container. `LiveSessions` stays keyed by channel, and `watch` takes no container.
+      - Refused: turning finished fMP4 segments into MPEG-TS on request, since each would restart the packet counters; and a second session
+        for the channel, since that is a second connection to the source.
     - *Ready.* `stream.ready` is true once the playlist lists a segment that can be fetched, and stays so while the source reconnects (state
       `connecting` again). A client hands the address to its player only then, since native players take a 500 as final.
     - *Ended.* An ended or expired session still answers its owner's `GET`, state `ended` with the reason, for 5 minutes, then 404. It counts in
