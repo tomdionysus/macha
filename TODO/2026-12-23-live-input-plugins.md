@@ -118,7 +118,9 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
         the whole connection, so the packet counters carry on. What fits is asked of `mpegts_video_copy_supported` and its audio twin; sound
         that does not fit is left out with a warning.
       - `LiveSession` has one `LiveWindow` for each container; asking for one makes it wanted until the session ends. `playlist` and `object` take
-        the container. `LiveSessions` stays keyed by channel, and `watch` takes no container.
+        the container. `LiveSessions` stays keyed by channel, but `watch(id, container)` makes it wanted at once: a client that waits for
+        `stream.ready` asks for no playlist, so nothing else would. Each fMP4 output has its own AAC filter, which gives the header data only
+        with its first packet.
       - Refused: turning finished fMP4 segments into MPEG-TS on request, since each would restart the packet counters; and a second session
         for the channel, since that is a second connection to the source.
     - *Ready.* `stream.ready` is true once the playlist lists a segment that can be fetched, and stays so while the source reconnects (state
