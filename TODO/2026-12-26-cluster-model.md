@@ -26,23 +26,14 @@ Needing nothing from Dannan or Dagda:
    accepted until its content arrives, and `heads_set_aside_since_ms` in status says since when. History would then have grown for
    as long as one stood, so `compact_history_if_safe` now roots it at the working head and each head set aside. Still owed:
    - an operator's explicit act that ends such a head (R13), with its API and a word to the clients;
-   - the small rule, next: while an accepted head is set aside or cannot be read, no claim is released and no object deleted;
-     else what a kept head names can still be collected. Written afresh here, not merged from `../macha-stack` (its collector
-     asks `collection_generation`, which this branch lacks). The design:
-     - `MetadataReplica::collection_held() const` takes `m_` and works the answer out when asked: held when recovery is required,
-       when no head is accepted, or when an accepted head is unreadable (`unreconstructable_head_retry_at_`), set aside, or was
-       set aside before and stands beside another (`set_aside_since_`, which `load_heads` must then load at every start; the lazy
-       flag goes). It logs one WARN when a head begins to hold and one when it stops. `MetadataServer` passes it on.
-     - Asked in `src/ledger/macha_reachability.cpp`: `known_generation` answers the highest number, `release_head` none, `release`
-       an incomplete answer (asked after the walk), `within_control_epoch` false.
-     - Status: `collection_held` beside `heads_set_aside`. Docs: `metadata.md` 38 and 92, `operations.md` 34 and Garbage
-       collection, `storage.md` 172, CHANGELOG; the text in `../macha-stack` is the model, less its words on the drop by age.
-     - Tests, red first by leaving `macha_reachability.cpp` as it is: one at the node (a head set aside keeps its claim, its object
-       and an unreferenced object; then goes on collecting once the head has merged), and replica cases for unreadable, set aside,
-       and set aside before a restart. Helpers to bring from `../macha-stack/tests`: `store_sibling_head` (test_support.hpp 89),
-       `Unreferenced` and `HeadBeside` (test_maintenance_trace.cpp 654 and 740). There `set_aside` answered false probably
-       because the node's own pass had already set the head aside, and it answers false for one already aside: the test must
-       accept either, and check that the head has left `usable_heads()`.
+   - the small rule: written in the same worktree, on top of step 1, **unstaged and not built yet**. Nothing is deleted and no claim
+     released unless exactly one head is accepted and it can be read (`MetadataReplica::collection_held()`, worked out under `m_`
+     when asked; one WARN when a set-aside or unreadable head begins to hold and one when it stops). Asked in
+     `src/ledger/macha_reachability.cpp`: `known_generation` answers the highest number, `release_head` none, `release` an
+     incomplete answer, `within_control_epoch` false. `diagnostics.metadata.collection_held` is the answer at the last repair
+     pass, since Status takes no lock. Tests: `test_a_head_set_aside_holds_claims_and_objects` (at the node; red with the old
+     `macha_reachability.cpp`) and `test_collection_is_held_unless_one_head_is_accepted` (at the replica). Docs and CHANGELOG done.
+   - then the operator's explicit act that ends a head set aside for good (an API change: Core and every client told first).
 2. **A port for the cluster's standing** (founding id, list, member states and times), with a fake. It replaces "no bootstrap
    peers means I found": `src/cluster/local_state.cpp:20`, `MetadataReplica::adopt_committed_head_locked`
    (`metadata.cpp:2900`), `MetadataManager::discover_or_form` (`metadata_manager.cpp:1392`), `src/auth/accounts.cpp:43`,
@@ -82,6 +73,8 @@ needs the maintainer's word. What the new build does in place to the film stores
 
 - The small rule's hold is worked out when asked, not kept as a flag settled at each change of the heads: the collector already
   takes the replica's lock for the generation, and one place then decides.
+- It holds for any second accepted head, not only one set aside or unreadable: an inventory covers one head, so a head waiting to
+  be merged is as unknown to it. This also covers a restart, with no change to what `set-aside.meta` does.
 - History is compacted around a head set aside, not only when one head is held, since the head may now stand for ever. Two heads
   that may still merge keep their history as before.
 - The work is on `feature/cluster-model`, from `feature/stack-config`, so either answer about the release stays possible.
