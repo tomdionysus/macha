@@ -56,5 +56,7 @@ through the list once per page of claims. Macha's own part is that `Maintenance:
 - Red first, on the stepped clock: `test_repair_turns_that_find_nothing_stay_within_their_share` (ten pages of claims, 600 ms a turn). Watch at the run
   whether the trace fixtures move, as an event inside a rest no longer starts a repair turn.
 - **It does not bound the whole thread.** The survey's and the inventory's own CPU stay Dagda's until the repin; the test counts repair turns only.
-- Still to do: the backlog figure for operators, counting only what this node should still copy. See what `repair_diagnostics()` gives at 0.6.1
-  (`src/api/status_api.cpp:1356`) before adding a field; a new status field is announced to Core and every client first.
+- **The backlog figure for operators waits on Dagda** (read 2026-12-26). What a node should still copy is known only while the store plans a step (rank, room,
+  what each peer holds: `repair_step` in Dagda's `store/distributed_store.cpp`); `missing_here()` counts everything not held here, owner or not, and
+  the push lists count settled objects too. Neither 0.6.1 nor Dagda's head `da2dbe748` reports it, and working it out in Macha would be a second definition of
+  placement. Asked of Dagda for its next line. When it comes, the new status field is announced to Core and every client first.
