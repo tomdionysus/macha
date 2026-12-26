@@ -217,6 +217,16 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   - *A sooner first picture.* `LibavIngest` cuts at the first keyframe after half the target, 3 s. The first segments of a new connection are cut at the
     first keyframe after 1 s instead; the target duration is a maximum, so the playlist stays valid.
   - *`GET /api/v1/live/sessions/{id}?wait_ms=`* is held until the stream is ready or the state changes, at most 30000, by the same deferral.
+  - *How each is built (settled 2026-12-26; no code yet):*
+    - *Place:* `LiveSessions::watch()` counts a viewer in; `left(id, session)` counts one out and notes when the last went. It does nothing if that session is no
+      longer the watched one. Places in use are the watched channels not `ended`. When full, the one with no viewers and the oldest such time is
+      taken out under the lock, then closed with the lock released; the new one starts when a thread frees. `LiveSession::close(reason)` ends it from another
+      thread: it finishes the windows, stops the connection and wakes `run()`. `lost()` and the sink must not overwrite `ended`, nor publish into a
+      finished window (`LiveWindow::publish` throws then). `LiveApi` calls `left()` at DELETE, `close` and in `sweep()`.
+    - *First picture:* in `LibavIngest`'s `follow()`, a cut at a keyframe needs 1 s, not half the target, for the first segments of a connection. The tests that expect
+      2 s segments from the start (`test_a_stream_is_cut_at_its_keyframes`, `test_both_containers_come_from_one_connection`) change with it.
+    - *`wait_ms`:* `LiveApi`'s `one` registers through `LiveWindow::playlist(wake)`, which already fires at the first segment or the finish; `connecting` to
+      `live` needs its own wake. A resumed request keeps `resume_deadline`. No lock of `LiveApi` is kept while it is held; the hold counts as asking.
 - The catalogue merges each plugin's channels under `/api/v1/live/channels` (namespace in the path, server-sorted,
   paged, change feed as for the catalogue lists); graphics on `/api/v1/live/channels/{id}/graphics`, with a
   change feed so clients follow a score without polling.
