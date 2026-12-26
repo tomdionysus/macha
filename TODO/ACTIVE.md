@@ -22,7 +22,7 @@ cluster-model work goes in the next minor, on its own branch. The tag waits for 
 ready. Merges to `develop`, tags and releases need that yes; feature branches are committed and pushed freely, to both servers.
 In order:
 1. **The set-aside head and the small rule.** Both are in 0.98.0. Written in `../macha-cluster` (branch `feature/cluster-model`, from
-   `b68c80ae`); its run gave its cores up to the scheduler at 17:46Z on 2026-12-26 with no step finished, and is queued again on any Pi: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
+   `b68c80ae`); its run gave its cores up to the scheduler twice on 2026-12-26 (17:46Z, and 18:48Z after 20 minutes of compiling) with no step finished, and is queued again on any Pi: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
    `window bad=`, `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=` and `api bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
