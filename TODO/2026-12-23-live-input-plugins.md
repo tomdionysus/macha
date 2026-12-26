@@ -338,7 +338,7 @@ has no time zones in `std::chrono`), `tests/test_recording_occurrences.cpp` (9 c
   follow the guide yet; the padding covers a small move.
 - A title is matched whole, whatever its case.
 
-**The recorder's design (decided by Macha, 2026-12-26; not written):**
+**The recorder's design (decided by Macha, 2026-12-26):**
 - **It is one more viewer of the channel's session** (`LiveSessions::watch`), so a channel watched and recorded has one connection. A camera or tuner may allow no
   second one. While it records, its session counts as watched and is never ended to make room.
 - It reads the window's segments themselves, not the playlist: `LiveWindow` and `LiveSession` gain a read of every segment after a number, each with its init
@@ -350,7 +350,13 @@ has no time zones in `std::chrono`), `tests/test_recording_occurrences.cpp` (9 c
 - Pieces, in order: the window's read; the recorder; finishing (one MP4 by copy, epochs lined up by the wall clock, gaps noted); the store's adapter; the
   owner that runs the decider each second and asks holders over the control class; role, API, listing and docs; then pause over it.
 
-**Next:** the window's read, then the recorder. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**The window's read and the recorder are written, unbuilt, 2026-12-26:** `LiveWindow::next()`, `LiveSession::next()` (3 cases in `tests/test_live_window.cpp`), and
+`src/live/recorder.{hpp,cpp}` (`Recorder`, port `RecordingParts`), `tests/test_recorder.cpp` (9 cases). Decided by Macha:
+- 30 s without a segment and the recorder gives up, so that another node may try; a source that is down is tried each second for as long.
+- A part that cannot be written or brought in is dropped, and the recorder gives up.
+- Told to stop, it first takes what the window still holds. Past the recording's stop it writes nothing but stays, so a stop put later is followed.
+
+**Next:** finishing, then the adapter of `RecordingParts`. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
