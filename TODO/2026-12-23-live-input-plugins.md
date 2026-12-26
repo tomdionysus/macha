@@ -386,7 +386,18 @@ from `ingest.cpp` to `types.hpp`, as both name files after titles from outside. 
 - No parts, or none readable, is `failed` with `recording_empty`; anything else that goes wrong is `refused`, so that another node may try, as the parts are still there.
 - Finishing again after a crash finds the file it left, by its media id, and makes no second one.
 
-**Next:** the owner that runs the decider, records and finishes. `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
+**The owner, written, unbuilt, 2026-12-26:** `src/live/recording_worker.{hpp,cpp}` (`RecordingWorker`), `tests/test_recording_worker.cpp` (9 cases), and its adapter
+`src/live/recording_threads.{hpp,cpp}` (`RecordingThreads`), `tests/test_recording_threads.cpp` (4 cases). Each second it reads the records, decides, starts and stops jobs, has the
+questions put, adds what the schedules make due, and writes all of it in one commit. Its ports: `RecordingRecords` (the metadata), `RecordingPeers` (nodes present, questions),
+`RecordingJobs` (a thread for each job). It names no thread itself, so its tests need none. Decided by Macha:
+- One job at most for each recording, as its parts are staged under its id: the joining begins only when the recorder has closed its last part.
+- Recorders run together; joining and deleting go one at a time, as they are work for the disk and can wait.
+- How a job ended is kept until the record says it, so a write that fails is made again. A failed write is warned of once and stops nothing that is being recorded.
+- A job that ended without doing what was wanted (a discard that failed) is begun again after 30 s.
+- A question is put without waiting for its answer, so a holder that is gone does not slow the turn.
+
+**Next:** the adapters of `RecordingRecords` and `RecordingPeers`. The questions go over the control class, and `RecordingWorker::holds()` answers another node's. The records wait for the
+metadata: `src/metadata/metadata.{hpp,cpp}` stays untouched until the small rule is on this branch: it changes them too and comes by cherry-pick, which
 an uncommitted edit there would stop.
 
 **Then both collections in the snapshot and delta.** Read 2026-12-26, the places that follow `torrent_requests`:
