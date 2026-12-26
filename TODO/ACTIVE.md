@@ -24,7 +24,8 @@ In order:
 1. **The set-aside head and the small rule.** Both are in 0.98.0. Written in `../macha-cluster` (branch `feature/cluster-model`, from
    `b68c80ae`), not built until the queued run ends: step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
-   `keep-run.log`, which prints `step 1 bad=` and `all bad=`). When green: commit the index, then `git read-tree refs/scratch/hold`
+   `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
+   `window bad=` and `sessions bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
    and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
    than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
 2. The live inputs, then the rest, as listed below.
@@ -65,8 +66,12 @@ are finished and in `COMPLETED.md`. Next, in order:
    - The window's bytes on the node's retained-memory ledger: written, uncommitted in this tree (`src/live/live_window.*`,
      `live_session.*` and their tests). The red cases fail as intended. The one failure of the finished code
      (`test_what_it_holds_is_charged_to_the_node`) was the test's: a segment a viewer is still being sent stays charged after the
-     window drops it, and the check in the loop left it out. Mended, not yet run (`build/scratch/window-run.sh`). Re-run, then commit.
-   - **Then:** `LiveSessions` (a first draft, never compiled, in `build/scratch/sessions/`), the owner that keeps one session for each channel being watched (designed in the plan file).
+     window drops it, and the check in the loop left it out. Mended; **staged here**, and the queued
+     run's `window` step proves exactly that. When green, commit the index.
+   - `LiveSessions`, the owner that keeps one session for each channel being watched (designed in the plan file): written, **unstaged
+     here** (`src/live/live_sessions.*`, `tests/live_fakes.hpp`, `tests/test_live_sessions.cpp`), with a mend in `LiveSession`: a
+     source that throws is a lost connection, not the end of the thread. The queued run's `sessions` step proves it, red then green,
+     from `build/scratch/sessions-tree`. Commit it after the window's. **Then:** the API and the wiring.
      How the ingest works:
      - fMP4 out, copy only. Each segment is a fragment timed from the first keyframe, with no edit list. The bytes before the
        first `moof` are the init segment.
