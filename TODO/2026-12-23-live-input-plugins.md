@@ -313,8 +313,13 @@ one recording on a node before the release all the same. Progress stays out of t
 - **Each group of fields written together is joined by itself**, the greater taken whole, so the order of merging never shows.
 - A cancel means "throw it away"; to stop early and keep it, the stop time is changed.
 
-**Next:** its place in the snapshot and delta, following every use of `torrent_requests` in `src/metadata/metadata.cpp` and `metadata_merge.cpp`, together with
-the schedule's record, so that the formats change once. A weekly time needs a time zone: open. Then the deciding logic.
+**The schedule's record is written, unbuilt, 2026-12-26:** `src/live/recording_schedule.{hpp,cpp}`, `tests/test_recording_schedule.cpp` (6 cases). A weekly
+time is a day mask and a minute by the clock of a named time zone, which the client gives, so that it keeps its hour when the clocks change. The zone is
+resolved through a port when a schedule is expanded. The recording's id is a hash of the schedule's id and the start.
+
+**Next:** both collections in the snapshot and delta, following every use of `torrent_requests` in `src/metadata/metadata.cpp` and `metadata_merge.cpp`: a new
+snapshot format that is SM19 followed by the two collections, and a new delta that is DLT11 followed by their changes, each written only while a recording
+or schedule exists. Then the deciding logic.
 
 ## Sources and responsibility
 

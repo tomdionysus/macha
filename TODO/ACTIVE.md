@@ -120,9 +120,9 @@ are finished and in `COMPLETED.md`. Next, in order:
      - Streams not chosen are discarded. Sound that a container does not carry (MP2 in fMP4, common on broadcast) is left
        out of that container with a warning until there is an audio transcode; a picture it does not carry refuses that container alone.
        A stream that no container carries is `unusable`.
-   - Then recording, begun 2026-12-26 (see "Recording" in the plan file). The record and its merge are written, unbuilt (12 cases), the start of a
-     tenth layer above `channels-tree`: `src/live/recording.*`, `tests/test_recording.cpp`, two lines in `CMakeLists.txt`. Next the schedule's
-     record and both in the snapshot, then the deciding logic. Then pause over
+   - Then recording, begun 2026-12-26 (see "Recording" in the plan file). The recording's and the schedule's records and their merges are written,
+     unbuilt (12 and 6 cases), the start of a tenth layer above `channels-tree`: `src/live/recording.*`, `src/live/recording_schedule.*`, their
+     two tests, four lines in `CMakeLists.txt`. Next both in the snapshot and delta, then the deciding logic. Then pause over
      the recording, and the API. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
 
