@@ -120,12 +120,13 @@ are finished and in `COMPLETED.md`. Next, in order:
      - Streams not chosen are discarded. Sound that a container does not carry (MP2 in fMP4, common on broadcast) is left
        out of that container with a warning until there is an audio transcode; a picture it does not carry refuses that container alone.
        A stream that no container carries is `unusable`.
-   - Then recording, begun 2026-12-26 (see "Recording" in the plan file). The recording's and the schedule's records and their merges are written,
-     and so are the logic that decides who records, the expanding of schedules, the window's read of every segment, the recorder, the choice of parts to join and the joining, the store of parts, the finishing, the owner, its threads and its questions to other nodes, all unbuilt (12, 6, 15, 9, 3, 9, 5, 9, 5, 7, 9, 4 and 4 cases), the start of a tenth layer above `channels-tree`: `src/live/recording.*`, `src/live/recording_schedule.*`, `src/live/recording_decider.*`, `src/live/recording_occurrences.*`, `src/live/zone_offset.*`,
-     their four tests, `same_folded` made public in `src/catalogue/catalogue_order.*`, `src/live/recording_cover.*` with its test, `src/live/recording_join.hpp`, `src/live/libav_join.*`, `src/live/recording_files.*`, `src/live/recording_finish.*`, `src/live/recording_worker.*`, `src/live/recording_threads.*` and `src/live/recording_questions.*` with their tests, two message types in `src/cluster/`, `safe_component` moved from `src/acquisition/ingest.cpp` to `src/types.*`, their lines in `CMakeLists.txt`, `next()` in `src/live/live_window.*` and
-     `live_session.*`, `src/live/recorder.*` with `tests/test_recorder.cpp`. The role `recorder` and the viewers' listing without the parts are written too (`src/auth/users.*`, `src/service/service.cpp`, `src/api/files_api.cpp`, their tests and docs). Next the recordings' API (designed in the plan file, "The recordings' API", with what Core, the phone client and Tizen asked for; the parts under it are written, `RecordingsApi` itself is next), then the adapter for the records; the snapshot and delta
-     only after the small rule is on this branch, as both change `src/metadata/metadata.{hpp,cpp}` (leave those two untouched until then). Then pause over
-     the recording, and the API. A recording and its schedule are
+   - Then recording, begun 2026-12-26 (see "Recording" in the plan file). Everything under the wiring is written, unbuilt: the
+     records and their merges, the decider, the schedules, the recorder, the parts and their joining, the worker and its threads, the questions between nodes,
+     the role `recorder`, `RecordingsApi` and the change feed's `recordings`. It is the tenth layer, frozen as `build/scratch/recording-tree` (all that differs from
+     `channels-tree`, with `safe_component` moved from `src/acquisition/ingest.cpp` to `src/types.*`), red overlay `red/recording`:
+     `bash build/scratch/recording-go.sh` runs it (log `recording-run.log`, which prints `recording bad=`), only after the channels run has ended.
+     Next, once the small rule is on this branch (both change `src/metadata/metadata.{hpp,cpp}`: leave those two untouched until then): the adapter for the
+     records, both collections in the snapshot and delta, and the wiring in the service. Then pause over the recording. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
 
 The plugin protocol, the channel directory, the source that runs a plugin and its sandbox are finished and in `COMPLETED.md`. Core will run its
