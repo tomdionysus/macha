@@ -59,4 +59,4 @@ through the list once per page of claims. Macha's own part is that `Maintenance:
 - **The backlog figure for operators waits on Dagda** (read 2026-12-26). What a node should still copy is known only while the store plans a step (rank, room,
   what each peer holds: `repair_step` in Dagda's `store/distributed_store.cpp`); `missing_here()` counts everything not held here, owner or not, and
   the push lists count settled objects too. Neither 0.6.1 nor Dagda's head `da2dbe748` reports it, and working it out in Macha would be a second definition of
-  placement. Asked of Dagda for its next line. When it comes, the new status field is announced to Core and every client first.
+  placement. Dagda agreed (2026-12-26) and plans it for its 0.9.0, nothing for 0.6: objects and bytes, as the latest walk found them less what has landed since; partial, and said so, during a first pass, so 0 means quiet only beside a completed pass. So 0.98.0 on 0.6.1 ships without it. When it comes, the new status field is announced to Core and every client first.

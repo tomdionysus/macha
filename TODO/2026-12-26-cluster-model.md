@@ -96,7 +96,7 @@ needs the maintainer's word. What the new build does in place to the film stores
   node frees nothing its old ledgers name, and nothing at all if they cannot be read; status shows the bytes held; an operator ends the copy; Macha names its own files to the act;
   and an empty file `author-chain-broken` in each directory under `heads/`, put there before the old build first starts, makes the node take a new writer
   identity numbered from one (read at 0.5.0 and 0.6.1). **That covers Dagda's commit numbers only. Macha's own counters (inode numbers, for example) go
-  back with its files and are Macha's to answer: open, to be listed file by file before the act is designed here.** If
+  back with its files and are Macha's to answer: listed under "Macha's own files at a revert" below.** If
   the revert cannot be proved without the old build, it goes to the maintainer before any live act. To prove on a copy at the version live then, before any live act: the packs (the old
   build finds objects its ledgers do not name) and the writer counters. The binding and the store mark lie only at the top of the
   state and storage directories, which Dagda 0.5.0 does not list. The later move to layout v20 is a step of its own, taken when the operator says there is no
@@ -105,8 +105,9 @@ needs the maintainer's word. What the new build does in place to the film stores
   one break brings a removed value back. Macha builds nothing of the kind.
 - Draft 4g, entries 120 to 125: Macha has no objection, with one condition on 124: a seeded administrator's id must not rest on the entry's place in the
   seed, as an edited file would give a removed id to another person, who could then never be seeded. Either the founding record carries the seed as read, or the
-  id comes from the entry's own content. Dannan took Macha's condition on 110 (now entry 126); its wording in 4.7 is still to be checked. Dannan read
+  id comes from the entry's own content. Dannan took Macha's condition on 110 (now entry 126); its wording in 4.7 was read (sha256 `ded9142444be5229`) and is what was asked for, but for its one exception, a store carried whole as 4.7's close states it, not checked. Dannan read
   0.12.4 and 0.13.1: neither sweeps the state directory, so the way back stands.
+- Entries 126 and 127: no objection (sent 2026-12-26). Entry 128 meets the condition on 124: the id comes from the founding's id and the sign-in name.
 - The 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 as releases (the same relay): the next minor repins to that line, and what other plan files
   expect of 0.16.0 and 0.9.0 is to be looked for there.
 - 0.98.0 is released first, without this work, which goes in the next minor on its own branch (the maintainer, relayed by LDC, 2026-12-26).
@@ -149,3 +150,20 @@ needs the maintainer's word. What the new build does in place to the film stores
 - R31: "Build stable parts, model 4.7"; "Hosts' agreement is enough".
 - Admin interfaces are containers for that system's Tir Admin plugin and use the common component library. Macha has none;
   making one is new scope that needs the maintainer's direct word.
+
+## Macha's own files at a revert
+
+Read in this tree (0.98.0, unreleased) on 2026-12-26, from code only; each point is to be read again at the version live then and proved on the copy.
+All lie under the node's state directory unless a setting moves them (`fuse.spool_path`, `fuse.operation_journal_path`, `ingest.staging_path`,
+`streaming.temp_path`, the book conversions' cache, `metadata_store.path`): a copy of the state directory alone misses a moved one, so the act reads the configuration first.
+
+| Files | What going back does | What the act must do |
+|---|---|---|
+| `metadata/` (checkpoint, journal, history, heads, set-aside, markers) | the metadata itself | moved aside whole and put back whole, on every node or none |
+| `metadata/author.meta` | the author's sequence goes back with it, so new changes take numbers the newer metadata has used for other changes; if the two ever meet, one passes for the other and a write is lost | the node must author under a new id. Without the file a node takes a new id only where the head shows its node id as an author, so removing the file is not enough by itself. **Open: how, with the old build** |
+| `metadata.seed` | the last record, kept beside `metadata/` and not in it: left behind, it holds the newer record where a node recovers from it | moved aside with `metadata/` |
+| `fuse-spool/`, `operations.log` | the journal says what was published; beside older metadata it would call changes done that are not there. The namespace sequence starts above both the journal's and the metadata's, so it needs nothing | drain it before the act; then it goes back with the metadata, never alone |
+| inode numbers | given out afresh at each mount from the journal's highest; nothing keeps them past the mount | nothing |
+| `users/users.bin`, `sessions/sessions.bin` | a removed account, an old password or a session signed out since the copy comes back | keep the newer files if the old build reads them; else end all sessions and tell the operator which accounts changed |
+| `torrent/` (jobs, intents, resume), `ingest/jobs.json`, `tmp/ingest` | finished or cleared jobs come back, their sources perhaps gone | to read: what each does with a job whose source is missing |
+| `catalogue/` (hints, scanner state), `media-information`, `availability/`, `playback/transcode-rates.json`, `book-conversions`, `observation/` | work repeated, or a cache rebuilt | nothing; `scanner.state` is best left out, so the library is scanned |
