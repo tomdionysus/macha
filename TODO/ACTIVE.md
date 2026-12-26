@@ -11,6 +11,7 @@ commits; the maintainer's backups hold the maps.
 Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
+**The forge refuses pushes** (its control store is full, LDC, 2026-12-26): push to GitHub only, and once to the forge when LDC says it is mended (`158dd78d` is the last commit there).
 
 **Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
 missing from its first draft were UPnP replies (udp source port 1900 to random ports), IGMP and DHCP; 7437
@@ -22,7 +23,8 @@ cluster-model work goes in the next minor, on its own branch. The tag waits for 
 ready. Merges to `develop`, tags and releases need that yes; feature branches are committed and pushed freely, to both servers.
 In order:
 1. **The set-aside head and the small rule.** Both are in 0.98.0. Written in `../macha-cluster` (branch `feature/cluster-model`, from
-   `b68c80ae`); its run gave its cores up to the scheduler twice on 2026-12-26 (17:46Z, and 18:48Z after 20 minutes of compiling) with no step finished, and is queued again on any Pi (it waits behind the maintainer's priority sessions; LDC asks the maintainer whether 0.98.0's proof runs may be spared yields once started): step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
+   `b68c80ae`); its run gave its cores up to the scheduler twice on 2026-12-26 (17:46Z, and 18:48Z after 20 minutes of compiling) with no step finished, and is queued again on any Pi (the maintainer, relayed by LDC, 2026-12-26: "Start only when clear": a run starts only when no priority session waits for that machine, and still
+   yields when asked. `build/scratch/clear.sh` checks it at the top of each of the six run scripts; a run that exits 75 was refused by it and is queued again): step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
    the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
    `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
    `window bad=`, `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=` and `api bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
@@ -32,7 +34,7 @@ In order:
 
 **Releases:** the 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 (relayed by LDC, 2026-12-26 16:00Z). Read every "0.16.0" and "0.9.0" below as that line.
 
-**Next minor: conforming to the cluster model, drafts 4f and 4g** (4g answered up to entry 131 on 2026-12-26: no objection; Macha's conditions on 110, 124 and 128 are taken as entries 126, 128 and 132. Dannan's hold stands: build no engine change over several keys or sets) (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
+**Next minor: conforming to the cluster model, drafts 4f and 4g** (4g answered up to entry 134 on 2026-12-26: no objection; Macha's conditions on 110, 124 and 128 are taken as entries 126, 128 and 132. Dannan's hold stands: build no engine change over several keys or sets) (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
 parked, unbuilt, in `../macha-cluster` and as `refs/scratch/standing` (local, never pushed).
 
 **The live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
