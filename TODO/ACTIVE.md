@@ -11,6 +11,17 @@ commits; the maintainer's backups hold the maps.
 Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
+**In hand, 2026-12-28: one read-only check of the live nodes** (the maintainer, relayed by LDC: "Macha checks live, read only"; the stand-down holds for all else).
+Released Dagda drops a CONTROL object it cannot fetch from a claim and still answers "held here". For each live node: the Dagda version running; whether
+any current head or generation names a CONTROL object that no live node holds (DATA too if cheap); any member that could not be asked, never counted as
+loss. Report to LDC, then stand down. No write, restart, repair, sweep or install on any node; if the check needs one, stop and tell LDC.
+- Found so far: all four nodes (live-a, live-b, live-c, node-e) answer, run macha 0.97.3, and have libdagda 0.5.0 and libdannan 0.12.4 mapped in the process.
+- Way: `macha-metadata-dump <cluster.key> <history.log> <heads.meta> --tree --objects <state>/metadata-objects`, as root on each node (read-only
+  decoder; the key never leaves the node). CONTROL lives in `/var/lib/macha/metadata-objects/{objects,packs}` on each. Source: `tools/metadata_history_dump.cpp`.
+- Later, not now: Macha's change for Dagda 0.9.0's CONTROL evidence is described in Dagda's repository, `TODO/2026-12-28-macha-control-evidence.md` on
+  `feature/upgrade-check` (keep the whole evidence in `retain_metadata_publication`; refuse a commit whose own new object is unheld; publish with a
+  WARN when only objects a parent already named are).
+
 **STOOD DOWN, 2026-12-26 19:40Z** (the maintainer, relayed by LDC: "Everyone is to finish up their current task and stand down, except: Dannan,
 Dagda, TirML and Forestquest"). Macha starts no run, branch, code or design question until the maintainer or LDC says work starts again. The queued run was
 cancelled; Macha holds no claim, no wait and no process on a build machine. To resume:
@@ -21,7 +32,8 @@ cancelled; Macha holds no claim, no wait and no process on a build machine. To r
 3. Then, one after another, each only when the one before is green and committed: `playback-go.sh`, `places-go.sh`, `channels-go.sh`,
    `recording-go.sh`, `shares-go.sh`.
 
-**Both servers hold every branch and tag** (2026-12-26). The maintainer had the redundant branches removed that day: `feature/book-converter`
+**The forge is decommissioned and gone** (LDC, 2026-12-28): push to GitHub only; every "both servers" and "forge" below is history. GitHub held every
+branch and tag on 2026-12-26. The maintainer had the redundant branches removed that day: `feature/book-converter`
 (`910e21ba`, its one unmerged commit puts book conversion behind an interface) and `feature/catalogue-envelope` (`a2a6cb10`, its work is in 0.97.0). Both are in
 `build/2026-12-26-removed-branches.bundle`, on this Mac only. The four other older branches were scanned whole, nothing new private found, and pushed.
 
