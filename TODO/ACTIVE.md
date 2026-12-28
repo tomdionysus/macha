@@ -17,8 +17,11 @@ any current head or generation names a CONTROL object that no live node holds (D
 loss. Report to LDC, then stand down. No write, restart, repair, sweep or install on any node; if the check needs one, stop and tell LDC.
 - Found so far: all four nodes (live-a, live-b, live-c, node-e) answer, run macha 0.97.3, and have libdagda 0.5.0 and libdannan 0.12.4 mapped in the process.
 - **Never give `macha-metadata-dump` `--objects` with a live node's store** (found by reading, 2026-12-28; not run): it opens a Dagda `LocalStore`,
-  whose start-up removes `.tmp` files and truncates an incomplete pack tail, which on a running node may be a write in progress. The tool's own comment
-  says a diagnostic run never adds objects; that is true and not enough. Mend later: a read-only open, or refuse a store that is in use.
+  with no lock, whose start-up removes `.tmp` files and truncates an incomplete pack tail, which on a running node may be a write in progress.
+  Rule (LDC, 2026-12-28): only on a stopped node or a copy. No such run is known since 2026-11-22 (transcripts); before that only notes remain.
+- **On resume:** the tool takes Dagda's state and control locks as `dagda-restamp` does and refuses a running node, red test first; the warning
+  goes into `docs/operations.md` and `docs/metadata.md`, which call the tool read-only.
+- Live Dagda 0.5.0 also has the CONTROL fault (Dagda, by reading, 2026-12-28).
 - Way instead: `build/scratch/ctl_check.py` (untracked), sent over ssh on stdin so no file is written on the node, opening files read-only. It lists
   the ids each node's CONTROL store holds (loose names, pack headers), and walks the current head from `checkpoint.meta` (the journal is empty):
   tree nodes, catalogue manifest and shards, tombstone batches. Compare the four listings here. State on every node: `/var/lib/macha`; CONTROL
