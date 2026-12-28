@@ -16,8 +16,14 @@ Released Dagda drops a CONTROL object it cannot fetch from a claim and still ans
 any current head or generation names a CONTROL object that no live node holds (DATA too if cheap); any member that could not be asked, never counted as
 loss. Report to LDC, then stand down. No write, restart, repair, sweep or install on any node; if the check needs one, stop and tell LDC.
 - Found so far: all four nodes (live-a, live-b, live-c, node-e) answer, run macha 0.97.3, and have libdagda 0.5.0 and libdannan 0.12.4 mapped in the process.
-- Way: `macha-metadata-dump <cluster.key> <history.log> <heads.meta> --tree --objects <state>/metadata-objects`, as root on each node (read-only
-  decoder; the key never leaves the node). CONTROL lives in `/var/lib/macha/metadata-objects/{objects,packs}` on each. Source: `tools/metadata_history_dump.cpp`.
+- **Never give `macha-metadata-dump` `--objects` with a live node's store** (found by reading, 2026-12-28; not run): it opens a Dagda `LocalStore`,
+  whose start-up removes `.tmp` files and truncates an incomplete pack tail, which on a running node may be a write in progress. The tool's own comment
+  says a diagnostic run never adds objects; that is true and not enough. Mend later: a read-only open, or refuse a store that is in use.
+- Way instead: `build/scratch/ctl_check.py` (untracked), sent over ssh on stdin so no file is written on the node, opening files read-only. It lists
+  the ids each node's CONTROL store holds (loose names, pack headers), and walks the current head from `checkpoint.meta` (the journal is empty):
+  tree nodes, catalogue manifest and shards, tombstone batches. Compare the four listings here. State on every node: `/var/lib/macha`; CONTROL
+  `/var/lib/macha/metadata-objects`; DATA `/mnt/diskB/data`, `replicas: 2`.
+- All four accept one and the same head, generation 205983.
 - Later, not now: Macha's change for Dagda 0.9.0's CONTROL evidence is described in Dagda's repository, `TODO/2026-12-28-macha-control-evidence.md` on
   `feature/upgrade-check` (keep the whole evidence in `retain_metadata_publication`; refuse a commit whose own new object is unheld; publish with a
   WARN when only objects a parent already named are).
