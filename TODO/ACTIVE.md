@@ -11,7 +11,7 @@ commits; the maintainer's backups hold the maps.
 Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
-**In hand, 2026-12-28: one read-only check of the live nodes** (the maintainer, relayed by LDC: "Macha checks live, read only"; the stand-down holds for all else).
+**Done, 2026-12-28: one read-only check of the live nodes** (the maintainer, relayed by LDC: "Macha checks live, read only"; the stand-down holds for all else).
 Released Dagda drops a CONTROL object it cannot fetch from a claim and still answers "held here". For each live node: the Dagda version running; whether
 any current head or generation names a CONTROL object that no live node holds (DATA too if cheap); any member that could not be asked, never counted as
 loss. Report to LDC, then stand down. No write, restart, repair, sweep or install on any node; if the check needs one, stop and tell LDC.
