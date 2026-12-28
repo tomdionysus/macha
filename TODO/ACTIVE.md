@@ -24,6 +24,11 @@ loss. Report to LDC, then stand down. No write, restart, repair, sweep or instal
   tree nodes, catalogue manifest and shards, tombstone batches. Compare the four listings here. State on every node: `/var/lib/macha`; CONTROL
   `/var/lib/macha/metadata-objects`; DATA `/mnt/diskB/data`, `replicas: 2`.
 - All four accept one and the same head, generation 205983.
+- **Result, 2026-12-28: nothing missing.** All four nodes answered (Macha 0.97.3, Dagda 0.5.0, Dannan 0.12.4). The head names 17,930 CONTROL objects
+  (509 namespace nodes, 17,355 extent nodes, 1 catalogue manifest, 64 shards, 1 tombstone batch; no conflicts); each node holds every one in its own
+  store, and each was opened and its hash checked. No damaged pack region on any node. The head had not moved by the end of the walk.
+- Not checked: DATA (1,655,112 objects named; listing the disks is not cheap), and older generations still in the history logs.
+- The task is done; the stand-down holds again.
 - Later, not now: Macha's change for Dagda 0.9.0's CONTROL evidence is described in Dagda's repository, `TODO/2026-12-28-macha-control-evidence.md` on
   `feature/upgrade-check` (keep the whole evidence in `retain_metadata_publication`; refuse a commit whose own new object is unheld; publish with a
   WARN when only objects a parent already named are).
