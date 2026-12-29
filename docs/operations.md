@@ -573,7 +573,10 @@ it: start-up removes temporary files and truncates an incomplete pack tail. So
 with `--objects` the tool takes the node's own locks, on the state directory
 (the parent of `HISTORY_LOG`'s directory) and on the control store. It refuses
 with exit status 2 and "in use" while a running node or another tool holds
-them. Give it a stopped node or a copy, never a running node's store.
+them. Give it a stopped node or a copy, never a running node's store. The state
+lock covers the node only when `HISTORY_LOG` is that node's own: given a copied
+`history.log` beside a live `--objects` path, only the control store lock
+refuses.
 
 ## Restoring a node's state from a copy
 
