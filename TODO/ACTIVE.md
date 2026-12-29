@@ -37,7 +37,8 @@ a layer is committed from its frozen tree only when green, one after another ("0
 only when no priority session waits for that machine, and still yields when asked (the maintainer, relayed by LDC,
 2026-12-26: "Start only when clear"; `build/scratch/clear.sh` checks it at the top of each run script; a run that exits 75
 was refused by it and is queued again). In order:
-1. `bash build/scratch/keep-go.sh` in the background (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
+1. `bash build/scratch/keep-go.sh` in the background (2026-12-29: `keep-run.sh` read in full before its first run since the
+   audit; a red test that passes now marks the run bad, where it only printed "passed") (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
    `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=`, `api bad=`). Step 1 (a head set aside is never dropped by age) is
    the staged index of `../macha-cluster` (branch `feature/cluster-model`, from `b68c80ae`); step 1 and the small rule
    together are `refs/scratch/hold`. When green: commit the index, then `git read-tree refs/scratch/hold` and commit that,
