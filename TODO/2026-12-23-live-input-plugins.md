@@ -81,7 +81,7 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
     session (below).
   - A source whose `open()` throws is a lost connection, tried again like any other (2026-12-26): let through, it would end the
     worker's thread and leave viewers with a session that says "connecting" for ever. The owner has no catch of its own.
-- **The API for watching (design settled 2026-12-26 after reading the film side; not written, not yet announced).** It follows film
+- **The API for watching (design settled 2026-12-26 after reading the film side; written for 0.98.0, not built; sent to Core, the phone client and Tizen 2026-12-26).** It follows film
   playback (`docs/streaming.md`), so a client's player code carries over:
   - `POST /api/v1/live/sessions` with `channel_id` makes one viewer's session, pinned to this node, under the account's bearer token.
     `GET /api/v1/live/sessions` lists the caller's own under `items`, with the `account` block. `GET` and `DELETE
@@ -246,7 +246,7 @@ kernels are built without Landlock, so a plugin runs in a systemd unit of its ow
   change feed so clients follow a score without polling.
 - Plugins are configured in the cluster and adminable, like the article list.
 
-## Recording (design, 2026-12-24; not written)
+## Recording (design, 2026-12-24; written for 0.98.0, not built)
 
 The order it answers (the maintainer, 2026-12-24): no node special, no permanent role special. It follows torrent requests
 (`docs/metadata.md`), which already have a replicated record, a claim with an epoch and a merge that needs no operator. It
@@ -410,7 +410,7 @@ questions put, adds what the schedules make due, and writes all of it in one com
 - The role implies `media_viewer` as the others do, and none implies it: the maintainer asked for a role of its own.
 - A `root` account founded before it does not have it: an account with `manage_users` grants it. Release note, and a word to the clients.
 
-**The recordings' API (design, decided by Macha, 2026-12-26; not written; sent to Core, the phone client and Tizen the same day, answered the same day; what they asked for is settled below).** A class `RecordingsApi`
+**The recordings' API (design, decided by Macha, 2026-12-26; written for 0.98.0, not built; sent to Core, the phone client and Tizen the same day, answered the same day; what they asked for is settled below).** A class `RecordingsApi`
 (`src/live/recordings_api.*`) over `RecordingRecords` (which gains a write of schedules), the channels, `ZoneOffset`, a wall clock and a maker of ids. Reads are
 `media_viewer`'s, changes `recorder`'s.
 - `GET /api/v1/live/recordings?until_ms=` lists by start, paged: the records that are not removed, **and the times schedules stand for that have no record yet**,

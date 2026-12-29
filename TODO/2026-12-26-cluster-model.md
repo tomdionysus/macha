@@ -9,6 +9,10 @@ everyone - BUT the focus is on building out and integrating with the new Dannan/
 to it ASAP. Everything comes through you. All questions are posed to me, here." So this work goes first, questions go to LDC, and
 everything else in `ACTIVE.md` waits behind it. Nothing on the several-keys rule (4.7) is built until its model passes (R31).
 
+**Status, 2026-12-29:** that order is superseded. The maintainer, relayed by LDC, 2026-12-26: "0.98.0 first"; this work is the
+next minor's, after 0.98.0, and it replaces Dannan 0.16.0 and Dagda 0.9.0 there. Only step 1 and the small rule go into 0.98.0
+(`ACTIVE.md`, "Resume here").
+
 ## How Macha maps onto it
 
 - Macha's folder tree and catalogue history stay its own merged data: no Dagda space, no decided keys that are known of.

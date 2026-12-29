@@ -1,6 +1,6 @@
 # Backlog
 
-Last rationalised 2026-11-22, after the store cutover. `ACTIVE.md` outranks everything here; Macha's defects are in
+Last rationalised 2026-12-29. `ACTIVE.md` outranks everything here; Macha's defects are in
 `2026-11-08-found-issues.md`. Grouped by area, not ordered. Items whose subject the port moved into Dannan or Dagda
 are gone (the version before is `archive/2026-11-22-BACKLOG-before-rationalisation.md`). **Line references were
 written before the port; re-read the code before acting on one.**
@@ -31,10 +31,10 @@ At the repin, `Maintenance::run` must handle `inventory_step` answering `held_ba
 - **Catalogue routes answer errors in two shapes.** Their own refusals are `{"error": code, "message"}`
   (`catalogue_api.cpp`, `error()`); those of the shared page reader and `http_error()` are
   `{"status": code, "error": {code, message}}`, so `bad_cursor` comes in either. One shape for all is a contract change:
-  announce it to Core and every client first. Found 2026-12-24.
-- **Report the underlying Dannan and Dagda versions** (the maintainer, 2026-11-21; after the cutover): the status
-  API names each node's Dannan and Dagda versions beside Macha's, in full x.y.z, and the clients show them. It changes
-  what the API sends, so it is announced to Core and every client session first.
+  announce it to Core and every client first. Found 2026-12-24. The media routes too answer
+  `{"error": code, "message", "reason"}` (found-issues 21); the maintainer ruled (2026-11-23) they move to the
+  common envelope, announced to the clients first (`CLIENT-CONTRACTS.md`). An unfinished revert is held in
+  `../macha-envelope` (`ACTIVE.md`, "Later, in order").
 
 ## Playback
 
@@ -116,7 +116,7 @@ Reading further would cost start-up time. Found by reading; no such file is know
   (`membership.cpp:217`); there is no durable retired state, no exclusion from
   placement and no drain.
 - **The control plane under loader I/O**: accept Stage 1 under a real ingest
-  on node-f or node-c (node-e, where it was set up, is gone); Stage 2, viewer
+  on node-f, node-c or node-e; Stage 2, viewer
   latency rather than viewer bytes; pacing must not spend publication retry
   budgets; log auth refusals (401/403); the disk control reserve.
 - **Edge nodes**: the 20-minute idle DATA-lane stall check, and a FUSE
@@ -156,9 +156,7 @@ directory (`ingest.cpp:405`); `admit_deferred` scans every inode
 - Dead wiring: `metadata_replica = true` (`status_api.cpp:627`);
   `PlaybackManager::request_media_profiles` stored and never called
   (`playback.cpp:902`); the `ffmpeg_available` constants (`playback.cpp:3547`).
-- Duplicates: `fixed_vod_durations` in `media_engine.cpp:378` and
-  `media_engine_common.cpp:17`; `catalogue_api.cpp`'s own `json_escape` and
-  `url_decode`.
+- Duplicates: `catalogue_api.cpp`'s own `json_escape` and `url_decode`.
 - Empty `catch (...) {}` blocks: count again on the ported tree (the files once counted are gone).
 - `catalogue_api` answers 503 for some client errors.
 
@@ -340,7 +338,7 @@ read, write and viewer phases before and after.
   memory after returning (owned results, or a cancel that waits for the copy), cancel promptly at fetch boundaries
   with the outcome told, offer an async form on a caller's executor, and carry the read class per call.
 - **Aonbharr's move-down requests (2026-12-06, `../aonbharr/TODO/2026-12-06-requests.md`):** Macha's range parser
-  (`src/http/http.*`) onto Dannan D1 (RFC 9110 ranges; also fixes multi-range answered 416 and the missing If-Range);
+  (`src/http/http.*`) onto Dannan D1 (RFC 9110 ranges; also gives the missing If-Range);
   extent cutting (`dht.extent_size`) onto Dagda G1 (large objects) once it lands; capability URLs onto Dannan D7
   (signed expiring URLs). Taken at the minor release that repins onto each; no objection sent. Extent cutting also
   sits in the Ath map's scope: its landing there settles which of G1 or Ath owns it.

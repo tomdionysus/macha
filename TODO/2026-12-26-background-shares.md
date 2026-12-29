@@ -1,7 +1,8 @@
 # Law 2's background shares, for 0.98.0
 
 Ruled by the maintainer (relayed 2026-12-25): "On by default, in next minor". The list of what is asked for is in `ACTIVE.md`. This file is the design.
-Read in the code on 2026-12-26; slice 1 is written in the working tree on top of the recording layer, not built.
+Read in the code on 2026-12-26; slice 1 is written in the working tree on top of the recording layer, not built. "What is there
+now" is the code before slice 1; with it, `collect_garbage` is true and `busy_bandwidth_fraction` 0.05.
 
 **What is there now**
 - `src/config.hpp`, `MaintenanceConfig`: `collect_garbage` false, `busy_bandwidth_fraction` 0.0 (rebalance and scrub only), `idle_bandwidth_fraction`

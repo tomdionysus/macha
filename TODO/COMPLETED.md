@@ -1,6 +1,123 @@
 # Completed and tested
 
-Last updated: 2026-12-25. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-29. Documents named below without a path are in `archive/`.
+
+## 2026-12-29 -- Read-only checks of the live nodes, live-node tidying, and the plans rationalised
+
+**The live check, 2026-12-28** (the maintainer, relayed by LDC: "Macha checks live, read only"). Released Dagda drops a CONTROL
+object it cannot fetch from a claim and still answers "held here"; the check asked whether any current head names a CONTROL
+object no live node holds. Done by `build/scratch/ctl_check.py` (untracked), sent over ssh on stdin, opening files read-only.
+**Result: nothing missing.** All four nodes (live-a, live-b, live-c, node-e) answered, on Macha 0.97.3, Dagda 0.5.0 and Dannan
+0.12.4, and accept one head, generation 205983. It names 17,930 CONTROL objects (509 namespace nodes, 17,355 extent nodes,
+1 catalogue manifest, 64 shards, 1 tombstone batch; no conflicts); each node holds every one, and each was opened and its
+hash checked. No damaged pack region on any node; the head did not move during the walk. Not checked: DATA (1,655,112
+objects named) and older generations in the history logs. Found by reading on the way: `macha-metadata-dump --objects` is
+not safe on a running node (rule in `ACTIVE.md`); live Dagda 0.5.0 has the CONTROL fault too (Dagda, by reading).
+
+**A second read-only check, 2026-12-29**, reported to LDC; details in `build/2026-12-29-old-store-copies.md` (untracked).
+
+**Live-node tidying, 2026-12-29** (the maintainer, through LDC: "Resume, fixes first"), each reported to LDC with before and
+after: the haproxy.cfg line 9 comment on live-c and node-e (reloaded); live-a's 2026-11-05 state copy and the
+`*.pre-migration.*` files on live-a and live-b deleted; every `/root/pre-*` kit made root-only, 700/600, on live-a, live-b
+and live-c.
+
+**The forge, 2026-12-26 to 28.** GitHub held every branch and tag on 2026-12-26; the redundant branches
+`feature/book-converter` (`910e21ba`) and `feature/catalogue-envelope` (`a2a6cb10`) were removed on the maintainer's word, kept in
+`build/2026-12-26-removed-branches.bundle` (this Mac only); the four other older branches were scanned and pushed. LDC
+decommissioned the forge on 2026-12-28.
+
+**The plans rationalised.** `ACTIVE.md` brought to the current state. The 2026-12-11 plan for 0.98.0 on `feature/stack-0.14`
+(items 0.1 to 0.11 and its open items) moved whole to `2026-12-11-stack-0.14-plan.md`, held. Archived as finished:
+`2026-11-29-copied-video-plan-fix-plan.md` (released in 0.97.0) and `2026-11-06-pi-baselines.md` (the port's baselines; the
+port is live). From `BACKLOG.md`: the Dannan and Dagda versions in Status (sent since 0.95.3: `dannan_version` and
+`dagda_version` in `status_api.cpp`) and the duplicate `fixed_vod_durations` (one planner, `media_vod::fixed_durations`,
+2026-12-25). From `2026-11-08-found-issues.md`, the items fixed or closed, as they stood there:
+
+0. **Every seek fails in an AVI whose audio chunks split AC-3 frames** (run, 2026-12-06; found playing V S01E05).
+   After a container seek the first audio packet is a partial AC-3 frame; `avcodec_send_packet` returns
+   AVERROR_INVALIDDATA and `media_engine.cpp:1868` makes that fatal, so the seek's pipeline fails before its first
+   fragment and the old position keeps playing ("async update failed"). ffmpeg drops the one packet and resyncs.
+   Not the file: the 339 pieces covering S01E05, read back through the mount, match the torrent's SHA-1s
+   (info hash 542d1c22..., VirtualDubMod mux); a whole-file decode has no errors. **Released in 0.97.2** (`fix/split-ac3-seek`
+   `04d68853`, on the live nodes 2026-12-07): the packet is dropped with one WARN per stream; libav's parser already
+   runs (nothing disables it), so only the first packet after a seek is refused. The case
+   `test_a_seek_into_split_ac3_frames_still_plays` (a byte-timed AVI, 700-byte chunks, seek 60 s) failed red on the
+   old engine with the field's error and passes; suite 598/598 and runtime 32/32 on build-3. Confirm on a live
+   node by seeking in V S01E05.
+4. **Fixed in 0.95.3** (`3f28e08`: the job's end no longer resubmits every hint). **Cancelling an ingest job did not stop its worker** (run). `enqueue_catalogue_hints` (`ingest.cpp:1270`)
+   checks neither cancel nor stop; the TV job kept rewriting a 5 MB `hints.json` after `cancel` until macha was
+   restarted (2026-11-06 15:51Z). Hints not yet submitted were lost, so some imported files may not be catalogued.
+   The rewrite per submission is the import-end defect already in `BACKLOG.md`.
+5. **Claims on peers are best effort, and nothing restores a lost one** (read, Dagda's trace, citations checked).
+   **Closed in Macha by 0.95.0**: claims are Dagda's (`retain_on` and `distributed_store.cpp` are gone); whether Dagda
+   restores a lost claim is Dagda's question.
+   `MetadataManager::replication_loop` drops claims at stop (`metadata_manager.cpp:131`), on a failed call
+   (`:136`) and over the byte cap (`:101`); `retain_on` swallows failures (`distributed_store.cpp:840-843`),
+   discarded at `node_services.cpp:549`; `ClaimWalk::step` reads only claims a node already has. The data is
+   protected by the peer's own head and two 30-day gates. **Window W1**, not run: a peer's unclaimed object past
+   its grace, re-referenced by the sender with no touch, is swept before the peer learns the generation; cost one
+   replica until repair. Recommended left until after the port; the operator's call.
+8. **`accept_loop` spins on a persistent accept error** such as EMFILE (read): `net.cpp:4168-4176`, on its own
+   thread. **Closed by 0.94.0**: `net.cpp` is gone; the acceptor is Dannan's, whose accept-fault pause was reviewed
+   for 0.5.1.
+15. **Closed in Macha by 0.95.0** (`local_store.cpp`, `storage_pool.cpp` and the old sweep are gone; the store is
+    Dagda's, which fixed the first in its own tree). **Found by Dagda in Macha's code, 2026-11-08 and 09** (Dagda's reading and tests, cited lines not re-read here;
+    the operator ruled fixed in Dagda now, in Macha after the freeze):
+    - **A pack compaction can lose an object** (Dagda pinned it with a test that failed first). A packed put's record is in the
+      active pack but not yet indexed; compaction counts it dead, can take the active pack as its victim and unlink it,
+      and the object is gone while the held ledger says held. On a remove, the same gap brings a deleted object back.
+      Macha `local_store.cpp:821-867`, `:1694`, `:1700-1714`, `:1842`. Dagda's fix: compaction waits, under the pack lock,
+      for every written record to be indexed.
+    - **`StoragePool::get` stops at the first backend's empty answer** (`storage_pool.cpp:591-610`), so a copy on a
+      second backend is not read. Open in Dagda too.
+    - **A sweep pass forgets deferrals from its earlier slices**: `gc_step` reports `deferred` for its own slice only
+      (`storage_pool.cpp:1030-1083`), and the loop reads it from the slice that completes the pass
+      (`maintenance.cpp:1079-1087`), so the pass ends "complete; waiting for an event" with immature garbage still on
+      disk until the next event. Garbage is late, never wrongly deleted.
+18. **The async playback start leaks its candidate session** (run: the CI gate's ASan stage, 2026-11-12). A
+    `shared_ptr` cycle between the start and its candidate, `playback.cpp` `create`, since `63642c8` (2026-09-28):
+    one session and all it holds per async transcode start. **Fixed in 0.94.1**
+    (`archive/2026-11-12-playback-start-leak.md`).
+23. **The FUSE frontend holds every file's extent list twice, for the life of the process** (run: heaptrack on live-c,
+    2026-11-25, 181 MB of a 793 MB peak; output on build-3, `/home/maintainer/heap/peaks.txt`). At mount, every
+    namespace entry becomes an inode whose `base` and `visible` are full `FsEntry` copies, extents included
+    (`fuse_frontend.cpp:4769-4787`); about 1.6 million extents, twice. **The maintainer: load a file's extents on open
+    and drop them at the last close**; after the match fixes. **Fixed on `feature/fuse-extents-on-open`
+    (2026-11-29, local):** an idle inode keeps attributes and a fingerprint of its extents; `visible` never carries
+    extents; open, read and the journal descriptor load or fetch the list from the namespace view; it is dropped
+    when the inode goes idle (closed, nothing dirty, publishing or unconfirmed). A base only the journal holds is
+    never dropped. `extent_lists_loaded` / `extent_lists_released` in Status. Suites 585 / 28 / 21; the heap
+    saving is to be measured on the first node that runs it. The profile's other large users went to their
+    sessions with the mechanism: Dagda (`LocalStore::list()` from the availability survey, 184 MB; repair's
+    concatenated lack lists, about 120 MB) and Dannan (the assembler joining very large messages, 103 MB).
+24. **Copied video on a transcode session drifts from its playlist without bound** (run: a viewer's stutters and
+    slips on live-b, 2026-11-28; reproduced there 2026-11-29). With audio transcoded and video copied the session's
+    mode is `transcode`, and `reseek_hls_vod` (`media_engine_common.cpp:59`) gives every seek and every later
+    session for the same media the encoder's fixed 4 s grid, while `FragmentCuts` cuts the copied video on the
+    source's keyframes. Once a GOP longer than 4 s puts the cut time behind, every keyframe is a cut: the media was
+    340 s ahead of the playlist by fragment 190, and the playlist promises fragments never produced. Delivery was not
+    involved (segments answered in 0 to 2 ms, the fetch cadence exact). The same path opens a generation mid-GOP.
+    And on every path, remux included, each fragment after the first opened with the previous GOP's last packet,
+    left in the muxer's interleaving queue at the cut. The fix: `2026-11-29-copied-video-plan-fix-plan.md`.
+27. **A satisfiable multi-range request gets 416** (read, 2026-12-06, raised by Dannan): `parse_range` returns no
+    range for any comma (`src/http/http.cpp:41`) and `ranged_response` answers that with 416 (`:78-81`). RFC 9110
+    allows 200 with the whole representation, or the satisfiable ranges, and keeps 416 for a range set with nothing
+    satisfiable. The same path answers 416 to a Range in another unit or with bad syntax, where RFC 9110 has the
+    header ignored (200). Proposed fix: ignore a multi-range or unparsable header (200, whole body); keep 416 for a
+    valid single range past the end. **Released in 0.97.2** (`fix/http-multirange` `5e493f24`, on the live nodes
+    2026-12-07; the maintainer: "Serve the ranges"): several ranges are `206 multipart/byteranges` (ascending, merged, at most 64);
+    an unreadable header is ignored (200); 416 only when nothing is satisfiable. `tests/test_http_ranges.cpp`'s
+    response cases failed red on `main` and pass; suite 605/605, runtime 31/31.
+
+And its "Fixed" table:
+
+| Issue | Fix | State |
+|---|---|---|
+| A damaged `history.log` length word read as a torn tail, so opening a node cut every later intact frame; a length over 2 GiB sent the node to seed recovery (found by Dagda's S3 reading) | 0.93.5: a frame that does not authenticate means scanning for the next one that does (`9153011`) | develop, pushed; laptop tests only (71 of 71 `storage_metadata`); not tagged, not on the nodes |
+| A failed read in that scan, or in the main loop, also cut good frames (found by Dagda mirroring the fix) | A failed read cuts nothing; unread frames are read at the next open (`98b816d`) | as above; the scan's failure has a case, the main loop's is by reading (Dagda tested it in its copy) |
+| Repair slept for hours with work left (found 2026-11-10 from the observations: maintenance wakeups 0 for up to 31 h on both nodes, each sleep starting as a viewer arrived) | 0.93.6: a repair step that yielded looks again after an interval; the busy wake and the share's turn read the pass's stale start state, and a credit past an extent set no deadline, so nothing else woke it. Test `maintenance_trace/test_repair_resumes_after_yielding_to_a_viewer_that_arrived_mid_step` fails before and passes after | laptop: the case, maintenance_trace 11/11, storage_metadata 71/71; live-a gate 755 + 20 + 21; deployed 2026-11-10, live-b 20:16Z, live-a 20:18Z |
+| live-a's control store full (below) | `storage.metadata.limit` 4G to 8G on both nodes, operator, 2026-11-08 | live; config backups `/etc/macha/macha.yaml.pre-8g-*` |
+| Repair credit-limited to a tenth of the link (below) | `maintenance.idle_bandwidth_fraction` 0.10 to 0.5 on both nodes, operator, 2026-11-08 | live; backups `.pre-fraction-*`. 3.6 to 3.9 MB/s at 13:20Z was one burst: averaged over the next 53 h live-b gained 0.8 MB/s, because of the sleep above |
 
 ## 2026-12-25 -- A film's copied AAC, and its last segment
 
@@ -121,7 +238,7 @@ build-2: 9 of 9, then the suite once, 607 + 32 + 21. arm64 deb built on build-6 
 commit (`10c3d34b`); then CI and CodeQL green on `develop` and `main`. Deployed to live-a, live-b, live-c on 2026-12-23
 (each status ok at 0.97.3); GitHub release made.
 
-After the deploy the apt repository answered 404: tomcully-com's mount namespace held the dead FUSE connection. Fixed by
+After the deploy the apt repository answered 404: the apt web server's mount namespace held the dead FUSE connection. Fixed by
 restarts and the coordinator's `PartOf=`/`After=macha.service` drop-in on all three nodes; the packaging note is on
 `feature/stack-config`. Dependency update closed by the coordinator: Macha bundles no third-party code; actions bumped
 (checkout v7, codecov v7, codeql v4) on `develop` `2c61d165`, CI 51415475168 and CodeQL 51415475096 green, no new alerts.
@@ -293,7 +410,7 @@ the fourth target to yield the core; json was begun again and ran its whole time
   rules and old tips in `build/scrub-2026-12-06/`.
 - dannan-libtorrent 2.0.11-1 (its own `TODO/COMPLETED.md`): published by the maintainer; signature and all 13
   debs' hashes checked, with Dannan 0.14.1 (arm64, amd64).
-- The git.tomcully.com mirror (2026-12-07): macha (every branch and tag) and dannan-libtorrent (created private)
+- The forge mirror (2026-12-07): macha (every branch and tag) and dannan-libtorrent (created private)
   pushed, no refusals.
 
 ## 2026-11-24 to 11-29 -- 0.96.2, the heap profile, the history purge, a playback diagnosis (`port/dannan-dagda`)

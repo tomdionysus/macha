@@ -1,7 +1,7 @@
 # Reference: live nodes, builds, standing rules
 
 Current facts, not a plan; `ACTIVE.md` holds the work. Real names and addresses are in the untracked
-`CLAUDE.local.md`. Last checked: nodes 2026-11-24 (packages 2026-12-02), builds 2026-12-07.
+`CLAUDE.local.md`. Last checked: nodes 2026-12-28, builds 2026-12-29.
 
 ## The live nodes
 
@@ -19,7 +19,9 @@ Never build on a live node.
   `diskB` at `/mnt/diskB`, `nofail`, the unit requiring the mount. Its own DNS updater (Manannan 0.4.0, one record)
   and haproxy with a Let's Encrypt certificate (certbot http-01 on 127.0.0.1:8888). Install kit in the untracked
   `build/cutover/`.
-- **All three:** Macha 0.97.2 (2026-12-07) from the maintainer's apt repository, with Dannan 0.12.4 and Dagda 0.5.0, running as
+- **node-e** (Pi, site-e): haproxy for https; applies system updates itself, as every live node does (`COMPLETED.md`,
+  2026-12-24).
+- **All four:** Macha 0.97.3 from the maintainer's apt repository, with Dannan 0.12.4 and Dagda 0.5.0 (read 2026-12-28), running as
   `macha`, FUSE mounted (`allow_other` off); tarball-install backups in `/root/pre-0.97.x/`; live-b keeps its
   `dannan-root` custody drop-in; custody sealed by systemd-creds; DATA `/mnt/diskB/data`, cores to
   `/mnt/diskB/crash`. dht replicas 2, write_copies 1, metadata_write_copies 1, extent 4M; control store 8G;
@@ -39,14 +41,14 @@ Never build on a live node.
   has the cores, with `claim-board wait`. Claim per step, only the cores used, release when it ends. No builds on
   the Mac (but the macOS package for 0.98.0).
 - build-1 `root@192.0.2.169`, build-2 `.170`, build-3 `.202` (Pi 5, 16 GB, Debian 13 arm64). build-5 (`.227`) left the
-  build cluster for good in 2026-12: its hardware is node-e. Never use `.227`.
+  build cluster for good in 2026-12: its hardware is node-e. Never use `.227`. build-6 `.247` (Pi, 8 GB, Docker).
 - build-2: prefixes in `/home/maintainer/deps/` (`prefix-dannan-0.13.0`, `prefix-dagda-0.5.1`, older), the stack
-  tree `/home/maintainer/macha-stack` (`build-stack`, against 0.13.0). The 0.98.0 branch builds ran on build-1 in
-  `/home/maintainer/macha-repin/build-0.98`.
+  tree `/home/maintainer/macha-stack` (`build-stack`, against 0.13.0). The 0.98.0 layers build against the Dannan 0.13.1
+  and Dagda 0.6.1 prefix on build-6, `/home/maintainer/macha-rootpw/prefix`.
 - **The deb:** from a tag, in a debian:trixie container, with `build/pi/macha_deb_container.sh` copied to
   `/home/maintainer/` and the tag pushed into `/home/maintainer/macha-deb` from the Mac (the Pis have no GitHub
   access); stack debs in `/home/maintainer/stackdebs`. Set up on build-2. Staged in
-  `tomcully-apt/incoming/macha/<version>/`; signing and publishing are the maintainer's.
+  the apt repository's `incoming/macha/<version>/`; signing and publishing are the maintainer's.
 - Scripts in `build/pi/`: `macha_repin_build.sh` (`J`), `macha_package.sh`, `deps_repin.sh`, `macha_sanitize.sh`,
   `macha_coverage.sh`. Tests: `build/macha-tests --jobs N` (and `-runtime`, `-torrent`), or `--serial [--verbose]
   --filter NAME`; tee results into a log on the Pi. Format with the Pi's clang-format 19 (CI's); clang-tidy 19 with
@@ -72,12 +74,12 @@ Never build on a live node.
 - **Sanitizers** for a minor release or to hunt a named bug; a patch's run on CI. **Testing**: once on a Pi.
 - **Coverage about 100%**: every change brings tests reaching its lines; measured at a branch's pre-merge gate.
 - **Report findings before fixing.** Questions go to the maintainer through the question dialog, recommendation first.
-- **Every response has a snake_case code; clients own sorting and presentation; every API change is announced to
+- **Every response has a snake_case code; the server sorts, pages and searches, and clients present (the maintainer, 2026-12-22); every API change is announced to
   Core and every client before it ships.**
 - **One definition per concept**: a type Dannan or Dagda defines is aliased, never twinned. **Agreement is Dannan's.**
 - **Builds** only on the Pis, claimed per step, nice 19. clang-tidy reports nothing.
 - **Git**: features on their own branch, squashed onto `develop`; releases merged to `main` with an annotated tag;
-  every push to origin is followed by `git push forge --all` and `--tags`; no tag, merge or PR unasked; stage named
+  push to GitHub only (the forge is decommissioned, 2026-12-28); no tag, merge or PR unasked; stage named
   paths; no attribution trailers; no em dashes; versions in full x.y.z; placeholders only for hosts, addresses and
   people in tracked files; no copyrightable material.
 - **Text tools**: code lookups through basemind or Read; scratch files and logs in `build/`, never `/tmp`.

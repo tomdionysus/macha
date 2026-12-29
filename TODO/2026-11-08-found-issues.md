@@ -5,31 +5,13 @@ work. Each item says how it was found (run, or read only), where it stands, and 
 frozen for the port, which is now live; "after the freeze" means now, under the operator's rule that a
 genuine Macha defect is fixed in Macha first and the libraries match the fix.
 
-## Fixed
-
-| Issue | Fix | State |
-|---|---|---|
-| A damaged `history.log` length word read as a torn tail, so opening a node cut every later intact frame; a length over 2 GiB sent the node to seed recovery (found by Dagda's S3 reading) | 0.93.5: a frame that does not authenticate means scanning for the next one that does (`9153011`) | develop, pushed; laptop tests only (71 of 71 `storage_metadata`); not tagged, not on the nodes |
-| A failed read in that scan, or in the main loop, also cut good frames (found by Dagda mirroring the fix) | A failed read cuts nothing; unread frames are read at the next open (`98b816d`) | as above; the scan's failure has a case, the main loop's is by reading (Dagda tested it in its copy) |
-| Repair slept for hours with work left (found 2026-11-10 from the observations: maintenance wakeups 0 for up to 31 h on both nodes, each sleep starting as a viewer arrived) | 0.93.6: a repair step that yielded looks again after an interval; the busy wake and the share's turn read the pass's stale start state, and a credit past an extent set no deadline, so nothing else woke it. Test `maintenance_trace/test_repair_resumes_after_yielding_to_a_viewer_that_arrived_mid_step` fails before and passes after | laptop: the case, maintenance_trace 11/11, storage_metadata 71/71; live-a gate 755 + 20 + 21; deployed 2026-11-10, live-b 20:16Z, live-a 20:18Z |
-| live-a's control store full (below) | `storage.metadata.limit` 4G to 8G on both nodes, operator, 2026-11-08 | live; config backups `/etc/macha/macha.yaml.pre-8g-*` |
-| Repair credit-limited to a tenth of the link (below) | `maintenance.idle_bandwidth_fraction` 0.10 to 0.5 on both nodes, operator, 2026-11-08 | live; backups `.pre-fraction-*`. 3.6 to 3.9 MB/s at 13:20Z was one burst: averaged over the next 53 h live-b gained 0.8 MB/s, because of the sleep above |
-
 ## Macha, open, after the freeze
 
 Ordered by what they cost a user.
 
-0. **Every seek fails in an AVI whose audio chunks split AC-3 frames** (run, 2026-12-06; found playing V S01E05).
-   After a container seek the first audio packet is a partial AC-3 frame; `avcodec_send_packet` returns
-   AVERROR_INVALIDDATA and `media_engine.cpp:1868` makes that fatal, so the seek's pipeline fails before its first
-   fragment and the old position keeps playing ("async update failed"). ffmpeg drops the one packet and resyncs.
-   Not the file: the 339 pieces covering S01E05, read back through the mount, match the torrent's SHA-1s
-   (info hash 542d1c22..., VirtualDubMod mux); a whole-file decode has no errors. **Released in 0.97.2** (`fix/split-ac3-seek`
-   `04d68853`, on the live nodes 2026-12-07): the packet is dropped with one WARN per stream; libav's parser already
-   runs (nothing disables it), so only the first packet after a seek is refused. The case
-   `test_a_seek_into_split_ac3_frames_still_plays` (a byte-timed AVI, 700-byte chunks, seek 60 s) failed red on the
-   old engine with the field's error and passes; suite 598/598 and runtime 32/32 on build-3. Confirm on a live
-   node by seeking in V S01E05.
+Items fixed or closed (0, 4, 5, 8, 15, 18, 23, 24, 27, and the old "Fixed" table) are in `COMPLETED.md`, 2026-12-29.
+The other numbers are kept as given.
+
 1. **Heap corruption on live-a** (run). **Likely explained, 2026-11-23, fixed in 0.95.5:** reclaiming a FUSE inode
    after a removal unlocked the inode's mutex after erasing its last owner (a write to freed memory), found by TSan
    and reproduced as the burst-rmdir crash under load; three of the four crashes below came seconds after a
@@ -70,26 +52,10 @@ Ordered by what they cost a user.
    at 94%. What filled the store was not measured; the TV import's tree and extent nodes held for CONTROL GC's
    30-day grace is the guess. Fix: a condition in Status when a store refuses puts; back off work that cannot
    complete; measure what the store holds.
-4. **Fixed in 0.95.3** (`3f28e08`: the job's end no longer resubmits every hint). **Cancelling an ingest job did not stop its worker** (run). `enqueue_catalogue_hints` (`ingest.cpp:1270`)
-   checks neither cancel nor stop; the TV job kept rewriting a 5 MB `hints.json` after `cancel` until macha was
-   restarted (2026-11-06 15:51Z). Hints not yet submitted were lost, so some imported files may not be catalogued.
-   The rewrite per submission is the import-end defect already in `BACKLOG.md`.
-5. **Claims on peers are best effort, and nothing restores a lost one** (read, Dagda's trace, citations checked).
-   **Closed in Macha by 0.95.0**: claims are Dagda's (`retain_on` and `distributed_store.cpp` are gone); whether Dagda
-   restores a lost claim is Dagda's question.
-   `MetadataManager::replication_loop` drops claims at stop (`metadata_manager.cpp:131`), on a failed call
-   (`:136`) and over the byte cap (`:101`); `retain_on` swallows failures (`distributed_store.cpp:840-843`),
-   discarded at `node_services.cpp:549`; `ClaimWalk::step` reads only claims a node already has. The data is
-   protected by the peer's own head and two 30-day gates. **Window W1**, not run: a peer's unclaimed object past
-   its grace, re-referenced by the sender with no touch, is swept before the peer learns the generation; cost one
-   replica until repair. Recommended left until after the port; the operator's call.
 6. **A corrupt `author.meta` stops every write with no recovery** (read, Dagda): it throws out of
    `reserve_mutation_dot`. Against the self-heal rule.
 7. **Replay compares exception text** (read, Dagda): `metadata.cpp:2302`, `:2627`. Against "never match English
    text". (0.93.5 removed the one in `load_history`.)
-8. **`accept_loop` spins on a persistent accept error** such as EMFILE (read): `net.cpp:4168-4176`, on its own
-   thread. **Closed by 0.94.0**: `net.cpp` is gone; the acceptor is Dannan's, whose accept-fault pause was reviewed
-   for 0.5.1.
 9. **The TV import filed real episodes under `/Movies`** (read from the job's plan): about 430 episodes probe as
    films (`Clinic MD Season 6 Episode 06`, `S01 - E15`, Star Voyage TNG); 1,286 such files are already in `/Movies`.
    Movie folder names such as `Glass Harbour ( (1982)` (`media_catalogue.cpp:587`).
@@ -148,20 +114,6 @@ Ordered by what they cost a user.
       with no notify (`data_work.hpp`, bounded by the no-progress window if non-zero); cancels into
       `retained_memory.hpp:263`; `finish_loader_admission`/`wait_for_loader_admission`, possibly dead code.
     - Clean: about 150 sites. The connectivity loop is clean. These may bear on past slow stops; not shown.
-15. **Closed in Macha by 0.95.0** (`local_store.cpp`, `storage_pool.cpp` and the old sweep are gone; the store is
-    Dagda's, which fixed the first in its own tree). **Found by Dagda in Macha's code, 2026-11-08 and 09** (Dagda's reading and tests, cited lines not re-read here;
-    the operator ruled fixed in Dagda now, in Macha after the freeze):
-    - **A pack compaction can lose an object** (Dagda pinned it with a test that failed first). A packed put's record is in the
-      active pack but not yet indexed; compaction counts it dead, can take the active pack as its victim and unlink it,
-      and the object is gone while the held ledger says held. On a remove, the same gap brings a deleted object back.
-      Macha `local_store.cpp:821-867`, `:1694`, `:1700-1714`, `:1842`. Dagda's fix: compaction waits, under the pack lock,
-      for every written record to be indexed.
-    - **`StoragePool::get` stops at the first backend's empty answer** (`storage_pool.cpp:591-610`), so a copy on a
-      second backend is not read. Open in Dagda too.
-    - **A sweep pass forgets deferrals from its earlier slices**: `gc_step` reports `deferred` for its own slice only
-      (`storage_pool.cpp:1030-1083`), and the loop reads it from the slice that completes the pass
-      (`maintenance.cpp:1079-1087`), so the pass ends "complete; waiting for an event" with immature garbage still on
-      disk until the next event. Garbage is late, never wrongly deleted.
 16. **`namespace_service/test_a_stale_tombstone_in_a_batch_is_erased_once` ran past its 30 s wait once**, in a full
     laptop run of the port branch at load 5 (2026-11-11, `build-port`); alone it passed in 7.3 s, and it passed in two
     earlier full runs of the same code and in live-a's 0.93.6 gate. A laptop under load gives no timing verdict;
@@ -169,11 +121,6 @@ Ordered by what they cost a user.
 17. **Seen, not looked into:** `ls /mnt/machamedia` timed out twice shortly after a restart, then answered in ms;
     remux `playback_pipeline_start_failed` ("timed out waiting for first fragmented-MP4 segment") 3 of 13 attempts
     on live-b, 1 of 13 on live-a, during the baselines.
-
-18. **The async playback start leaks its candidate session** (run: the CI gate's ASan stage, 2026-11-12). A
-    `shared_ptr` cycle between the start and its candidate, `playback.cpp` `create`, since `63642c8` (2026-09-28):
-    one session and all it holds per async transcode start. **Fixed in 0.94.1**
-    (`archive/2026-11-12-playback-start-leak.md`).
 
 19. **A SIGHUP reload leaves maintenance keys unchanged, silently** (run, 2026-11-22): `NodeRuntime::reconfigure_local`
     copies storage backends, cache, hydration and read-ahead only, and the reload's INFO line lists what it reloaded
@@ -190,9 +137,7 @@ Ordered by what they cost a user.
     torrent coordinator intent defects. Still open:
     - `provider_errors` maps provider names to English messages with no snake_case code.
     - Numeric character references (`&#39;`, `&#x27;`) in indexer answers are not decoded.
-    - The catalogue's media routes answer errors as `{"error": code, "message", "reason"}`, not the common
-      `{"status": code, "error": {code, message, reason}}`; the maintainer ruled (2026-11-23) they move to the
-      common envelope, announced to the clients first (`CLIENT-CONTRACTS.md`).
+    - The catalogue's two error shapes: `BACKLOG.md`, "Catalogue routes answer errors in two shapes".
     - `docs/catalogue.md` says `422 keyframes_failed` carries a profile failure's axes; the code sends only
       `reason`. `docs/operations.md` gives the connectivity check one line: its answer and codes
       (`node_not_found`, `bad_node_id`) are undocumented.
@@ -204,29 +149,8 @@ Ordered by what they cost a user.
     serves its extents and is a repair source (live-c filled over its outbound sessions before it was reachable).
     Proposed: `auto` stores when there are storage backends; `false` stays the explicit edge role; the validator's
     "reachable from inbound-capable peers only" warning reworded. **The maintainer, 2026-11-24: revisit later.**
-23. **The FUSE frontend holds every file's extent list twice, for the life of the process** (run: heaptrack on live-c,
-    2026-11-25, 181 MB of a 793 MB peak; output on build-3, `/home/maintainer/heap/peaks.txt`). At mount, every
-    namespace entry becomes an inode whose `base` and `visible` are full `FsEntry` copies, extents included
-    (`fuse_frontend.cpp:4769-4787`); about 1.6 million extents, twice. **The maintainer: load a file's extents on open
-    and drop them at the last close**; after the match fixes. **Fixed on `feature/fuse-extents-on-open`
-    (2026-11-29, local):** an idle inode keeps attributes and a fingerprint of its extents; `visible` never carries
-    extents; open, read and the journal descriptor load or fetch the list from the namespace view; it is dropped
-    when the inode goes idle (closed, nothing dirty, publishing or unconfirmed). A base only the journal holds is
-    never dropped. `extent_lists_loaded` / `extent_lists_released` in Status. Suites 585 / 28 / 21; the heap
-    saving is to be measured on the first node that runs it. The profile's other large users went to their
-    sessions with the mechanism: Dagda (`LocalStore::list()` from the availability survey, 184 MB; repair's
-    concatenated lack lists, about 120 MB) and Dannan (the assembler joining very large messages, 103 MB).
-24. **Copied video on a transcode session drifts from its playlist without bound** (run: a viewer's stutters and
-    slips on live-b, 2026-11-28; reproduced there 2026-11-29). With audio transcoded and video copied the session's
-    mode is `transcode`, and `reseek_hls_vod` (`media_engine_common.cpp:59`) gives every seek and every later
-    session for the same media the encoder's fixed 4 s grid, while `FragmentCuts` cuts the copied video on the
-    source's keyframes. Once a GOP longer than 4 s puts the cut time behind, every keyframe is a cut: the media was
-    340 s ahead of the playlist by fragment 190, and the playlist promises fragments never produced. Delivery was not
-    involved (segments answered in 0 to 2 ms, the fetch cadence exact). The same path opens a generation mid-GOP.
-    And on every path, remux included, each fragment after the first opened with the previous GOP's last packet,
-    left in the muxer's interleaving queue at the cut. The fix: `2026-11-29-copied-video-plan-fix-plan.md`.
-
-25. **A node that is still starting is reported as too old for a pinned ingest job.**
+25. **A node that is still starting is reported as too old for a pinned ingest job.** Its mend (`node_starting`) is only on
+    `feature/stack-0.14`, not on `feature/stack-config` (`2026-12-11-stack-0.14-plan.md`).
     `rpc_cluster/test_ingest_job_pinned_to_a_node_runs_there` failed on 2026-11-29 (build-2, full suite) and on 2026-12-11
     (build-3, the hosted CI's ASan and UBSan build at `1ec7d6c5`, 09:10Z). The second run printed the answer:
     `409 placement_failed`, `node_not_ingest_capable`, "runs a version that cannot take a pinned ingest job", before
@@ -249,15 +173,6 @@ Ordered by what they cost a user.
     read, unverified: `namespace_batch_compatible_legacy` and a data-record decode without checksums are dead legacy
     paths; `wait_for_idle` polls every 10 ms and the stale-mount re-probe every 25 ms. Not fixed: whether to fix in
     Macha or leave to Ath's rewrite is the maintainer's word.
-27. **A satisfiable multi-range request gets 416** (read, 2026-12-06, raised by Dannan): `parse_range` returns no
-    range for any comma (`src/http/http.cpp:41`) and `ranged_response` answers that with 416 (`:78-81`). RFC 9110
-    allows 200 with the whole representation, or the satisfiable ranges, and keeps 416 for a range set with nothing
-    satisfiable. The same path answers 416 to a Range in another unit or with bad syntax, where RFC 9110 has the
-    header ignored (200). Proposed fix: ignore a multi-range or unparsable header (200, whole body); keep 416 for a
-    valid single range past the end. **Released in 0.97.2** (`fix/http-multirange` `5e493f24`, on the live nodes
-    2026-12-07; the maintainer: "Serve the ranges"): several ranges are `206 multipart/byteranges` (ascending, merged, at most 64);
-    an unreadable header is ignored (200); 416 only when nothing is satisfiable. `tests/test_http_ranges.cpp`'s
-    response cases failed red on `main` and pass; suite 605/605, runtime 31/31.
 28. **Crossed directory moves across a split duplicate both directories** (read, 2026-12-07, from Ath's review of
     its merged engine; not run): side A moves `x` under `y`, side B moves `y` under `x`. The path-keyed merge
     (`merge_metadata_heads_over`, `src/metadata/metadata_merge.cpp`) counts each old top path as removed, keeps
@@ -273,13 +188,14 @@ Ordered by what they cost a user.
     acknowledged write; The maintainer (2026-12-07): fix `fsync` for
     creates and renames on `fix/fsync-metadata`; the acknowledgement batching stays. Fixed there (`775cf661`):
     `fsync` on any handle and `fsyncdir` wait for namespace publication and fail with a terminal block's error.
-30. **A failed writer leaves puts running** (run, 2026-12-11; the mend goes into 0.98.0): `~WriteHandle` drained its
+30. **A failed writer leaves puts running** (run, 2026-12-11; the mend was ruled into 0.98.0 but is only on `feature/stack-0.14`,
+    `719f2595`, not on `feature/stack-config`: `2026-12-11-stack-0.14-plan.md`): `~WriteHandle` drained its
     background puts through a loop that stops at the first failure, so the puts behind it outlived the handle and could
     write into a store that was stopping (segfault, 1 in 13 runs of `test_publication_writer_failure_stays_invisible`
     alone). The destructor now cancels its own puts and waits for every one that runs. Reached in the product by a FUSE
     publication that fails, then is dropped or replayed.
 31. **A second head at the same generation does not outdate the collector's inventory** (read, 2026-12-11; nothing run, not
-    seen on a node). Dagda 0.8.5 asks an owner that `generation()` and `known_generation()` of its `ReachabilityProvider` move
+    seen on a node; the mend is only on `feature/stack-0.14`, not on `feature/stack-config`: `2026-12-11-stack-0.14-plan.md`). Dagda 0.8.5 asks an owner that `generation()` and `known_generation()` of its `ReachabilityProvider` move
     whenever the set of accepted heads does, "a second head at the same generation included", and asks the second before each
     delete. Macha's (`macha_reachability.cpp` 107-113) answer the served head's generation and the replica's, so a sibling
     moves neither; `FileSystem::maintenance_objects_cached` keeps its index by generation alone too. Two ways in: a sibling

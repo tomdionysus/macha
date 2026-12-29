@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-26, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-29, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -11,69 +11,73 @@ commits; the maintainer's backups hold the maps.
 Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
-**Done, 2026-12-28: one read-only check of the live nodes** (the maintainer, relayed by LDC: "Macha checks live, read only"; the stand-down holds for all else).
-Released Dagda drops a CONTROL object it cannot fetch from a claim and still answers "held here". For each live node: the Dagda version running; whether
-any current head or generation names a CONTROL object that no live node holds (DATA too if cheap); any member that could not be asked, never counted as
-loss. Report to LDC, then stand down. No write, restart, repair, sweep or install on any node; if the check needs one, stop and tell LDC.
-- Found so far: all four nodes (live-a, live-b, live-c, node-e) answer, run macha 0.97.3, and have libdagda 0.5.0 and libdannan 0.12.4 mapped in the process.
-- **Never give `macha-metadata-dump` `--objects` with a live node's store** (found by reading, 2026-12-28; not run): it opens a Dagda `LocalStore`,
-  with no lock, whose start-up removes `.tmp` files and truncates an incomplete pack tail, which on a running node may be a write in progress.
-  Rule (LDC, 2026-12-28): only on a stopped node or a copy. No such run is known since 2026-11-22 (transcripts); before that only notes remain.
-- **On resume:** the tool takes Dagda's state and control locks as `dagda-restamp` does and refuses a running node, red test first; the warning
-  goes into `docs/operations.md` and `docs/metadata.md`, which call the tool read-only.
-- Live Dagda 0.5.0 also has the CONTROL fault (Dagda, by reading, 2026-12-28).
-- Way instead: `build/scratch/ctl_check.py` (untracked), sent over ssh on stdin so no file is written on the node, opening files read-only. It lists
-  the ids each node's CONTROL store holds (loose names, pack headers), and walks the current head from `checkpoint.meta` (the journal is empty):
-  tree nodes, catalogue manifest and shards, tombstone batches. Compare the four listings here. State on every node: `/var/lib/macha`; CONTROL
-  `/var/lib/macha/metadata-objects`; DATA `/mnt/diskB/data`, `replicas: 2`.
-- All four accept one and the same head, generation 205983.
-- **Result, 2026-12-28: nothing missing.** All four nodes answered (Macha 0.97.3, Dagda 0.5.0, Dannan 0.12.4). The head names 17,930 CONTROL objects
-  (509 namespace nodes, 17,355 extent nodes, 1 catalogue manifest, 64 shards, 1 tombstone batch; no conflicts); each node holds every one in its own
-  store, and each was opened and its hash checked. No damaged pack region on any node. The head had not moved by the end of the walk.
-- Not checked: DATA (1,655,112 objects named; listing the disks is not cheap), and older generations still in the history logs.
-- The task is done; the stand-down holds again.
-- Later, not now: Macha's change for Dagda 0.9.0's CONTROL evidence is described in Dagda's repository, `TODO/2026-12-28-macha-control-evidence.md` on
-  `feature/upgrade-check` (keep the whole evidence in `retain_metadata_publication`; refuse a commit whose own new object is unheld; publish with a
-  WARN when only objects a parent already named are).
+**In progress, 2026-12-29 (the maintainer, through LDC: "Resume, fixes first"; the Opus 5.6 audit is accepted):**
+- Done, each reported to LDC with before and after:
+  - haproxy.cfg line 9 comment on live-c and node-e (reloaded);
+  - deleted live-a's 11-05 state copy and the `*.pre-migration.*` files on live-a and live-b;
+  - every `/root/pre-*` kit made root-only, 700/600, on live-a, live-b and live-c.
+- Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
+- Now: branch `fix/metadata-dump-locks`, worktree `../macha-dump-locks`, from cc5707b5.
+  - `tests/test_metadata_dump_tool.cpp`, wired in CMake (`MACHA_METADATA_DUMP`): a running BareNode, a planted `packs/*.tmp` that must survive, and `--merge-deltas --objects` (without `--merge-deltas` or a heads file the tool never opens the store).
+  - The fix: with `--objects`, `tools/metadata_history_dump.cpp` takes `dagda::store::StorageLock` on the state and on the control path before any open, and refuses with exit 2 and "in use". Docs and CHANGELOG say so.
+  - 2026-12-29 on build-6, Dagda 0.6.1 prefix: red without the fix (exit 0, the planted `.tmp` deleted), green with it.
+  - Full suite on build-6: 731 of 731 pass. Committed `2e214c4c` and pushed; sent to LDC for review.
+  - Then: the backup step under the same locks, and a restore drill on a build Pi copy. Nothing live without the maintainer.
+- Dagda 0.6.1's source, for reading only: `build/scratch/dagda-0.6.1`. The node locks state, control and backends there (`dagda/node.cpp:233`).
 
-**STOOD DOWN, 2026-12-26 19:40Z** (the maintainer, relayed by LDC: "Everyone is to finish up their current task and stand down, except: Dannan,
-Dagda, TirML and Forestquest"). Macha starts no run, branch, code or design question until the maintainer or LDC says work starts again. The queued run was
-cancelled; Macha holds no claim, no wait and no process on a build machine. To resume:
-1. Leave as they are: this tree's uncommitted code (the first layer staged), `../macha-cluster` with its staged index, `refs/scratch/hold`,
-   `refs/scratch/standing` and every `build/scratch/*-tree`. None of that code is built and green, so none of it is committed; it is on this Mac only.
-2. Read the queue. When no priority session waits, start `bash build/scratch/keep-go.sh` in the background (it waits in line and checks again
-   when its cores come), then act on `keep-run.log` as point 1 below says.
-3. Then, one after another, each only when the one before is green and committed: `playback-go.sh`, `places-go.sh`, `channels-go.sh`,
-   `recording-go.sh`, `shares-go.sh`.
+**Standing rule (LDC, 2026-12-28): never give `macha-metadata-dump` `--objects` with a live node's store.** It opens a Dagda
+`LocalStore` with no lock, whose start-up removes `.tmp` files and truncates an incomplete pack tail, which on a running node
+may be a write in progress. Only on a stopped node or a copy. The read-only checks of 2026-12-28 and 29 are in `COMPLETED.md`.
 
-**The forge is decommissioned and gone** (LDC, 2026-12-28): push to GitHub only; every "both servers" and "forge" below is history. GitHub held every
-branch and tag on 2026-12-26. The maintainer had the redundant branches removed that day: `feature/book-converter`
-(`910e21ba`, its one unmerged commit puts book conversion behind an interface) and `feature/catalogue-envelope` (`a2a6cb10`, its work is in 0.97.0). Both are in
-`build/2026-12-26-removed-branches.bundle`, on this Mac only. The four other older branches were scanned whole, nothing new private found, and pushed.
-
-**Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
-missing from its first draft were UPnP replies (udp source port 1900 to random ports), IGMP and DHCP; 7437
-open to any address; 7438 (plain HTTP behind the proxy) from the local subnet only, as a television uses it there; no router forwards it.
-The phone client makes a typed bare name `http://name:7438`; https for DNS names is ruled (below). A new listening port in Macha is named to LDC before it is deployed.
-
-**First: finish and release 0.98.0** (the maintainer, relayed by LDC, 2026-12-26: "0.98.0 first"). It carries the live crash fix. The
-cluster-model work goes in the next minor, on its own branch. The tag waits for the maintainer's fresh yes: send LDC the gate counts and the diff when
-ready. Merges to `develop`, tags and releases need that yes; feature branches are committed and pushed freely, to both servers.
-In order:
-1. **The set-aside head and the small rule.** Both are in 0.98.0. Written in `../macha-cluster` (branch `feature/cluster-model`, from
-   `b68c80ae`); its run gave its cores up to the scheduler twice on 2026-12-26 (17:46Z, and 18:48Z after 20 minutes of compiling) with no step finished, and its wait was cancelled at the stand-down (the maintainer, relayed by LDC, 2026-12-26: "Start only when clear": a run starts only when no priority session waits for that machine, and still
-   yields when asked. `build/scratch/clear.sh` checks it at the top of each of the six run scripts; a run that exits 75 was refused by it and is queued again): step 1 (a head set aside is never dropped by age) is the staged index; step 1 and
-   the small rule together are `refs/scratch/hold`. One run proves both, red then green (`build/scratch/keep-go.sh`; log
-   `keep-run.log`, which prints `step 1 bad=` and `all bad=`, then
-   `window bad=`, `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=` and `api bad=` for the live work below). When green: commit the index, then `git read-tree refs/scratch/hold`
-   and commit that, bring both commits to `feature/stack-config`, push to both servers, tell LDC. The worktree's files hold more
-   than this (next point), so never commit them as the small rule. If the run asks for a mend, make the ref again.
-2. The live inputs, then the rest, as listed below.
+**Then: finish and release 0.98.0** (the maintainer, relayed by LDC, 2026-12-26: "0.98.0 first"). It carries the live crash
+fix: a JSON text nested more than 64 deep is refused (`8d775f06`). It is built on Dannan 0.13.1 and Dagda 0.6.1. Its layers
+are written and unbuilt, frozen in `build/scratch/*-tree` (this Mac only); each run script proves its layer red then green, and
+a layer is committed from its frozen tree only when green, one after another ("0.98.0: the layers", below). A run starts
+only when no priority session waits for that machine, and still yields when asked (the maintainer, relayed by LDC,
+2026-12-26: "Start only when clear"; `build/scratch/clear.sh` checks it at the top of each run script; a run that exits 75
+was refused by it and is queued again). In order:
+1. `bash build/scratch/keep-go.sh` in the background (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
+   `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=`, `api bad=`). Step 1 (a head set aside is never dropped by age) is
+   the staged index of `../macha-cluster` (branch `feature/cluster-model`, from `b68c80ae`); step 1 and the small rule
+   together are `refs/scratch/hold`. When green: commit the index, then `git read-tree refs/scratch/hold` and commit that,
+   bring both commits to `feature/stack-config`, push to GitHub, tell LDC. The worktree's files hold more than this (the
+   standing port), so never commit them as the small rule. If the run asks for a mend, make the ref again. Then the live
+   layers' commits from their trees, in the log's order.
+2. `playback-go.sh` (the two playback faults), then `places-go.sh`, `channels-go.sh`, `recording-go.sh` (then the
+   recording's adapter and wiring), `shares-go.sh`: each only when the one before is green and committed, as they share one
+   directory on a Pi.
+3. The release steps: the full matrix once (a minor); `LLMS.yaml` brought up to date; the notice to Core and every client;
+   send LDC the gate counts and the diff. The tag, the merges to `develop` and `main` and the release need the
+   maintainer's fresh yes; a deploy is a yes of its own. Push to GitHub only. Feature branches are committed and pushed
+   freely.
+4. After the release: GitHub CI and CodeQL read when they end (CodeQL #2 closes when the mend reaches `develop`); tell the
+   phone client (session "Macha Phone Client") as each node reaches 0.98.0; tell Core when a node runs it, to run its
+   contract cases.
 
 **Releases:** the 4f line replaces Dannan 0.16.0 and Dagda 0.9.0 (relayed by LDC, 2026-12-26 16:00Z). Read every "0.16.0" and "0.9.0" below as that line.
 
 **Next minor: conforming to the cluster model, drafts 4f and 4g** (4g answered up to entry 134 on 2026-12-26: no objection; Macha's conditions on 110, 124 and 128 are taken as entries 126, 128 and 132. Dannan's hold stands: build no engine change over several keys or sets) (`TODO/2026-12-26-cluster-model.md`). Step 2, the standing port, is written and
 parked, unbuilt, in `../macha-cluster` and as `refs/scratch/standing` (local, never pushed).
+
+**Open questions for the maintainer:**
+- The 2026-12-11 plan for 0.98.0 on `feature/stack-0.14` is held in `2026-12-11-stack-0.14-plan.md`: none of its mends is
+  on `feature/stack-config`. Among them, ruled or relayed into 0.98.0 at the time: the starting node (found-issue 25, "goes
+  into 0.98.0", the maintainer, 2026-12-11, relayed), the author-change fix, the writer (30) and the sibling head (31). Port
+  them into 0.98.0, take them with the next minor, or drop them?
+- Which release takes the node-equality gaps (Owed, below).
+- Whose `gfx/macha_logo.png` is (the coordinator asks).
+
+**Who waits on what:**
+- LDC: the review of the dump tool's lock fix; the backup plan's draft; the live nodes' firewall, which LDC applies.
+- The maintainer: a fresh yes for 0.98.0's tag, merges and release, and for each deploy; the open questions above; which
+  device on site-a's LAN retries with TLS 1.2 and older (the maintainer will find it).
+- Dagda: repair's rising share and the backlog figure for operators (its 0.9.0), slice 2 of the background shares.
+- Taliesin: the artwork resizer; its session waits for the maintainer to open it.
+- Core: carries the live contract to web and Android TV when their sessions start.
+- Dannan: its hold on the cluster model stands (no engine change over several keys or sets). The rest, from before 0.98.0
+  was redefined, is under "After 0.98.0", "Waiting on the stack".
+
+## 0.98.0: the layers
 
 **The live-input plugins** (`TODO/2026-12-23-live-input-plugins.md`), then the rest of 0.98.0. The catalogue lists
 are finished and in `COMPLETED.md`. Next, in order:
@@ -196,11 +200,20 @@ contract cases when a node runs 0.98.0: tell it then.
 - Remove `/home/maintainer/macha-rootpw` from every build node once the live plugins no longer build in it.
 - The web and Android TV clients take the catalogue contract through Core, and no session of theirs is known (Core,
   2026-12-24): they do not compile against Core's develop until they take its title-articles change. `LLMS.yaml` at the release.
-- With the next change on live-c, then on node-e, one node at a time: line 9 of `haproxy.cfg`, a comment, shows
-  `X25519MLKEM768:X25519`; make it `X25519MLKEM768/X25519`. No reload for it alone. The maintainer's yes came through the
-  coordinator (2026-12-24), so name it when asking for that change; tell the coordinator when both are done.
 - The MCAT0023 reader goes once every shard has been rewritten. A rescan that gives a file a new item id dates it as newly
   added.
+
+**Live nodes' firewall** (LDC applies it; the maintainer chose "Default-deny, per node", relayed 2026-12-25). Macha's answer is given:
+missing from its first draft were UPnP replies (udp source port 1900 to random ports), IGMP and DHCP; 7437
+open to any address; 7438 (plain HTTP behind the proxy) from the local subnet only, as a television uses it there; no router forwards it.
+The phone client makes a typed bare name `http://name:7438`; https for DNS names is ruled (below). A new listening port in Macha is named to LDC before it is deployed.
+
+**The forge is decommissioned and gone** (LDC, 2026-12-28): push to GitHub only; every "both servers" and "forge" in `TODO/` is
+history. GitHub held every branch and tag on 2026-12-26. The maintainer had the redundant branches removed that day: `feature/book-converter`
+(`910e21ba`, its one unmerged commit puts book conversion behind an interface) and `feature/catalogue-envelope` (`a2a6cb10`, its work is in 0.97.0). Both are in
+`build/2026-12-26-removed-branches.bundle`, on this Mac only. The four other older branches were scanned whole, nothing new private found, and pushed.
+
+## After 0.98.0
 
 **Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
 Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
@@ -227,9 +240,10 @@ and a node whose inbound probe flips to false loses the role and drains its back
 keeps it, with the warning "reachable from inbound-capable peers only". Found on node-e (site-e): no extents until its inbound
 flipped true at 18:28Z. To do: automatic mode follows configured storage alone; an outbound-only owner is filled and read over
 the lanes it opens (dial_request), and placement keeps at least one inbound-capable copy so two outbound-only nodes are never the
-only holders; forced tests for the outbound-only owner and for the inbound flip not draining. Behind the stop and 0.98.0.
+only holders; forced tests for the outbound-only owner and for the inbound flip not draining. After 0.98.0. It takes up
+found-issue 22.
 
-**Found on node-e, 2026-12-19, at one restart (the maintainer agreed they join the TODO).** Behind the stop and 0.98.0:
+**Found on node-e, 2026-12-19, at one restart (the maintainer agreed they join the TODO).** After 0.98.0:
 (The restart of 2026-12-23 for 0.97.3 showed none of these: a two-second stop, mounted within seven seconds.)
 - **A stop that never ends.** `systemctl restart macha` at 18:47Z: SIGTERM ran past the unit's stop timeout and systemd killed
   the process. Find what the stop waits on (a FUSE or peer call with no bound?); a stop finishes within its budget.
@@ -245,203 +259,18 @@ whole time on a mutex in `FileSystem::find_media`, very likely held by that walk
 (and artwork requests, 40 to 120 s each) stopped with it: no lock may be held across a peer call. Against "local always fast":
   mount at once and fill behind, and the torrent engine starts without the namespace.
 
-**In hand (2026-12-11 15:15Z).** The three mends are committed at `719f2595` (with `c9bdb29c` the workflows' pins and `9482dcee`
-the upgrade and refused-store tests), pushed to GitHub, reported to the coordinator. What they are and what proved them:
-`COMPLETED.md`, "0.98.0's last mends".
-- **First, the small rule (the coordinator, 2026-12-11; the last source change of 0.98.0).** While an accepted head is set aside or
-  cannot be read, no DATA or CONTROL is deleted and no claim is released (found-issues 31, case 1). Its terms:
-  - one place decides; the sweep and the release both ask it at the moment they act, not only when the pass starts;
-  - it holds from the first pass after a restart, before the heads are read: "not known yet" counts as "stands";
-  - no time limit; a WARN when it begins and when it ends, with the head's hash and the reason, not once a pass; the state in
-    Status if that needs no stored format;
-  - forced tests, red first, once each: one per kind of head (the claim stays and the object stays), and one that collection goes
-    on once the head is usable or dropped. No stored format changes.
-  An earlier version, in `../macha-stack`, kept a flag; its tests failed in their set-up, and it is superseded by the one written in
-  `../macha-cluster` ("Resume here", point 1; how it works: `2026-12-26-cluster-model.md`, step 1). Found by reading: the
-  CONTROL sweep asks the flag before every removal; the DATA sweep asks it before every delete only from Dagda 0.8.5 on (in 0.8.2
-  once, as a sweep starts). `gate.sh`'s TSan step has `-fsigned-char`.
-  Macha never calls Dagda's direct removal (`Objects::remove`), so nothing goes round the collector; the sentence in
-  `configuration.md` and `config.hpp` that said a file's delete removes copies at once was wrong and is corrected. A held pass does
-  not spin the maintenance loop: a shut gate sets no deadline. Repair's removal of surplus copies leaves the wanted number of copies.
-- **Then, on that source, once each:** release build and the ordinary suite; ASan with UBSan; lint; tidy; TSan with `-fsigned-char`
-  (`gate.sh`'s `tsan` step needs the flag; a failure is read for which of the two it is). One claim per step. The ASan run on
-  `719f2595` was stopped while it built its dependencies, on the coordinator's word: no result. Ship a new `macha.bundle` first.
-  Then delete `test/author-rotation` and `fix/author-change` on both servers (the forge once its hold ends) and the author worktree.
-- **Pushes to the forge are held** (the coordinator, 2026-12-11, from 13:18Z, until it says so): push to GitHub only, then
-  bring the forge level. It stands at `224b642c` (this branch) and `89d7203e` (`feature/stack-0.14`).
-- **At the repin to Dagda 0.8.5:** put `test_a_head_accepted_during_a_sweep_keeps_what_it_names` (local,
-  `build/gate-098/mid-sweep-case.cpp`) into `tests/test_maintenance_trace.cpp`, before "A viewer arriving while a repair step
-  runs". Red on 0.8.2 as expected (build-5, once), since 0.8.2 does not ask again between deletes; it is not passed yet.
-- **Text for 0.98.0: written** beside the rule (four known limits in `CHANGELOG.md`, the rule in `docs/operations.md`, `metadata.md`,
-  `storage.md`, `garbage_grace_ms` in `configuration.md`, `node_starting` in `api.md`, `LLMS.yaml`). The writer test's comment names its rule.
-- **A condition of the live install** (coordinator, 2026-12-11; case 3): before each stop the node's accepted head and clock are
-  written down, and the head in use afterwards must cover them before any write; if the head is unreadable, the node stays
-  stopped and nothing is written. Written into `docs/packaging.md`, "Upgrading a node", steps 3 and 4: `macha-metadata-dump`
-  on the stopped node, before `apt install` (the package starts an enabled service by itself), must give one head that
-  reads back, no older than the `generation` the running node showed. The head's hash covers the clock. After the start only
-  `generation` can be read, and no setting keeps writes out. **The commands have not been run yet.** `tools/upgrade-test.py`
-  (written with the small rule, uncommitted) runs them at every change of release, and once on 0.97.2 and once on 0.98.0 on
-  copies of the records whose newest one is overwritten or cut at its end: the check must refuse both.
-- **`node_starting` in the clients**: reported to the coordinator on 2026-12-11 (safe for one retry, header already exposed). Macha looks
-  after none of the clients, so it has no client plan to write it into; the coordinator takes the five to Tom. Not a condition.
-
-0. **Now: the 0.98.0 gate**, on Dannan 0.14.1 / Dagda 0.8.2 (resumed 2026-12-10, the maintainer via the coordinator).
-   Branch `feature/stack-0.14` from `develop` (worktree `../macha-stack`), pushed. Release build and
-   suite green against the installed debs: 605 + 32 + 21. Steps run one claim each, `-j2`, nice 19, with
-   `build/gate-098/gate.sh`, copied with the sources to `/home/maintainer/gate-098` on build-1 and build-2 (logs
-   in `logs/` there). On build-3, whose own Dagda is older,
-   only steps that run in a container (package, the upgrade test). In order:
-   1. Done (COMPLETED.md): coverage at `42364814` (85.6% of lines), TSan at `e1790057`, lint, tidy, fuzz and ASan+UBSan at
-      `6c29da6c`, the last one's finding fixed in the build at `56c36dfc`. After `6c29da6c`
-      only the sanitizer build option, the lintian override, documents, `LLMS.yaml`, the two container tests and the two
-      lint scripts changed, no source file (branch at `feature/stack-0.14`'s head).
-   2. **Package, and what is next.** `watch.sh <address> <host>
-      <step> <log> [claim]` ends when a `gate.sh` step ends or its claim is gone; it does not know the upgrade test.
-      The package step passed at `afe8a930` in a clean `debian:trixie` container (COMPLETED.md); the deb is in
-      `build/gate-098/debs` here. It is built again on 0.8.5, from nothing (`CCACHE=off`), and that one is tested and
-      staged. `gate.sh package` takes the stack's packages from `$G/stackdebs` when debs are there and apt otherwise, at
-      the versions installed on that Pi; where those are older name them: `STACK="libdannan-dev=0.14.1
-      libdagda-dev=0.8.2"`. On a new Pi copy `gate.sh` and `macha.bundle` there first.
-      **Watch it with `package-watch.sh <address> <host>` and the upgrade test with `upgrade-watch.sh`**, in the
-      background: the scheduler gives two minutes' notice to yield to a priority session, and these stop the job and
-      release the claim by themselves. `refusal-watch.sh` is the same for the refused-store test.
-   3. **GitHub CI repaired** (the maintainer, 2026-12-10: "you need to fix Github CI so it works properly"; order:
-      `build/github-ci-order.md` in the coordinator's tree). Causes of the 2026-12-06 failures, from the logs: a
-      clang-format violation in `media_engine.cpp` (`main` `30cfa293` and develop), then a clang-tidy finding in
-      `http.cpp` (develop). Both were fixed on develop, whose latest run passed; `main` gets the fix with 0.98.0.
-      Both workflows are restored on `feature/stack-0.14`, arm64 runner, packages from apt, `develop` and
-      `main` only; CodeQL supports Linux arm64 since 2.27.0. **Left:** run both jobs' own commands in a
-      debian:trixie container on a claimed Pi (Docker is on all four) before develop is pushed, and the `deb`
-      workflow's steps too, which nothing has run: `hosted/run.sh ci|codeql|deb` in the gate directory on build-1
-      and build-2, made from the workflow files by `build/gate-098/hosted/make.rb` (`deb` on the 0.97.2 tag;
-      make them again if a workflow changes; CodeQL's own analysis cannot run there); then watch the first run on each branch
-      and report both to the coordinator. `ci/stack-packages` is superseded. **State
-      2026-12-11 08:25Z, all at `1ec7d6c5`:** passed are install, checkout, format, SPDX, release build and tests (605 +
-      32 + 21), clang-tidy, coverage, and CodeQL's build; the counts are in COMPLETED.md. **`ci-asan` ended 09:14Z with one
-      case of 605 failed** (32 and 21 passed, no sanitizer report): a defect of Macha's since 0.91.1, found-issues 25,
-      not caused by the repin or the workflow. Its fix goes into 0.98.0 (Open items); after it, only this
-      configuration is run again. `deb` passed at 09:49Z. Nothing of the
-      rehearsal is running. Logs `logs/hosted-<name>.log`. To run one again:
-      `hosted/run.sh <name>` on the Pi, then `hosted-watch2.sh <ip> <host> <name> "<text of the claim's job>" [claim]`.
-      When `ci-asan` is settled, the rehearsal is done; only CodeQL's analysis is first tried on GitHub.
-   4. `LLMS.yaml` was compared whole with the tree for 0.98.0 (`project.checked_against`) and has the coordinator's
-      corrections of 2026-12-10 (`8dfd77f9`), who clears it without another reading; it passes the format's checker
-      (`build/llms-venv`, `checker/check.py` in the format's repository). At the tag: compare only what changed since, and
-      look again for the linked projects' own files (none published on 2026-12-10), for `manifest` and Dannan's interface
-      name in `provided_by`. **amd64** is not claimed: `architectures`, the environment and the package route gain it when
-      an amd64 package of 0.98.0 has been built and passes. The tag does not wait for it (the coordinator, 2026-12-10).
-      `main` has held the 0.97.2 version of the file since 2026-12-11 (`55f3f673`, one commit, `[skip ci]` because
-      main's CI still fails on its old formatting), merged into the release branch, which keeps the 0.98.0 text.
-   5. **The history rewrite** (the maintainer, relayed: "Rewrite all three"), after the gate, before the tag: live host
-      names, public addresses, build node names and the names of repositories that are not public, out of `TODO/`
-      files and messages. **Prepared and tried on a throwaway copy; nothing real is rewritten.** In `build/rewrite/`
-      (local): `clone-2` (bare, branches and tags only; made again from the final tips first), `key.tsv` (the rules),
-      `rewrite.py <copy>`, `verify.py <clone> <copy>`. Trial repeated 2026-12-10 with
-      the final rules, after the branch clean-up: 1289 commits, 1143 changed, 0 failures: trees equal
-      outside `TODO/`, identities, dates, parents and `TODO/` file lists equal, every ref on its matching commit, no
-      rule's text left. 125 tags move, 0.24.0 to 0.97.2; with the host and address rules alone it was 60, from
-      0.47.0 (the private project names and the laptop's host name entered earlier). Release pages on moved tags:
-      0.71.0, 0.97.0, 0.97.1, 0.97.2. All 13 branches on the forge move, 7 of
-      them on origin; 183 tags on each, no pull request refs. Left as they are, to be told
-      to the maintainer: author e-mail addresses; six old README versions linking a repository that is not public;
-      an old id in past versions of `docs/ath-map.md`. In new plan text use `key.tsv`'s neutral names.
-      **Approved by the maintainer here, 2026-12-10, once the gate passes: the full rewrite, 125 tags, force pushed
-      to GitHub and the forge.** Nothing more to ask, unless the final trial's refs differ from the ones above. Order:
-      fresh `clone-2` from the final tips, trial, verify, a local bundle of the old history (never pushed), both
-      workflows switched off (`gh workflow disable`), the push, every ref compared on both servers, workflows on
-      again, then the four release pages checked on their moved tags.
-   6. `LLMS.yaml` as in 4, committed; the release report says so. Then, with item 8 passed, tag 0.98.0, push to origin and the forge, the release page (notes only), stage the arm64 debs and send the
-      coordinator their sha256s.
-   7. **Deployment is held: Dagda's collector fault** (the coordinator, 2026-12-11; order:
-      `build/dagda-collector-order.md` in its tree). Dagda 0.8.1 and later can release another space's claims where a
-      register space shares its author, on a store 0.5.0 wrote; the fix is Dagda 0.8.5. Answered from the code, the
-      records and the files of live-b and live-c, not by a test: Macha is not exposed. It opens Dagda with `heads = false`,
-      so no register or other Dagda space exists, and 0.8.2's union of providers is then Macha's provider alone. Macha
-      registers one always, and `collect_garbage` is true. The stores were migrated or made under Dagda 0.3.2
-      (live-a, live-b) and 0.3.3 or 0.4.0 (live-c), and written by 0.5.0 since 2026-12-02. Until the coordinator says so:
-      no upgrade of Macha or its Dagda on the live nodes, and no restart for this. Once 0.98.0 is on apt, an `apt upgrade`
-      by hand there would take it: no hold is set. The coordinator's answer
-      (2026-12-11): stage the debs and send their sha256s, and it holds their publication. Dagda has confirmed this reading (0.5.0, 0.8.2, 0.8.4, 0.8.5); and its reading of 0.5.0 to 0.8.2 is in (item 9). `collect_garbage` stays on. The install on the nodes is the maintainer's decision.
-      To turn collection off, should it ever be needed: on one node at a time, `collect_garbage: false` in
-      `/etc/macha/config.yaml` (keep a copy), then restart `macha`. **A `SIGHUP` reload does not change it**:
-      `NodeRuntime::reconfigure_local` copies only backends, cache, hydration and read-ahead, yet the reload logs success
-      (to look at after 0.98.0: apply `maintenance.*` on reload, or refuse the change by name, and document it).
-   8. **The upgrade test, before the tag.** Passed on Dagda 0.8.2 on 2026-12-11, its sixth run (COMPLETED.md).
-      `tools/upgrade-test.py` is committed on `feature/stack-0.14` (`bff727ed`) with its section in `docs/packaging.md` and
-      its line in `LLMS.yaml`. **The run that counts is on Dagda 0.8.5** (item 9), once. `--new-libs` takes debs that apt
-      does not have yet. Run a copy in a directory named for its commit. Still to learn from that run:
-      - whether dannan-tools 0.14.1 reads custody made by 0.12.4: the sixth run asked while macha ran, so its "does NOT
-        read it" is wrong (corrected in the result file); the script now stops the node first;
-      - writes on a peer while a node is being put back, and new files on the node as soon as it serves;
-      - *standing conflicts* (the coordinator, 2026-12-11; a live node may already hold one made by 0.97.2). **Written at
-        `7be197e8` (scripts) and `306d27c4` (install document); the upgrade test has not run with it yet:** (1) after each stage list them at every node (`GET /api/v1/manage/metadata/conflicts`, signed in as
-        root); any but the planted ones fails the run. (2) In the upgrade test, before the first upgrade, make two on files
-        no other step touches: nodes 2 and 3 write a file with node 1 stopped, then node 1 alone writes it with them
-        stopped, then all start. The record (id, installed, left, right) and the file served must be the same on 0.98.0 and
-        after the way back. One is resolved to its other side on 0.98.0, one on 0.97.2 at the end, and the file then read:
-        that shows neither version was lost. Say which version wins (by `docs/metadata.md`, the later modification time).
-        (3) `docs/packaging.md`, "Upgrading a node": a read-only way to list them, before the first node is stopped.
-        It says: if any is listed, stop and ask; a new one after a node's upgrade always stops the next node. **Once the run
-        on 0.8.5 has carried both through,** and only then, write instead that a conflict already standing is no reason to
-        stop and need not be settled first (the coordinator, 2026-12-11).
-        (4) Done. Two lines to the coordinator: what a person sees and how it is cleared. Already in `docs/management.md`,
-        "Metadata conflicts", and `docs/metadata.md`; so 0.98.0's notes need nothing more.
-      - the warnings and errors of each node by stage, with `metadata author chain cannot be continued` apart (the
-        coordinator's condition, 2026-12-11): both scripts print them and keep every node's log in the current directory,
-        pass or fail (`94b9a2e7`). A count that differs between stages is explained in the result sent to it.
-      A failed rollback does not stop 0.98.0 by itself: the CHANGELOG then says so plainly, and the maintainer decides.
-   9. **0.98.0 goes out on Dagda 0.8.5; the tag waits until it is staged** (the coordinator, 2026-12-11). On 0.8.2 the
-      owed-copies journal only grows once it holds 512 frames and nothing is owed, with a warning each time; nothing is
-      lost, but the nodes should change Dagda once. Fuzz finishes on 0.8.2. On the coordinator's word: read 0.8.3 to
-      0.8.5's release notes, repin, then once each the release suite, the upgrade test (both directions) and package;
-      sanitizers and fuzz again only if the repin changes Macha's own code. Then the rewrite, the tag, the staging.
-      - 0.8.5 also fixes a repair stall in 0.5.0 to 0.8.4 (the coordinator, 2026-12-11): the only holder of a full extent
-        with two owners to serve needs credit for both, and below 1.6 MiB/s measured it never saves enough, so the rest of
-        that node's repair waits. Nothing is lost. Dagda's correction (read, not run): the stall
-        outlasts the copies arriving by another route, since repair's list is not refreshed, and the log says nothing;
-        whether a new commit clears it is being run there. Our nodes set no cap (`max_bandwidth: 0B`, from the configuration copies
-        of November); the speed they measure has not been looked at. Nothing to do on them.
-      - Dagda's reading of 0.5.0 to 0.8.2, from the diffs, not tested: the store opens unchanged and only
-        `ledger/owed-copies.bin` is new; nothing is released or pruned that 0.5.0 would keep; 0.5.0 can open it again
-        and ignores the debts. Mixed versions in one cluster are not covered: the upgrade test shows that.
-      - Opening is newly refused for a journal frame that decrypts but cannot be read (0.5.0 cut the journal there
-        silently), and for settings past a limit. Read on live-b and live-c 2026-12-11: packing threshold 1M for DATA
-        and metadata (limit 128M), extent 4M (128M); Macha never sets the claim batch, whose default is the limit. live-a
-        is not read and stays so: both its values are unconfirmed (REFERENCE.md gives a 4M extent), and the coordinator
-        puts it to the maintainer as a check before that node is upgraded. The limits were read at Dagda `21b07b62`, not
-        a release: read them again at the 0.8.5 tag when repinning. **The claims journal**
-        (2026-12-11, from the code and the service logs, not tested): 0.5.0 logs `retention journal recovered` at WARN when a
-        frame fails to decrypt or decode and cuts there; a frame of impossible length, or past the file's end, it cuts
-        with no line. live-b: no such line since 2026-11-14, its latest start (2026-12-08) included. live-c: its log
-        begins after its latest start, so unknown, and stays so (no restart for it). live-a not read. Dagda has the
-        silent cut to answer for 0.5.0 and 0.8.5. Run nothing on the live stores. Macha refuses an extent past 64M
-        itself, but does not check the packing threshold, so there Dagda's refusal is what an operator sees.
-   10. **The install steps** (for `docs/packaging.md`, written in
-      `../macha-stack`, `bff727ed`; not tried on a node). Before the upgrade, with the
-      service stopped: copy the whole state directory, `retention/` included; say how much space it needs, and prove the copy
-      by comparing sizes and sha256s. If 0.98.0 refuses the store: stop the service, keep the directory and the journal,
-      **never start 0.97.2 on it** (0.5.0 would cut the journal, and its collector may then delete what those claims
-      kept), and tell the coordinator; the way back is the copy. No step or script may revert by itself: none does
-      today (the package's scripts, the docs and this plan were read). An ordinary way back after a good upgrade is
-      expected to lose nothing (Dagda, by reading); the upgrade test shows it.
-      **Key custody is never rewritten** (read in the code): `<state_path>/identity/custody` has one writer,
-      `KeyCustody::make` (Dannan 0.14.1, `key_custody.cpp:158`), which refuses when the file exists; a node only opens it
-      (`node.cpp:623`), and no Macha setting reaches a create.
-   11. **What is staged is what was tested:** the upgrade test installs the very file that is staged, the same
-      sha256, built in the clean container. Before staging, every dependency must resolve on plain Debian trixie plus our
-      apt, for arm64 and for amd64.
 1. **Paused: P0, post-quantum cryptography** (`2026-12-06-pqc.md`, step 4's "Resume here" is the live list). HAProxy
    groups are deployed; the hybrid-only trial on live-a is done and relaxed again. Next: repin to Dannan 0.15.0 when tagged, then replace
    `src/crypto.*` with Dannan's adapters and `ClusterKey`.
 2. **Paused, for the minor after 0.98.0:** `fix/fsync-metadata` (found-issue 29, `775cf661`, worktree
    `../macha-fsync`, green on build-5); issue 28's merge test on `test/crossed-moves` (`cad87b7f`, `../macha-crossed`);
-   the config reader on `feature/stack-config` (its uncommitted 0.6.1 repin edits are superseded by 0.98.0's and
-   are held untouched); `ci/stack-packages` is taken up by item 0.3.
+   `ci/stack-packages` was taken up by the GitHub CI work of the held 2026-12-11 plan.
 3. **CORS** (the maintainer, 2026-12-11: "Every API needs to do CORS"), after 0.98.0: Macha answers it itself today
    (`src/http/http.cpp`, any origin, preflight included). Take Dannan's, in its HTTP core from 0.16.0, and drop ours with
    that repin; write nothing new here. Each API is to require its own scope in the token: plan it with the same work.
 
-**apt serves the amd64 packages of Dagda 0.8.2, Dannan 0.14.1 and dannan-libtorrent 2.0.11-1** (checked 2026-12-11 00:40Z),
+(Written for the 2026-12-11 plan. 0.98.0 is built on Dannan 0.13.1 and Dagda 0.6.1: check which of their amd64 packages apt
+serves before its amd64 run.) **apt serves the amd64 packages of Dagda 0.8.2, Dannan 0.14.1 and dannan-libtorrent 2.0.11-1** (checked 2026-12-11 00:40Z),
 so nothing outside Macha holds its amd64 run. **Dagda 0.8.4 is there too, amd64 only, by accident: never use it.** `deb.yml`
 cannot pick it, as `debian/control` caps Dagda in every tag (0.98.0 below 0.8.3, 0.97.x below 0.5.1); the repin to 0.8.5
 must make the lower bound 0.8.5. A job that installs `libdagda-dev` by hand names the version. dannan-libtorrent's published `LLMS.yaml` still says arm64 only: add amd64
@@ -457,7 +286,7 @@ Its files and history were checked first and four private names folded out; the 
 `build/dannan-libtorrent-before-publish.bundle`, never to be pushed. Its CI builds both architectures' packages on develop and main. 2.0.11-1 amd64 is built and staged for apt
 (COMPLETED.md); publishing it is the maintainer's. A tag there needs an `LLMS.yaml` first, and the maintainer's word.
 
-**Who waits on what:**
+**Waiting on the stack** (as of 2026-12-11; read again at each repin):
 - Dannan 0.15.0's partition counts votes (its `docs/guide/membership.md`, "Votes", "Partitions"): `membership::Partition`
   gains `reading`, `voting`, `departed`, `draining`; `majority` stays. A peer that stops on purpose reads whole, not minority,
   so a test that expects a minority after a stop changes. `stop()` may wait `NodeConfig::leave_notice` (1 s). `silent_vote_timeout`
@@ -465,12 +294,8 @@ Its files and history were checked first and four private names folded out; the 
 - Later, Dannan 0.15.0 (`b4f9240`): `steady_time_source()` and `system_wall_clock()` go, clocks come through
   constructors; `237b3f2`: a cleanly stopped peer reads as whole. Ath's cutover notes: the Macha row of
   the coordinator's `TODO/ACTIVE.md`, to read in full then.
-- dannan-tools is 0.14.1 on all three live nodes beside libdannan0.12 0.12.4: prove it reads 0.12.4's custody files
+- dannan-tools was 0.14.1 on the live nodes on 2026-12-11, beside libdannan0.12 0.12.4: prove it reads 0.12.4's custody files
   before any hand-run command there.
-- Nobody yet: whose `gfx/macha_logo.png` is (the coordinator asks the maintainer). The five uncommitted files in the
-  main worktree are Macha's superseded 0.6.1 repin; left in place, never in the release.
-- The maintainer: which device on site-a's LAN retries with TLS 1.2 and older (he will find it; the hybrid-only
-  trial is over, all three nodes accept X25519 with a WARN).
 - Dannan and Dagda: sanitized -dev packages (arm64), `libdannan-{asan,tsan}-dev` and `libsha1dc-dev` in Dannan 0.16.0
   (not 0.15.x), and `libdagda-{asan,tsan}-dev` under `/opt/dagda/` with Dagda's first release on Dannan 0.16.0
   (Dagda, 2026-12-07); no backports. The
@@ -513,200 +338,27 @@ Its files and history were checked first and four private names folded out; the 
   show that the collector finishes by itself: say so wherever its result is reported (the fifth run's log does not).
   Named in 0.98.0's known limits: no bound on how long the space stays used. Reproduced on 0.97.2 only;
   for 0.98.0 it is by reading, `maintenance.cpp` being the same file.
-- **The author-change fix is in 0.98.0**: squashed onto `feature/stack-0.14` at `89d7203e` (2026-12-11, both servers).
-  **Owed, once each, a claim per step, on Dagda 0.8.2, after the starting-node fix is in (not before):** `gate.sh tidy` (any Pi), `gate.sh lint`, `gate.sh asan`
-  (build-2, which holds `deps-asan`), `gate.sh tsan` (build-1, `deps-tsan`). `macha.bundle` and `gate.sh` are
-  on build-1, build-2 and build-3. Not fuzz (no target reads a changed file), not coverage. Then delete `fix/author-change` and
-  `test/author-rotation` from both servers and the worktree `../macha-author`.
-- **A starting node taken for an old one** (found-issues 25): **goes into 0.98.0** (the maintainer, 2026-12-11, relayed).
-  - Cause: a node is an active member before `NodeServices` binds its ingest routes, and `MessageRoutes::dispatch`
-    (`src/cluster/message_routes.hpp`) answers an unbound type 501, which `submit_ingest` (`cluster_jobs.cpp:482`) turns
-    into 409 `node_not_ingest_capable`.
-  - Fix: until the node has started, an unbound type is answered `503 node_starting`; after it, 501 as now. "Started" is after
-    `services->start()` (`service.cpp:585`). The plugins start on threads of their own, so a torrent type may still be
-    501 for a moment after it: a peer then lists no torrents for the node until its next poll, as before. A failed start ends the
-    process and systemd starts it again, so it goes on answering `node_starting`.
-  - Design (2026-12-11): `MessageRoutes` gets `starting()`, called in `Service::start` before the node listens, and
-    `started()`; without them an unbound type is 501, as stand-ins and tests expect. `submit_ingest` gets an outcome
-    `starting`, and the API answers HTTP `503 node_unreachable` with the new reason `node_starting` and `Retry-After`.
-    Not a new code: core 0.24.0 (`endpointFailure.ts:264`) charges a 503 to the node that answered, unless its code is
-    `node_unreachable`, and would put a healthy node on cooldown. The web client already words that code as "try again".
-  - Read: the job action, the torrent action and the torrent intent already turn any error reply into `503
-    node_unreachable`; the torrent job list took the 501 as "no torrent plugin" until its next poll, and with the 503
-    keeps what it last knew. No other caller in `src/` looks at the refusal's code.
-  - Tests: node 1 held in recovery by the stage hook, submit through node 2 gives 503, then 202 once it has started; a
-    peer that really cannot ingest (`tests/stand_in_peer.hpp`) keeps the 409.
-  - Callers to check: macha-core, the command line, peers that forward an ingest, the torrent coordinator and the job list.
-    They must try again on 503, within a bound. Tell the coordinator if a published client treats 503 worse than 409.
-  - No stored format may change; if one must, stop and tell the coordinator.
-- **Dannan 0.14.2** mends `http::Server`. Macha does not use it: its own server is `src/http/http.cpp`, and no file includes
-  a Dannan HTTP header. So 0.98.0 stays on 0.14.1. But the package admits any 0.14 from 0.14.1, so a node that
-  installs from apt gets the 0.14.2 library. Accepted by the coordinator (2026-12-11), **to do with the 0.8.5 run**:
-  - the upgrade and rollback test installs everything but Macha's own package from the live apt index (not `--new-libs`),
-    and logs `libdannan0.14` and `libdagda` on each node at each stage; its result says which library 0.97.2 ran with
-    after the rollback. **The log is written (2026-12-11, uncommitted):** `Node.libraries` names the packages of the
-    files the running process has mapped, at each change of release and each stage's end; tried on build-5 against a
-    process with both loaded;
-  - the release suite runs once more against the 0.14.2 library with the binary built on 0.14.1, if no rebuild is needed
-    (`LD_LIBRARY_PATH` over the unpacked deb); the sanitizers stay on 0.14.1;
-  - install document: no pin; if apt has a Dannan newer than 0.14.2 on the day, stop and ask; and **before the first node
-    is stopped** check the free space of each state disk and that its log has no "no space left"; if it has, stop and ask
-    (Dagda from 0.5.0 can lose a claim recorded after a full state disk, at the next restart). Do not look at the live
-    nodes for it now. **Written in `docs/packaging.md` (uncommitted).**
-- Dagda 0.8.5 is later than planned: that mend goes in first and its gate starts again (the coordinator, 2026-12-11).
-- **To confirm in the upgrade run on 0.8.5:** no node takes a new author at its first open. Dagda 0.8.5 gives one, once,
-  to a tree space written under the node's id; heads are off here, so none is expected.
-- Small, after 0.98.0: a build tree configured before the repin keeps `LibtorrentRasterbar_DIR` at Debian's libtorrent,
-  and the torrent cases then crash (signal 11, Boost 1.83 beside 1.92). `CMakeLists.txt` could refuse a system path from
-  the cache. Until then: `cmake -U LibtorrentRasterbar_DIR -U CMAKE_PREFIX_PATH <tree>`. Done on build-2's
-  `macha-repin/build-0.98`; **build-1's has the same stale path.**
-- Both build-1's and build-2's `macha-repin` sources are the fix branches' (`test/author-rotation`, `fix/author-change`):
-  sync `feature/stack-0.14` there before any release use.
-- Done at `1ec7d6c5` on `feature/stack-0.14`, **not run yet** (they run with the 0.8.5 gate): the install document asks for
-  no writes on any node until every node is upgraded and the nodes agree on one head, and says how that is read (same
-  `generation`, `head_holders` = `head_holders_present` = the number of nodes, `heads_set_aside` 0, twice); both container
-  tests count `fuse_writes_retired_unlinked` and fail on it (the wake file is synced before it is removed); the
-  refused-store test has the case `second` (first node upgraded, second refused). The live cluster's own writers to pause:
-  torrents, ingest, and the website session's apt upload through the mount.
-- **First in the release after 0.98.0, ahead of the collector stall (the coordinator, 2026-12-11): a node started from a
-  copy of its state can lose acknowledged changes in silence.** By reading, not reproduced; 0.97.2 and 0.98.0 alike
-  (`metadata.cpp` is the same file in both). It does not hold 0.98.0, whose known limits name it.
-  - *Author numbers.* `reserve_mutation_dot` (`src/metadata/metadata.cpp:2207`) takes a new author only for the marker or
-    a head that lacks an accepted mutation; in a copy both are equally old. Nothing holds a write back:
-    `mutate_delta` asks no peer (`metadata_manager.cpp:1653`), except in recovery or at generation 1 or below.
-  - *What the merge drops* (`metadata_merge.cpp:178-189`): an entry on one side whose numbers the other's clock covers
-    counts as removed. So new files and directories of the restored node go, and so do those its earlier self wrote
-    under the reused numbers, which are safe on the peers. An edit loses to the other side's (`:146-155`), no conflict
-    recorded. Neither path logs.
-  - *FUSE batch numbers*: a second counter a new author does not cure. The origin comes from the node, and the next number is
-    worked out only at start (`fuse_frontend.cpp:5116`), from this node's own head alone: `wait_for_initial_namespace`
-    (`:4807`) returns the first valid local record and asks no peer (read again 2026-12-11, Dagda's question). Once the
-    peers' head arrives, anything at or below its clock is taken as already published (`:3347`) and never applied,
-    **a single operation too**, as `identity_batch` starts true for every batch (the comments at `:3339` and `:3360` say
-    otherwise). Waiting for peers at start is no cure: an absent node may never return. Raising the number when a later
-    view shows a higher clock must also renumber what is journalled and unpublished, or such a node takes a new origin.
-    Dagda's draft for 0.8.6 (2026-12-11, not accepted, **do not build on it**): the node's state directory carries a
-    "restored" mark, kept until the host clears it by id; "no peer compared yet" and "cannot tell" are answers of their own.
-    A disk or VM snapshot shows only when a peer's head arrives, so the design must take a late "restored". It does not
-    see a journal or spool kept outside `state_path` (`fuse.operation_journal_path`, `fuse.spool_path`): neither one
-    restored alone, nor a newer one left beside restored metadata. Both are ours to handle.
-  - *User records* count versions (`auth/users.cpp:432`): an edit made before the sync loses to a higher version (`:110`).
-  - *Not affected*: file ids are random 128-bit (`metadata.cpp:130`); FUSE inode numbers stay on the node and are not in
-    the metadata. Not checked: an old copy's unfinished FUSE operations being replayed, and the retention ledgers.
-  - *Already half known*: `docs/operations.md` told operators to delete `metadata/author.meta` after a restore. That has the
-    marker's effect and misses the FUSE numbers. The section is rewritten as "Starting a node from a copy
-    of its store", linked from `docs/packaging.md` and the changelog: never while other nodes are alive.
-  - *Refilling an empty node*: `rpc_cluster/test_replacement_node_recovers_namespace_and_replication` shows one
-    directory and one file, two nodes, two copies. Nothing shows accounts, catalogue or artwork, so it is not recommended
-    yet as a complete restore. Wanted: a test that does.
-  - *A refused store, to check after the upgrade run and before the install, not before the tag* (the coordinator,
-    2026-12-11; one core). Without it a refusal in the live install leaves a node with no tested way on. If it passes,
-    the document may allow 0.97.2 on a refused store in exactly this case: stopped for the upgrade, refused, nothing else
-    ran on the store. Until then 0.97.2 is never started on a refused store. If it fails, tell the coordinator before the
-    maintainer is asked about the install. A pass before the tag goes in 0.98.0; otherwise the document ships strict.
-    **Step 1 done, by reading** (Macha `afe8a930`, Dagda 0.8.4; nothing run; read again on 0.8.5, which adds a refusal
-    for a read error in any of the three journals: say where it falls in this order). **A refusal does not leave every
-    file unchanged.** Macha opens accounts, sessions and rates, joins the cluster and starts the accounts' gossip
-    (`service.cpp:605`) before it opens the store on another thread (`service.cpp:554`). On a refusal it logs `server
-    service initialization failed` and **goes on running**, still taking account changes, until it is stopped by hand
-    (said in `docs/packaging.md`). Dagda (`node.cpp:227`) refuses (a) early, for locks, a v18 backend or
-    the state layout, before any object is touched; (b) late, for a packing limit, the claims journal or an unmarked
-    claims ledger, with CONTROL and the cache open and DATA recovering on its own thread: these may cut an incomplete
-    pack tail, remove leftover temporary files, rewrite accounting or write a missing marker. The refused journal is
-    closed unchanged (`sealed_journal.cpp:156`); the frames before the bad one are in memory, and whether any reaches the
-    disk is not read. (c) Macha's own metadata comes after. Macha's own code for all this is the same in 0.97.2.
-    **Step 2, the test, to the coordinator's terms:** one node refuses, both peers on 0.97.2 (what the install has);
-    peers on 0.98.0 are named as not tested.
-    1. Keep the store as it was before the refused start. Claims journal, claims tries and every stored object the same
-       by id and by content, read back, not counted. Where a pack tail was cut, show the bytes held no complete record.
-       Every other changed file named, and one 0.97.2 also writes at a start.
-    2. Two refusals at least: one early, and the claims journal. For the journal, stop the node only after DATA's
-       recovery has ended; and once more with kill -9 during it.
-    3. Dannan's state (custody, roster, keys, clock), which 0.14.1 has written by then: 0.97.2 starts, its peers accept
-       it under its own identity and count it in votes. Custody is tried in both directions.
-    4. An account changed on the refused node is at the peers before it is stopped, or the document says it can be lost.
-    5. Then 0.97.2 starts while the peers take writes, and nothing is lost.
-    **How it is built:** `tools/refusal-test.py` on `feature/stack-0.14`, with its section in `docs/packaging.md`.
-    **Passed whole on Dagda 0.8.2, 2026-12-11** (`7be197e8`, all three cases, 0 conflicts after each; COMPLETED.md).
-    Not tested: peers already on 0.98.0. 0.12.4's dannan-tools reads custody made by 0.14.1 (shown); the other
-    direction is the upgrade run's on 0.8.5.
-    - **A refusal on the second node**, for that run (the coordinator, 2026-12-11): written at `1ec7d6c5`, not run. n1 is
-      upgraded for good, then case `second` is the journal case on n2 with peers n1 (0.98.0) and n3 (0.97.2). The third
-      node adds nothing: in every case n3 is stopped for the `pair` rounds, so n2 on 0.97.2 runs and takes writes with
-      0.98.0 as its only peer, which is all a refusal on n3 would be.
-    - **Run once more on Dagda 0.8.5, beside the upgrade run, with a new case: a read error in a journal** (agreed by the
-      coordinator, 2026-12-11). Its notes are read
-      (`build/wt-085/CHANGELOG.md` in Dagda's tree, `a6081514`): the open is refused, naming the path, the offset and the
-      system's error, the file is unchanged, and the next open finds everything. **Committed at `9482dcee`, not run yet:** case `unread` of `tools/refusal-test.py`, stage 5. One start
-      is made with a library loaded before the C library that fails `pread` on the claims journal from its middle on (the
-      library itself tried on build-5: it fails those reads and no other file's). It fails on 0.8.2 by design, which cuts.
-      The install document stays strict
-      until this run has passed (the coordinator, 2026-12-11): 0.97.2 is never started on a refused store, and a refused
-      node is stopped by hand at once.
-
-    It stands on
-    `upgrade-test.py`'s `Node`, `Files` and cluster (load it with `importlib`, the name has a hyphen).
-    - *Compare the store:* `dagda-tools` (apt) on the refusing node, beside 0.97.2's libraries. `dagda-migrate --state
-      /data/state --node-state /data/state --cluster-key /data/cluster.key --credential macha-custody --credentials-dir
-      /data/credentials --backend /data/data --control /data/control --cache /data/cache --write-manifest FILE` with the
-      node stopped, before and after; then `--compare-before A --compare-after B --expect-before 19 --expect-after 19`. It
-      opens every object and checks it against its id, and names each lost object, claim and torn tail. Sizes and
-      sha256s of every other file beside it.
-    - *Early refusal:* change `/data/state/storage-layout` (text, `dagda-state-layout-v19 <hex>`), put it back after.
-    - *Journal refusal:* a small C++ helper built on the node against `libdagda-dev` (CMake package `dagda`):
-      `KeyCustody::open`, `StorageKey::derive_node_local(custody)`, `SealedJournal(<state>/retention/claims.log, key,
-      retention_format::journal_aad, ...)`, and `append` of one frame with an unknown operation. Remove it after by cutting
-      the file to its old length, so what is judged is what the refused start did, not the planted frame.
-    - *DATA's recovery has ended* when the log says `node data storage ready`; it is joined, so it comes after a refusal
-      too. For kill -9 during it, kill before that line and fail if it was never caught. For a cut pack tail, add part
-      of a record to the newest `/data/data/packs/*.pack` first.
-    - *Accounts:* root's password is a line in the founding node's `/data/state/initial-root-password` (never print it);
-      `POST /api/v1/session` with `{credentials:{username,password}}` gives `token`; `POST /api/v1/users`
-      `{username,password,roles}`; make one on the refused node, see it on the peers before the stop, and one on a peer.
-    - *Identity and votes:* `/data/state/node-id` unchanged; the peers' `/api/v1/status` shows that id online; then, with
-      one peer stopped, `metadata_write_copies: 2` needs the returned node: files written then must be right on both.
-    **No way to learn of a refusal before the upgrade** (by reading, Dagda 0.8.4). `dagda-migrate --write-manifest` (package
-    `dagda-tools`) opens a stopped node's store read-only, but copies each claims frame without decoding it
-    (`manifest.cpp:1291`), and the refusal is for a frame that opens and cannot be decoded; it also reads the whole disk.
-    `--dry-run` may leave lock files. The coordinator has asked Dagda for one, after
-    0.8.5's tag; build none here. The tag does not wait for it, and the install need not if step 2 passes (its decision).
-  - *The upgrade test now writes on a peer while a node is being put back*, and new files on the node as soon as it serves
-    (`go_back`). It passes on stand-ins (`build/gate-098/standin/go_back.py`), and fails there when one write is lost;
-    the run on 0.8.5 is the first real one.
-  - *The fix* (the coordinator's terms, 2026-12-11): **design to the coordinator before any code.** Red tests: the new
-    file that vanishes, the peers' safe file that is deleted, the lost FUSE batch; each with and without the marker
-    (`<state>/metadata/author-chain-broken`). A restored node finds out by itself that it is one before it takes any
-    write. Every entry the merge drops as removed is traceable in the log. Cover unfinished FUSE operations and the
-    retention ledgers.
-  - *After 0.98.0: a node whose store is refused must not look alive in the cluster* (the coordinator, 2026-12-11). It
-    stops, or says in its status and readiness that it has no store, before it joins.
-  - **No live store is restored from a copy, and none emptied, without asking the coordinator first** (until Dagda 0.8.6
-    an empty node is not refilled with everything).
-- **A Dagda limit, for when Macha first opens a register space** (the coordinator, 2026-12-11, by reading): removed keys
-  come back when an old node holds commits its peers never saw; Dagda plans the fix for 0.8.6.
-- **0.98.0 is the repin only** (the maintainer, 2026-12-08): Dannan 0.14.1, Dagda 0.8.2, the stack's libtorrent and
-  the fixes they need. `feature/segment-clock` (`add94cb1`), `feature/remux-unavailable` (`a392fca8`),
-  `feature/session-renewal` (`3c94d564`) and `feature/stack-config` wait, paused, for a later minor and its client
-  notice.
+- **The defects the 2026-12-11 plan found are held with it** (`2026-12-11-stack-0.14-plan.md`, "Open items of that plan"),
+  among them the restore-from-copy fault (a node started from a copy of its state can lose acknowledged changes in
+  silence, by reading; "first in the release after 0.98.0", the coordinator, 2026-12-11) and the build trees' stale
+  `LibtorrentRasterbar_DIR`.
 - **Exact-start remux, timeline shift** (the maintainer: "Try a timeline shift first"): an `elst` in the init with
   `media_time` = `seek_offset_ms`, behind a per-session switch. The probe (`build/exact-start/elst_probe.py`) showed
   ffmpeg starting at the request. Waits on Tizen playing the probe on the Samsung; the probe server has stopped, so
   serve it again on Tizen's word. Build into Macha only on a pass.
 - **Later, in order:** skip segments phase 2 (`feature/skip-segments-fingerprints` `6b5084fe`, ships after a run
   on a node); the classifier and matcher (`BACKLOG.md`, "Import"); the catalogue error envelope
-  (`../macha-envelope`, uncommitted, ships after web, Android TV and phone are told); Dannan and Dagda versions in
-  Status (an API change, announced first); Dagda's caught-up signal (read `peers_compared`); GoogleTest on its own
-  branch; the stack audits and deferred API intents (on his word); found-issues in order (22 waits: "revisit
-  later"; 26 left to Ath).
+  (`../macha-envelope`, uncommitted, ships after web, Android TV and phone are told); Dagda's caught-up signal (read `peers_compared`); GoogleTest on its own
+  branch; the stack audits and deferred API intents (on the maintainer's word); found-issues in order (22 is taken up by the outbound-only
+  ruling of 2026-12-19 above; 26 left to Ath).
 - **Owed:** the 0.97.0 notice to the web and phone clients (`CLIENT-CONTRACTS.md`); where the Dagda 0.3.3 debs go;
   unchecked carry-overs: the media-kind import hint, truncated pack records, `*.pre-migration.*` archives, the
   replica journal reader with no writer, the metadata `journal.log` reader with no writer (legacy to drop).
 - **Dependency updates** (the maintainer via the coordinator, 2026-12-23: "At a low priority, update common packages and
   dependencies to their latest versions"): Macha's own third-party dependencies and GitHub Actions versions, audit
   before and after, on a branch with the usual gate; not Dannan, Dagda or the hosts' OS packages; report to the
-  coordinator; a reachable fixed CVE goes to the coordinator at once. After the 0.97.3 deploy.
-- **Live inputs are plugins** (the maintainer, 2026-12-23; out of process; generic HTTP plugin first): plan in
-  `2026-12-23-live-input-plugins.md`. Order: after the catalogue lists and artwork, before the rest of 0.98.0.
+  coordinator; a reachable fixed CVE goes to the coordinator at once. Its wait for the 0.97.3 deploy is over:
+  all four nodes run 0.97.3 (2026-12-28).
 - **Live streams** (the maintainer, 2026-12-20: "Investigate the possibility of adding live sporting events and other
   realtime streams to macha"; investigated read-only, nothing started, behind the 0.98.0 stop). His choices, 2026-12-21:
   first sources IPTV/HLS URLs and own cameras (SRT/RTMP push); recording and pausing live in phase 1. Today every layer
@@ -725,6 +377,20 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+
+- **2026-12-29, the maintainer, through LDC: "Resume, fixes first"; the Opus 5.6 audit is accepted.** Work starts again after
+  the stand-down of 2026-12-26, fixes before new work. Reason: the audit found damage on the live nodes (`build/scratch/audit-2026-12-29.md`), mended first.
+- **2026-12-29, the maintainer: daily backups of state and `/etc/macha` on each node's diskB**, 7 daily and 4 weekly, the lock
+  first, no media copy (draft `build/2026-12-29-backup-plan.md`, untracked). Losing every node loses `cluster.key` and the
+  backups with it: told plainly, accepted.
+- **2026-12-28, LDC: `macha-metadata-dump --objects` only on a stopped node or a copy.** Reason: it opens the store with no lock,
+  and its start-up can cut a write in progress on a running node.
+- **2026-12-28, LDC: the forge is decommissioned; push to GitHub only.** GitHub held every branch and tag on 2026-12-26.
+- **2026-12-26, the maintainer, relayed by LDC: "0.98.0 first".** The cluster-model work goes in the next minor, on its own
+  branch. Reason: 0.98.0 carries the live crash fix. And: "Start only when clear": a run starts only when no priority session
+  waits for that machine, and still yields when asked.
+- **2026-12-25, the maintainer, relayed: "Default-deny, per node"** for the live nodes' firewall, which LDC applies. A new
+  listening port in Macha is named to LDC before it is deployed.
 
 - **2026-12-25, the maintainer: a film's copied AAC and its last segment are mended in 0.98.0**, with no patch release and no
   deploy. Done in `8b779e23`. Reason: the playlist named a segment that was never made, at the end of some films.
@@ -943,9 +609,11 @@ Its files and history were checked first and four private names folded out; the 
   flags; Macha's sections are file or `MACHA_<KEY>` only. `docs/quickstart.md` and `run-io-pressure.py` move to a
   config file in step 1.
 - Multi-range requests are served as `206 multipart/byteranges` per RFC 9110 (the maintainer): a client gets what
-  it asked for; a deterministic boundary keeps a resumed send byte-identical.
+  it asked for; a deterministic boundary keeps a resumed send byte-identical. (Since 0.97.3 the boundary comes from the
+  injected entropy source, so it cannot be foreseen.)
 - Mirror macha and dannan-libtorrent to the forge with every push, all branches and tags, no force, no
-  `--mirror` (the maintainer): a copy off GitHub.
+  `--mirror` (the maintainer): a copy off GitHub. (Superseded: the forge is decommissioned, LDC, 2026-12-28; push
+  to GitHub only. The same holds for the standing order above wherever it names the forge or both servers.)
 - No GitHub purge of the commits the 2026-12-06 rewrite replaced (the maintainer): they go when GitHub collects them.
 - Macha meets neither of Dagda's two head-space faults of 0.8.2 to 0.8.5 (upkeep past 256 records or 64 MiB forgets older
   heads; a notice comes before `current()` shows its head), as it opens no head space (2026-12-11, read; the coordinator
