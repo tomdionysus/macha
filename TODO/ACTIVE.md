@@ -21,8 +21,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - `tests/test_metadata_dump_tool.cpp`, wired in CMake (`MACHA_METADATA_DUMP`): a running BareNode, a planted `packs/*.tmp` that must survive, and `--merge-deltas --objects` (without `--merge-deltas` or a heads file the tool never opens the store).
   - The fix: with `--objects`, `tools/metadata_history_dump.cpp` takes `dagda::store::StorageLock` on the state and on the control path before any open, and refuses with exit 2 and "in use". Docs and CHANGELOG say so.
   - 2026-12-29 on build-6, Dagda 0.6.1 prefix: red without the fix (exit 0, the planted `.tmp` deleted), green with it.
-  - Full suite on build-6: 731 of 731 pass. Committed `2e214c4c` and pushed; sent to LDC for review.
-  - Then: the backup step under the same locks, and a restore drill on a build Pi copy. Nothing live without the maintainer.
+  - Full suite on build-6: 731 of 731 pass. `2e214c4c` and `964563b2` (the copied-history.log limit in operations.md) pushed. LDC accepted it: a Dagda 0.5.0 node on Dannan 0.12.4 takes the same `flock(LOCK_EX|LOCK_NB)` on the same two `.macha.lock` files (read in the tagged sources), held for the tool's whole run.
+  - Held for 0.98.0 (the maintainer, 2026-12-29): develop gets nothing now. Bring the two commits into 0.98.0.
+- Backups wait on Dagda (the maintainer chose "Ask Dagda for a live snapshot" over a daily rolling stop). Dagda took the request: an async `snapshot(target, deadline, executor, done)` on the running node, not in 0.9.0, placed by LDC and the maintainer. No live backups until it ships; then the backup step on it, and a restore drill on a build Pi copy.
 - Dagda 0.6.1's source, for reading only: `build/scratch/dagda-0.6.1`. The node locks state, control and backends there (`dagda/node.cpp:233`).
 
 **Standing rule (LDC, 2026-12-28): never give `macha-metadata-dump` `--objects` with a live node's store.** It opens a Dagda
@@ -380,6 +381,11 @@ Its files and history were checked first and four private names folded out; the 
 
 - **2026-12-29, the maintainer, through LDC: "Resume, fixes first"; the Opus 5.6 audit is accepted.** Work starts again after
   the stand-down of 2026-12-26, fixes before new work. Reason: the audit found damage on the live nodes (`build/scratch/audit-2026-12-29.md`), mended first.
+- **2026-12-29, the maintainer: "Ask Dagda for a live snapshot"** for the backups' consistent moment, over a daily rolling
+  stop of each node. Reason: the lock-first rule means a copy needs the running node's locks; a snapshot inside the node
+  avoids downtime. Until Dagda ships it, no live backups.
+- **2026-12-29, the maintainer: "Hold for 0.98.0"** for the dump tool's lock fix. Reason: the branch was cut from
+  `feature/stack-config`, so a merge to develop would carry 398 unreleased commits and the new pins.
 - **2026-12-29, the maintainer: daily backups of state and `/etc/macha` on each node's diskB**, 7 daily and 4 weekly, the lock
   first, no media copy (draft `build/2026-12-29-backup-plan.md`, untracked). Losing every node loses `cluster.key` and the
   backups with it: told plainly, accepted.
