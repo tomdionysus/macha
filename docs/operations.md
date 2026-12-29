@@ -568,7 +568,12 @@ the production succession rule and states where materialization would fail.
 `--stats` prints what each reconstructible head is made of. A head carries only
 its root; `--objects` names the control object store so the tree
 can be walked, the delta chain actually replayed (naming the first frame that
-diverges), and a stat timed against it.
+diverges), and a stat timed against it. Opening the control store recovers
+it: start-up removes temporary files and truncates an incomplete pack tail. So
+with `--objects` the tool takes the node's own locks, on the state directory
+(the parent of `HISTORY_LOG`'s directory) and on the control store. It refuses
+with exit status 2 and "in use" while a running node or another tool holds
+them. Give it a stopped node or a copy, never a running node's store.
 
 ## Restoring a node's state from a copy
 

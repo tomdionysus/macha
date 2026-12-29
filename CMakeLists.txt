@@ -706,6 +706,10 @@ if(MACHA_BUILD_TESTS)
     target_compile_definitions(macha-tests PRIVATE
         MACHA_LIVE_HTTP="$<TARGET_FILE:macha-live-http>")
     add_dependencies(macha-tests macha-live-http)
+    target_sources(macha-tests PRIVATE tests/test_metadata_dump_tool.cpp)
+    target_compile_definitions(macha-tests PRIVATE
+        MACHA_METADATA_DUMP="$<TARGET_FILE:macha-metadata-dump>")
+    add_dependencies(macha-tests macha-metadata-dump)
     if(MACHA_ENABLE_BOOKS)
         target_sources(macha-tests PRIVATE
             tests/test_epub_metadata.cpp

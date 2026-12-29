@@ -16,7 +16,9 @@
 // implies --stats) checks that the resumable walk, at several page bounds,
 // visits exactly what the whole-pass walk visits, in order. --merge-deltas
 // (with --objects) lists each merge commit stored whole with the size of the
-// delta against its primary parent that would say the same.
+// delta against its primary parent that would say the same. With --objects it
+// takes the node's state and control store locks, so it refuses a running node:
+// give it a stopped node or a copy.
 #include "cluster/dannan_bridge.hpp"
 #include "codec.hpp"
 #include "config.hpp"
@@ -38,6 +40,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -182,9 +185,28 @@ int main(int argc, char** argv) {
         } else
             heads_path = argv[i];
     }
+    const std::filesystem::path history_path = argv[2];
+    // Opening the control store recovers it: start-up removes temporary files
+    // and truncates an incomplete pack tail, a running node's write in progress.
+    // So the tool takes the node's own locks, on its state directory (history.log
+    // sits in <state>/metadata) and on the control store, and refuses while the
+    // node, or another tool, holds them.
+    std::vector<std::unique_ptr<dagda::store::StorageLock>> locks;
+    if (!objects.empty()) {
+        for (const auto& root : {history_path.parent_path().parent_path(), objects}) {
+            try {
+                locks.push_back(std::make_unique<dagda::store::StorageLock>(root));
+            } catch (const std::exception& error) {
+                std::cerr << root.string()
+                          << " is in use (a running node, or another tool, holds it): stop the "
+                             "node, or point --objects at a copy ("
+                          << error.what() << ")\n";
+                return 2;
+            }
+        }
+    }
     const auto keys = load_cluster_keys(argv[1]);
     const auto key = keys.storage;
-    const std::filesystem::path history_path = argv[2];
 
     std::map<Hash256, Frame> index;
     std::vector<Frame> order;

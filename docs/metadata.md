@@ -140,7 +140,8 @@ rounding error. Three rules keep it that way:
 
 `macha-metadata-dump <key> history.log heads.meta --stats` prints the
 composition of each accepted head's record and, given `--objects <path>`, the
-tree's shape.
+tree's shape. With `--objects` it takes the node's state and control store
+locks and refuses a running node; it runs on a stopped node or a copy.
 
 ## The namespace tree
 

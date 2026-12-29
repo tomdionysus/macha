@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `macha-metadata-dump --objects` takes the node's state and control store locks and refuses a running node (exit
+  status 2, "in use"). It used to open a running node's control store without them, and that store's start-up removes
+  temporary files and truncates an incomplete pack tail, which may be a write in progress. Run it on a stopped node or
+  a copy.
 - Built on Dannan 0.13.1 (from 0.12.4) and Dagda 0.6.1 (from 0.5.0). Install both first: `libdannan0.13` (0.13.1 or
   later) and `libdagda0.6.1`. A write that leaves a replica without its copy is now owed and paid when that node
   returns, and a split no longer holds a commit, a survey or a stop on a peer that never answers. A node now forwards
