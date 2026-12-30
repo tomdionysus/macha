@@ -390,6 +390,11 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-30, LDC: each red is a one-mutation patch, never a full-file overlay.** Reason: an overlay silently undoes
+  every later change to the tree, so a red can fail or pass for another reason. The script runs `git apply --check` first;
+  a patch that no longer applies is a hard failure, never a skip. The api reds are in `build/scratch/red-patches/`
+  (one hunk each, checked); `mend-run.sh` moves to them after the current chain, and each later layer's reds
+  (`red/playback` and the rest) are made patches before its run.
 - **2026-12-30, LDC: an audit mend undone, the `id.find('/')` clause at `live_api.cpp:163`.** Reason: its red
   (`api-slash`) passed. The id taken from the path is used only as an exact key into the in-memory `std::map`
   (`viewers_.find(id)`, `live_api.cpp:249`; the map at `live_api.hpp:63`); ids are `hex(entropy_)` (`:189`), so one
