@@ -56,6 +56,9 @@ struct MetadataHeadStanding {
     uint64_t holders{};
     uint64_t present{};
     uint64_t set_aside{};
+    // When the head longest set aside was first set aside, unix ms; zero when
+    // none is.
+    uint64_t set_aside_since_ms{};
 };
 
 struct MetadataMutationTiming {

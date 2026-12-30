@@ -35,7 +35,7 @@ When disconnected branches meet, replicas exchange accepted heads and merge them
 
 Reconciliation itself is an ordinary immutable commit with multiple parents, accepted like any other. Values changed on both branches that are not namespace entries (policy scalars, conflict records) join deterministically, so they never fail a merge.
 
-A second accepted head whose namespace cannot be fetched from any node present is set aside until the membership changes. Meanwhile reads serve the node's own head, writes extend it and claim release follows it. A head that has been set aside for `maintenance.garbage_grace_ms` is dropped, since whatever held its content is not coming back; the times are kept in `<state_path>/metadata/set-aside.meta`, so a restart does not restart the wait. `diagnostics.metadata.heads_set_aside` in `GET /api/v1/status/diagnostics` counts the heads set aside.
+A second accepted head whose namespace cannot be fetched from any node present is set aside until the membership changes. Meanwhile reads serve the node's own head, writes extend it and claim release follows it. A head set aside is never dropped by age: it stays an accepted head until its content arrives, and history is compacted to it and the node's own head. `diagnostics.metadata.heads_set_aside` in `GET /api/v1/status/diagnostics` counts the heads set aside, and `heads_set_aside_since_ms` says when the oldest was first set aside; the times are kept in `<state_path>/metadata/set-aside.meta`, so a restart does not reset them.
 
 ## Authors and provenance
 

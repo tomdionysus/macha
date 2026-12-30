@@ -1227,6 +1227,7 @@ MACHA_TEST("filesystem_fuse", test_a_deferred_adoption_runs_when_the_namespace_q
 MACHA_TEST("filesystem_fuse", test_a_set_aside_head_leaves_the_view) {
     FilesystemNode node("set-aside-view", [](Config& config) {
         config.metadata_cache = std::chrono::milliseconds(0);
+        config.maintenance.garbage_grace = std::chrono::milliseconds(1);
     });
     auto& fs = node.fs();
     auto& metadata = node.node().metadata();
@@ -1283,6 +1284,18 @@ MACHA_TEST("filesystem_fuse", test_a_set_aside_head_leaves_the_view) {
     const auto view = metadata.available_snapshot_view();
     REQUIRE(view.has_value());
     CHECK(view->hash == usable.front().hash);
+    CHECK(fs.getattr("/mine").type == EntryType::directory);
+
+    // No age drops it: past the absence horizon it is still an accepted head.
+    // History is compacted all the same, to the two heads alone.
+    std::this_thread::sleep_for(20ms);
+    metadata.truncate_history(1, 1);
+    const auto& replica = bare.metadata_replica();
+    const auto kept = replica.accepted_heads();
+    REQUIRE(kept.size() == 2);
+    CHECK(std::ranges::any_of(
+        kept, [&](const MetadataRecord& head) { return head.hash == peer_head->hash; }));
+    CHECK(replica.diagnostics().history_records == 2);
     CHECK(fs.getattr("/mine").type == EntryType::directory);
 }
 

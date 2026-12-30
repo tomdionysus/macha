@@ -573,13 +573,13 @@ class MetadataReplica {
     // merge again.
     std::map<Hash256, uint64_t> set_aside_ MACHA_GUARDED_BY(m_);
     // When each head was first set aside, on this node's wall clock; kept
-    // across restarts so a head whose content never arrives is dropped after
-    // the absence horizon rather than held for ever.
+    // across restarts and tries, so status can say how long one has waited.
     std::map<Hash256, uint64_t> set_aside_since_ MACHA_GUARDED_BY(m_);
     bool set_aside_since_loaded_ MACHA_GUARDED_BY(m_){};
     void load_set_aside_since_locked() MACHA_REQUIRES(m_);
     void persist_set_aside_since_locked() MACHA_REQUIRES(m_);
     std::atomic_uint64_t set_aside_generation_{};
+    std::atomic_uint64_t set_aside_since_ms_{};
     mutable std::atomic_uint64_t heads_revision_{1};
     // Declared first in a function that may change the head set, so the
     // revision moves once the change is in place and any lock released.
@@ -734,9 +734,14 @@ class MetadataReplica {
     // Sets an accepted head aside; false when it is the only head not set
     // aside, since a node always keeps a head to work on.
     bool set_aside(const Hash256&, uint64_t now_unix_ms);
-    // Drops every head that has been set aside for `horizon` and returns how
-    // many went: whatever held its content is not coming back.
-    size_t expire_set_aside(uint64_t now_unix_ms, std::chrono::milliseconds horizon);
+    // Forgets the times of heads no longer accepted. The heads themselves are
+    // never dropped by age.
+    void forget_set_aside_times();
+    // When the head longest set aside was first set aside, unix ms; zero when
+    // none is. An atomic read.
+    uint64_t set_aside_since_ms() const noexcept {
+        return set_aside_since_ms_.load(std::memory_order_acquire);
+    }
     void clear_set_aside();
     // The highest generation among heads set aside, zero when none is. An
     // atomic read.
@@ -767,9 +772,9 @@ class MetadataReplica {
     std::shared_ptr<const MetadataMaterialization> materialized(const Hash256&) const;
     MetadataReplicaDiagnostics diagnostics() const;
     void compact();
-    // Re-roots history at the sole accepted head once it is the committed
-    // record and a threshold is met, so disk and startup RSS do not grow
-    // with mutation count.
+    // Re-roots history at the committed head, and at each head set aside, once
+    // a threshold is met, so disk and startup RSS do not grow with mutation
+    // count. Not while another accepted head may still merge.
     bool compact_history_if_safe(size_t record_threshold = 256,
                                  uint64_t byte_threshold = 64ULL * 1024 * 1024);
 };
