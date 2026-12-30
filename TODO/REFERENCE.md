@@ -82,5 +82,5 @@ Never build on a live node.
   push to GitHub only (the forge is decommissioned, 2026-12-28); no tag, merge or PR unasked; stage named
   paths; no attribution trailers; no em dashes; versions in full x.y.z; placeholders only for hosts, addresses and
   people in tracked files; no copyrightable material.
-- **Text tools**: code lookups through basemind or Read; scratch files and logs in `build/`, never `/tmp`.
+- **Text tools**: scratch files and logs in `build/`, never `/tmp`.
 - **The composition root is code**: concrete classes, constructor references, dependency order.
