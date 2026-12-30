@@ -16,11 +16,14 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace macha {
 
@@ -50,23 +53,33 @@ struct LiveSessionStatus {
 // One channel being watched: a single connection to its source, whatever the
 // number of viewers. It starts for its first viewer, connects again when the
 // stream is lost, and ends when nobody has asked for anything for a while.
+//
+// A viewer names the container they take. Each has a window of its own, filled
+// from the first keyframe after somebody asks for it until the session ends.
 class LiveSession {
   public:
     // `name` is the channel's in the log and `channel` its id at the source.
     // All it is handed by reference outlives it.
     LiveSession(std::string name, std::string channel, LiveSource& source, LiveIngest& ingest,
-                MediaContainer container, LiveWindowLimits limits, RetainedMemoryLedger& ledger,
-                const TimeSource& time, Logger& logger, LiveSessionTimes times);
+                LiveWindowLimits limits, RetainedMemoryLedger& ledger, const TimeSource& time,
+                Logger& logger, LiveSessionTimes times);
 
     // Viewer side, from any thread. HLS viewers hold no connection, so each of
     // these counts as a sign of one.
-    // False when the session has ended: a new viewer needs a new session.
-    bool join();
+    // False when the session has ended, and a new viewer needs a new one, or
+    // when its stream cannot be put in the container: status() says which.
+    bool join(MediaContainer container);
     // As LiveWindow's.
-    LiveWindow::Awaited object(std::string_view name, std::function<void()> wake);
-    LiveWindow::Awaited playlist(std::function<void()> wake);
+    LiveWindow::Awaited object(MediaContainer container, std::string_view name,
+                               std::function<void()> wake);
+    LiveWindow::Awaited playlist(MediaContainer container, std::function<void()> wake);
 
     LiveSessionStatus status() const;
+    // For the viewers of one container: ended and refused when the stream
+    // cannot be put in it, whatever the session does for others.
+    LiveSessionStatus status(MediaContainer container) const;
+    // What the stream is, once it has been read; none before.
+    std::vector<LiveTrack> tracks() const;
     uint64_t held_bytes() const;
 
     // Runs the session on the calling thread until it ends or is asked to stop.
@@ -86,6 +99,8 @@ class LiveSession {
         std::optional<LiveOpenResult> answer MACHA_GUARDED_BY(mutex);
     };
 
+    LiveWindow& window(MediaContainer container);
+    void finish_windows();
     void ask();
     void connect(const LiveStream& stream, const std::stop_token& stop);
     void lost(const std::string& why);
@@ -101,11 +116,15 @@ class LiveSession {
     const TimeSource& time_;
     Logger& logger_;
     const LiveSessionTimes times_;
-    LiveWindow window_;
+    LiveWindow fmp4_;
+    LiveWindow mpegts_;
     const std::shared_ptr<Mailbox> mailbox_;
 
     mutable Mutex mutex_;
     LiveSessionStatus status_ MACHA_GUARDED_BY(mutex_);
+    std::set<MediaContainer> wanted_ MACHA_GUARDED_BY(mutex_);
+    std::map<MediaContainer, std::string> refused_ MACHA_GUARDED_BY(mutex_); // and why
+    std::vector<LiveTrack> tracks_ MACHA_GUARDED_BY(mutex_);
     Clock::time_point watched_ MACHA_GUARDED_BY(mutex_); // when a viewer last asked
 
     // The rest is the running thread's.

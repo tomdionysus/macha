@@ -15,11 +15,29 @@ class LiveSession::Sink final : public LiveIngestSink {
   public:
     Sink(LiveSession& session, std::stop_source& stop) : session_(session), stop_(stop) {}
 
-    void init(Bytes init) override {
-        session_.window_.start_run(std::move(init));
+    void tracks(std::vector<LiveTrack> tracks) override {
+        Lock lock(session_.mutex_);
+        session_.tracks_ = std::move(tracks);
     }
-    void segment(Bytes segment, milliseconds duration, int64_t start_unix_ms) override {
-        session_.window_.publish(std::move(segment), duration, start_unix_ms);
+    bool wants(MediaContainer container) override {
+        Lock lock(session_.mutex_);
+        return session_.wanted_.contains(container) && !session_.refused_.contains(container);
+    }
+    void cannot(MediaContainer container, std::string reason) override {
+        session_.logger_.warn("live channel " + session_.name_ + " cannot be shown in " +
+                              media_container_name(container) + ": " + reason);
+        {
+            Lock lock(session_.mutex_);
+            session_.refused_.insert_or_assign(container, std::move(reason));
+        }
+        session_.window(container).finish();
+    }
+    void init(MediaContainer container, Bytes init) override {
+        session_.window(container).start_run(std::move(init));
+    }
+    void segment(MediaContainer container, Bytes segment, milliseconds duration,
+                 int64_t start_unix_ms) override {
+        session_.window(container).publish(std::move(segment), duration, start_unix_ms);
         if (!std::exchange(live_, true)) {
             session_.retry_.succeeded();
             {
@@ -39,28 +57,41 @@ class LiveSession::Sink final : public LiveIngestSink {
 };
 
 LiveSession::LiveSession(std::string name, std::string channel, LiveSource& source,
-                         LiveIngest& ingest, MediaContainer container, LiveWindowLimits limits,
-                         RetainedMemoryLedger& ledger, const TimeSource& time, Logger& logger,
-                         LiveSessionTimes times)
+                         LiveIngest& ingest, LiveWindowLimits limits, RetainedMemoryLedger& ledger,
+                         const TimeSource& time, Logger& logger, LiveSessionTimes times)
     : name_(std::move(name)), channel_(std::move(channel)), source_(source), ingest_(ingest),
       time_(time), logger_(logger), times_(times),
-      window_(name_, container, limits, ledger, logger), mailbox_(std::make_shared<Mailbox>()),
-      watched_(time.now()) {}
+      fmp4_(name_, MediaContainer::fmp4, limits, ledger, logger),
+      mpegts_(name_, MediaContainer::mpegts, limits, ledger, logger),
+      mailbox_(std::make_shared<Mailbox>()), watched_(time.now()) {}
 
-bool LiveSession::join() {
+bool LiveSession::join(MediaContainer container) {
     Lock lock(mutex_);
+    if (refused_.contains(container))
+        return false;
+    wanted_.insert(container);
     watched_ = time_.now();
     return status_.state != State::ended;
 }
 
-LiveWindow::Awaited LiveSession::object(std::string_view name, std::function<void()> wake) {
-    join();
-    return window_.object(name, std::move(wake));
+LiveWindow::Awaited LiveSession::object(MediaContainer container, std::string_view name,
+                                        std::function<void()> wake) {
+    join(container);
+    return window(container).object(name, std::move(wake));
 }
 
-LiveWindow::Awaited LiveSession::playlist(std::function<void()> wake) {
-    join();
-    return window_.playlist(std::move(wake));
+LiveWindow::Awaited LiveSession::playlist(MediaContainer container, std::function<void()> wake) {
+    join(container);
+    return window(container).playlist(std::move(wake));
+}
+
+LiveWindow& LiveSession::window(MediaContainer container) {
+    return container == MediaContainer::mpegts ? mpegts_ : fmp4_;
+}
+
+void LiveSession::finish_windows() {
+    fmp4_.finish();
+    mpegts_.finish();
 }
 
 LiveSessionStatus LiveSession::status() const {
@@ -68,8 +99,20 @@ LiveSessionStatus LiveSession::status() const {
     return status_;
 }
 
+LiveSessionStatus LiveSession::status(MediaContainer container) const {
+    Lock lock(mutex_);
+    if (const auto refused = refused_.find(container); refused != refused_.end())
+        return {State::ended, true, refused->second};
+    return status_;
+}
+
+std::vector<LiveTrack> LiveSession::tracks() const {
+    Lock lock(mutex_);
+    return tracks_;
+}
+
 uint64_t LiveSession::held_bytes() const {
-    return window_.held_bytes();
+    return fmp4_.held_bytes() + mpegts_.held_bytes();
 }
 
 void LiveSession::run(const std::stop_token& stop) {
@@ -175,7 +218,7 @@ void LiveSession::end(bool refused, const std::string& reason) {
             return;
         status_ = {State::ended, refused, reason};
     }
-    window_.finish();
+    finish_windows();
     if (refused)
         logger_.warn("live channel " + name_ + " cannot be shown: " + reason);
     else
@@ -191,7 +234,7 @@ bool LiveSession::end_if_unwatched() {
             return false;
         status_ = {State::ended, false, {}};
     }
-    window_.finish();
+    finish_windows();
     logger_.info("live channel " + name_ + " is closed: nobody is watching");
     return true;
 }

@@ -31,8 +31,8 @@ LiveOpenResult failure(LiveOpenFailed::Why why, std::string reason) {
 }
 
 void one_segment(LiveIngestSink& sink) {
-    sink.init(bytes("init"));
-    sink.segment(bytes("abc"), 2s, 0);
+    sink.init(MediaContainer::fmp4, bytes("init"));
+    sink.segment(MediaContainer::fmp4, bytes("abc"), 2s, 0);
 }
 
 struct Rig {
@@ -43,10 +43,10 @@ struct Rig {
     FakeIngest ingest;
     LiveSessionTimes times;
     std::stop_source stop;
-    LiveSession session{"Quay",         "a",    source, ingest, MediaContainer::fmp4,
-                        {2s, 6s, 1000}, ledger, time,   logger, times};
+    LiveSession session{"Quay", "a", source, ingest, {2s, 6s, 1000}, ledger, time, logger, times};
 
     Rig() {
+        session.join(MediaContainer::fmp4);
         ingest.connection = [](LiveIngestSink& sink, const std::stop_token&) {
             one_segment(sink);
             return LiveIngestEnd{LiveIngestEnd::Why::lost, "the tide went out"};
@@ -56,7 +56,7 @@ struct Rig {
         return session.step(stop.get_token());
     }
     std::string playlist() {
-        const auto got = session.playlist([] {}).object;
+        const auto got = session.playlist(MediaContainer::fmp4, [] {}).object;
         return got ? std::string(got->begin(), got->end()) : std::string();
     }
     size_t logged(LogLevel level) const {
@@ -112,7 +112,7 @@ MACHA_FAST_TEST("live_session", test_a_source_that_stays_away_is_asked_ever_more
     std::vector<std::chrono::milliseconds> waits;
     for (int turn = 0; turn < 8; ++turn) {
         CHECK(rig.step() == 0ms);
-        CHECK(rig.session.join());
+        CHECK(rig.session.join(MediaContainer::fmp4));
         waits.push_back(rig.step().value_or(0ms));
         rig.time.advance(waits.back());
     }
@@ -129,8 +129,8 @@ MACHA_FAST_TEST("live_session", test_what_cannot_be_shown_ends_it) {
     CHECK(refused.session.status().refused);
     CHECK(refused.session.status().reason == "not for you");
     CHECK(!refused.step());
-    CHECK(!refused.session.join());
-    CHECK(refused.session.playlist([] {}).ended);
+    CHECK(!refused.session.join(MediaContainer::fmp4));
+    CHECK(refused.session.playlist(MediaContainer::fmp4, [] {}).ended);
     CHECK(refused.source.channels.size() == 1);
 
     Rig unusable;
@@ -148,13 +148,13 @@ MACHA_FAST_TEST("live_session", test_it_ends_when_nobody_watches) {
     Rig rig;
     size_t sent = 0;
     rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token& stop) {
-        sink.init(bytes("init"));
+        sink.init(MediaContainer::fmp4, bytes("init"));
         while (!stop.stop_requested() && sent < 100) {
             // One viewer, who last asks for something after the tenth.
             if (sent == 10)
-                rig.session.object("segment-000009.m4s", [] {});
+                rig.session.object(MediaContainer::fmp4, "segment-000009.m4s", [] {});
             rig.time.advance(2s);
-            sink.segment(bytes("abc"), 2s, 0);
+            sink.segment(MediaContainer::fmp4, bytes("abc"), 2s, 0);
             ++sent;
         }
         return LiveIngestEnd{};
@@ -163,7 +163,7 @@ MACHA_FAST_TEST("live_session", test_it_ends_when_nobody_watches) {
     CHECK(sent == 25); // 30 s after the tenth
     CHECK(rig.session.status().state == State::ended);
     CHECK(!rig.session.status().refused);
-    CHECK(!rig.session.join());
+    CHECK(!rig.session.join(MediaContainer::fmp4));
     CHECK(rig.logged(LogLevel::warn) == 0);
     CHECK(!rig.step());
     CHECK(rig.source.closed == std::vector<uint64_t>{1});
@@ -184,8 +184,8 @@ MACHA_FAST_TEST("live_session", test_a_viewer_who_leaves_before_the_answer_ends_
 MACHA_FAST_TEST("live_session", test_an_ingest_that_throws_is_a_lost_stream) {
     Rig rig;
     rig.ingest.connection = [](LiveIngestSink& sink, const std::stop_token&) {
-        sink.init(bytes("init"));
-        sink.segment(bytes("abc"), 3s, 0); // over the window's target
+        sink.init(MediaContainer::fmp4, bytes("init"));
+        sink.segment(MediaContainer::fmp4, bytes("abc"), 3s, 0); // over the window's target
         return LiveIngestEnd{};
     };
     CHECK(rig.step() == 0ms);
@@ -213,8 +213,8 @@ MACHA_FAST_TEST("live_session", test_an_answer_may_come_after_the_session) {
     source.next.reset();
     {
         Rig rig;
-        LiveSession session("Quay", "a", source, rig.ingest, MediaContainer::fmp4, {2s, 6s, 1000},
-                            rig.ledger, rig.time, rig.logger, rig.times);
+        LiveSession session("Quay", "a", source, rig.ingest, {2s, 6s, 1000}, rig.ledger, rig.time,
+                            rig.logger, rig.times);
         session.step(rig.stop.get_token());
     }
     REQUIRE(source.held.size() == 1);
@@ -251,4 +251,63 @@ MACHA_FAST_TEST("live_session", test_run_waits_for_the_answer_and_stops_when_tol
     CHECK(rig.playlist().find("#EXT-X-ENDLIST") != std::string::npos);
     CHECK(rig.source.closed == std::vector<uint64_t>{1});
     CHECK(rig.logged(LogLevel::warn) == 0);
+}
+
+MACHA_FAST_TEST("live_session", test_a_container_is_given_once_somebody_asks_for_it) {
+    Rig rig;
+    const std::vector<LiveTrack> tracks{{true, "h264", 160, 90, true, 0},
+                                        {false, "aac", 0, 0, false, 2}};
+    CHECK(rig.session.tracks().empty());
+    rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token&) {
+        sink.tracks(tracks);
+        CHECK(sink.wants(MediaContainer::fmp4));
+        CHECK(!sink.wants(MediaContainer::mpegts));
+        one_segment(sink);
+        size_t woken = 0;
+        const auto early = rig.session.playlist(MediaContainer::mpegts, [&] { ++woken; });
+        CHECK(!early.object && !early.ended);
+        CHECK(sink.wants(MediaContainer::mpegts));
+        sink.init(MediaContainer::mpegts, {});
+        sink.segment(MediaContainer::mpegts, bytes("defg"), 2s, 0);
+        CHECK(woken == 1);
+        return LiveIngestEnd{};
+    };
+    rig.step();
+    CHECK(rig.session.tracks() == tracks);
+    CHECK(rig.session.held_bytes() == 11);
+    const auto segment = rig.session.object(MediaContainer::mpegts, "segment-000000.ts", [] {});
+    REQUIRE(segment.object != nullptr);
+    CHECK(*segment.object == bytes("defg"));
+    CHECK(rig.playlist().find("segment-000000.m4s") != std::string::npos);
+    // Both end with the session.
+    rig.time.advance(rig.times.linger);
+    rig.step();
+    for (const auto container : {MediaContainer::fmp4, MediaContainer::mpegts})
+        CHECK(rig.session.object(container, "segment-000001.ts", [] {}).ended);
+}
+
+MACHA_FAST_TEST("live_session", test_a_container_that_does_not_fit_is_refused_alone) {
+    Rig rig;
+    rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token&) {
+        sink.cannot(MediaContainer::fmp4, "it is mpeg2video");
+        CHECK(!sink.wants(MediaContainer::fmp4));
+        const auto refused = rig.session.status(MediaContainer::fmp4);
+        CHECK(refused.state == State::ended);
+        CHECK(refused.refused);
+        CHECK(refused.reason == "it is mpeg2video");
+        CHECK(!rig.session.join(MediaContainer::fmp4));
+        CHECK(rig.session.playlist(MediaContainer::fmp4, [] {}).ended);
+        // The same viewer then takes the other.
+        CHECK(rig.session.join(MediaContainer::mpegts));
+        CHECK(!rig.session.status(MediaContainer::mpegts).refused);
+        sink.init(MediaContainer::mpegts, {});
+        sink.segment(MediaContainer::mpegts, bytes("abc"), 2s, 0);
+        return LiveIngestEnd{};
+    };
+    rig.step();
+    CHECK(rig.session.playlist(MediaContainer::mpegts, [] {}).object != nullptr);
+    // Asking for what is refused keeps no session open.
+    rig.time.advance(rig.times.linger);
+    CHECK(!rig.session.join(MediaContainer::fmp4));
+    CHECK(!rig.step());
 }

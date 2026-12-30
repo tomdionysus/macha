@@ -113,7 +113,7 @@ MACHA_FAST_TEST("live_inputs", test_a_channel_is_listed_and_watched_until_the_no
     const auto entry = rig.inputs.channels().find("quay:a");
     REQUIRE(entry);
     CHECK(entry->available);
-    const auto watch = rig.inputs.sessions().watch("quay:a");
+    const auto watch = rig.inputs.sessions().watch("quay:a", MediaContainer::fmp4);
     REQUIRE(std::holds_alternative<std::shared_ptr<LiveSession>>(watch));
     connected.wait();
 

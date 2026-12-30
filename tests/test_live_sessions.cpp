@@ -50,9 +50,9 @@ struct Rig {
         channels.set_channels("pier", {channel("a")});
         // One segment, after which nobody asks for anything more.
         ingest.connection = [this](LiveIngestSink& sink, const std::stop_token&) {
-            sink.init(bytes("init"));
+            sink.init(MediaContainer::fmp4, bytes("init"));
             time.advance(30s);
-            sink.segment(bytes("abc"), 2s, 0);
+            sink.segment(MediaContainer::fmp4, bytes("abc"), 2s, 0);
             return LiveIngestEnd{};
         };
     }
@@ -61,10 +61,10 @@ struct Rig {
         return got ? *got : nullptr;
     }
     std::shared_ptr<LiveSession> watch(const std::string& id) {
-        return session(sessions.watch(id));
+        return session(sessions.watch(id, MediaContainer::fmp4));
     }
     std::optional<Why> why_not(const std::string& id) {
-        const auto got = sessions.watch(id);
+        const auto got = sessions.watch(id, MediaContainer::fmp4);
         const auto* no = std::get_if<LiveNotWatched>(&got);
         CHECK(!no || !no->reason.empty());
         return no ? std::optional(no->why) : std::nullopt;
@@ -118,7 +118,7 @@ MACHA_FAST_TEST("live_sessions", test_a_refused_channel_is_not_asked_for_again_a
     rig.quay.next = LiveOpenFailed{LiveOpenFailed::Why::refused, "not for you"};
     REQUIRE(rig.watch("quay:a") != nullptr);
     CHECK(rig.run_next());
-    const auto got = rig.sessions.watch("quay:a");
+    const auto got = rig.sessions.watch("quay:a", MediaContainer::fmp4);
     const auto* no = std::get_if<LiveNotWatched>(&got);
     REQUIRE(no != nullptr);
     CHECK(no->why == Why::refused);
@@ -155,7 +155,7 @@ MACHA_FAST_TEST("live_sessions", test_stopping_ends_those_running_and_those_wait
     rig.sessions.run(rig.stop.get_token());
     CHECK(running->status().state == State::ended);
     CHECK(waiting->status().state == State::ended);
-    CHECK(waiting->playlist([] {}).ended);
+    CHECK(waiting->playlist(MediaContainer::fmp4, [] {}).ended);
     CHECK(rig.quay.channels == std::vector<std::string>{"a"});
 }
 
@@ -184,4 +184,22 @@ MACHA_FAST_TEST("live_sessions", test_a_session_that_throws_gives_its_place_back
     }
     CHECK(thrown);
     CHECK(rig.watch("quay:b"));
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_refused_container_leaves_the_channel_open_in_the_other) {
+    Rig rig;
+    const auto first = rig.watch("quay:a");
+    REQUIRE(first != nullptr);
+    rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token&) {
+        sink.cannot(MediaContainer::fmp4, "it is mpeg2video");
+        CHECK(rig.why_not("quay:a") == Why::refused);
+        CHECK(!sink.wants(MediaContainer::mpegts));
+        // Watching is enough to have it made: no playlist is asked for yet.
+        CHECK(rig.session(rig.sessions.watch("quay:a", MediaContainer::mpegts)) == first);
+        CHECK(sink.wants(MediaContainer::mpegts));
+        rig.stop.request_stop();
+        return LiveIngestEnd{};
+    };
+    CHECK(rig.run_next());
+    CHECK(rig.quay.channels == std::vector<std::string>{"a"});
 }

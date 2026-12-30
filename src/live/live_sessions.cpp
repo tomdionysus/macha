@@ -26,11 +26,11 @@ LiveSessions::LiveSessions(LiveSessionsLimits limits, const LiveChannels& channe
     : limits_(checked(limits)), channels_(channels), sources_(std::move(sources)), ingest_(ingest),
       ledger_(ledger), time_(time), logger_(logger) {}
 
-LiveWatch LiveSessions::watch(std::string_view id) {
+LiveWatch LiveSessions::watch(std::string_view id, MediaContainer container) {
     {
         // A channel that has left the list plays on for those who watch it.
         Lock lock(mutex_);
-        if (auto answer = known(id))
+        if (auto answer = known(id, container))
             return std::move(*answer);
     }
     const auto entry = channels_.find(id);
@@ -43,11 +43,12 @@ LiveWatch LiveSessions::watch(std::string_view id) {
         return LiveNotWatched{Why::later, "the node's retained memory is full"};
     auto session = std::make_shared<LiveSession>(
         entry->channel.name, entry->channel.id, sources_.at(entry->source).get(), ingest_,
-        MediaContainer::fmp4, limits_.window, ledger_, time_, logger_, limits_.times);
+        limits_.window, ledger_, time_, logger_, limits_.times);
+    session->join(container);
     {
         Lock lock(mutex_);
         // Another viewer may have come first.
-        if (auto answer = known(id))
+        if (auto answer = known(id, container))
             return std::move(*answer);
         if (running_ + waiting_.size() >= limits_.channels)
             return LiveNotWatched{Why::later, "the node has " + std::to_string(limits_.channels) +
@@ -59,7 +60,7 @@ LiveWatch LiveSessions::watch(std::string_view id) {
     return session;
 }
 
-std::optional<LiveWatch> LiveSessions::known(std::string_view id) {
+std::optional<LiveWatch> LiveSessions::known(std::string_view id, MediaContainer container) {
     const auto now = time_.now();
     std::erase_if(watched_, [&](const auto& item) {
         const auto& until = item.second.refused_until;
@@ -69,9 +70,9 @@ std::optional<LiveWatch> LiveSessions::known(std::string_view id) {
     if (found == watched_.end())
         return std::nullopt;
     const auto& session = found->second.session;
-    if (session->join())
+    if (session->join(container))
         return session;
-    if (const auto status = session->status(); status.refused)
+    if (const auto status = session->status(container); status.refused)
         return LiveNotWatched{Why::refused, status.reason};
     return std::nullopt;
 }

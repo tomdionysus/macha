@@ -62,9 +62,9 @@ class LiveSessions {
                  LiveIngest& ingest, RetainedMemoryLedger& ledger, const TimeSource& time,
                  Logger& logger);
 
-    // The session of the channel with this global id, started if there is none.
-    // Never waits for the source.
-    LiveWatch watch(std::string_view id);
+    // The session of the channel with this global id, started if there is none,
+    // joined in this container. Never waits for the source.
+    LiveWatch watch(std::string_view id, MediaContainer container);
 
     // Runs sessions, one after another, on the calling thread. When asked to
     // stop it ends the one it runs and any still waiting, then returns.
@@ -84,7 +84,8 @@ class LiveSessions {
     };
 
     // What there is to say of a channel without starting a session for it.
-    std::optional<LiveWatch> known(std::string_view id) MACHA_REQUIRES(mutex_);
+    std::optional<LiveWatch> known(std::string_view id, MediaContainer container)
+        MACHA_REQUIRES(mutex_);
     bool room() const;
     void ended(const Waiting& done);
 

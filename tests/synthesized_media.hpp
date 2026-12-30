@@ -85,8 +85,9 @@ struct SourceShape {
     // AC-3 or MP3 rather than AAC.
     bool ac3{};
     bool mp3{};
-    // H.264 rather than MPEG-4 part 2.
+    // H.264 or MPEG-2 rather than MPEG-4 part 2.
     bool h264{};
+    bool mpeg2{};
     bool sound_alone{};
     // Audio written as fixed-size chunks that ignore frame boundaries, timed by byte
     // as a CBR AVI is, so a seek lands mid-frame. For the avi muxer only.
@@ -221,8 +222,9 @@ inline Synthesized synthesize_source(const std::filesystem::path& path,
                                      const char* muxer = "matroska",
                                      const SourceShape& shape = {}) {
     // mpeg4: in every ordinary build, and fast, for tests the source codec is nothing to.
-    const auto* video_codec = shape.h264 ? avcodec_find_encoder_by_name("libx264")
-                                         : avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+    const auto* video_codec =
+        shape.h264 ? avcodec_find_encoder_by_name("libx264")
+                   : avcodec_find_encoder(shape.mpeg2 ? AV_CODEC_ID_MPEG2VIDEO : AV_CODEC_ID_MPEG4);
     const auto* audio_codec = avcodec_find_encoder(shape.ac3   ? AV_CODEC_ID_AC3
                                                    : shape.mp3 ? AV_CODEC_ID_MP3
                                                                : AV_CODEC_ID_AAC);

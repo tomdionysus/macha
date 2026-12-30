@@ -8,13 +8,17 @@
 extern "C" {
 #include <libavutil/mathematics.h>
 #include <libavutil/mem.h>
+#include <libavutil/opt.h>
 }
 
 #include <algorithm>
+#include <array>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace macha {
 namespace {
@@ -116,49 +120,82 @@ class Input {
 
 struct Track {
     AVStream* from{};
-    AVStream* to{};
-    AvFilterOwner filter;
     std::optional<int64_t> last_us;
-    MediaTimestampRepairState timestamps;
 };
 
-bool copied(const AVStream* stream) {
+LiveTrack described(const AVStream* stream) {
     const auto* codec = stream->codecpar;
-    const std::string_view name = avcodec_get_name(codec->codec_id);
-    if (codec->codec_type == AVMEDIA_TYPE_VIDEO)
-        return codec->width > 0 && codec->height > 0 && fmp4_video_copy_supported(name);
-    return codec->codec_type == AVMEDIA_TYPE_AUDIO && codec->sample_rate > 0 &&
-           fmp4_audio_copy_supported(name);
+    LiveTrack out;
+    out.video = codec->codec_type == AVMEDIA_TYPE_VIDEO;
+    out.codec = avcodec_get_name(codec->codec_id);
+    if (out.video) {
+        out.width = codec->width;
+        out.height = codec->height;
+        out.interlaced =
+            codec->field_order != AV_FIELD_UNKNOWN && codec->field_order != AV_FIELD_PROGRESSIVE;
+    } else {
+        out.channels = codec->ch_layout.nb_channels;
+    }
+    return out;
 }
 
-// The best sound that goes with `video`, or of the whole stream without one.
-// Null, and a warning, if there is sound but none that can be copied.
+const char* title(MediaContainer container) {
+    return container == MediaContainer::mpegts ? "MPEG-TS" : "MP4";
+}
+
+// The containers a live stream is copied into.
+constexpr std::array copy_containers{MediaContainer::fmp4, MediaContainer::mpegts};
+
+bool carries(MediaContainer container, const AVStream* stream) {
+    const auto* codec = stream->codecpar;
+    const std::string_view name = avcodec_get_name(codec->codec_id);
+    const bool mpegts = container == MediaContainer::mpegts;
+    if (codec->codec_type == AVMEDIA_TYPE_VIDEO)
+        return codec->width > 0 && codec->height > 0 &&
+               (mpegts ? mpegts_video_copy_supported(name) : fmp4_video_copy_supported(name));
+    return codec->codec_type == AVMEDIA_TYPE_AUDIO && codec->sample_rate > 0 &&
+           (mpegts ? mpegts_audio_copy_supported(name) : fmp4_audio_copy_supported(name));
+}
+
+// How many containers it can be copied into.
+std::ptrdiff_t carriers(const AVStream* stream) {
+    return std::ranges::count_if(
+        copy_containers, [&](MediaContainer container) { return carries(container, stream); });
+}
+
+// The sound that goes with `video`, or of the whole stream without one: of those
+// the most containers carry, the best. Null, and a warning, if there is sound but
+// none that can be copied.
 AVStream* choose_audio(AVFormatContext* in, const AVStream* video, Logger& logger) {
     const int best =
         av_find_best_stream(in, AVMEDIA_TYPE_AUDIO, -1, video ? video->index : -1, nullptr, 0);
     if (best < 0)
         return nullptr;
-    if (copied(in->streams[best]))
-        return in->streams[best];
+    auto* chosen = in->streams[best];
     const auto* program = video ? av_find_program_from_stream(in, nullptr, video->index) : nullptr;
     const unsigned count = program ? program->nb_stream_indexes : in->nb_streams;
     for (unsigned i = 0; i < count; ++i) {
         auto* stream = in->streams[program ? program->stream_index[i] : i];
-        if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && copied(stream))
-            return stream;
+        if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO &&
+            carriers(stream) > carriers(chosen))
+            chosen = stream;
     }
+    if (carriers(chosen))
+        return chosen;
     logger.warn(std::string("a live stream's sound is left out: ") +
                 avcodec_get_name(in->streams[best]->codecpar->codec_id) + " cannot be copied");
     return nullptr;
 }
 
-// An fMP4 muxer that writes into memory.
+// The stream in one container, muxed into memory from a keyframe on.
 class Output {
   public:
-    Output() {
+    explicit Output(MediaContainer container)
+        : container_(container), mpegts_(container == MediaContainer::mpegts) {
         AVFormatContext* raw = nullptr;
-        av_require(avformat_alloc_output_context2(&raw, nullptr, "mp4", nullptr),
-                   "create the fragmented MP4 muxer");
+        av_require(
+            avformat_alloc_output_context2(&raw, nullptr, mpegts_ ? "mpegts" : "mp4", nullptr),
+            "create the live muxer");
         format_.reset(raw);
         constexpr int size = 64 * 1024;
         auto* buffer = static_cast<uint8_t*>(av_malloc(size));
@@ -182,20 +219,36 @@ class Output {
     Output(const Output&) = delete;
     Output& operator=(const Output&) = delete;
 
-    AVStream* add(const AVStream* from) {
+    MediaContainer container() const {
+        return container_;
+    }
+
+    // Tracks are written by the order they are added in.
+    void add(const AVStream* from) {
         auto* to = avformat_new_stream(format_.get(), nullptr);
         if (!to)
             throw std::bad_alloc();
         av_require(avcodec_parameters_copy(to->codecpar, from->codecpar), "copy stream parameters");
-        to->codecpar->codec_tag =
-            from->codecpar->codec_id == AV_CODEC_ID_HEVC ? MKTAG('h', 'v', 'c', '1') : 0;
+        to->codecpar->codec_tag = !mpegts_ && from->codecpar->codec_id == AV_CODEC_ID_HEVC
+                                      ? MKTAG('h', 'v', 'c', '1')
+                                      : 0;
         to->time_base = from->time_base;
         to->sample_aspect_ratio = from->sample_aspect_ratio;
-        return to;
+        // The MPEG-TS muxer wants AAC as a transport stream has it.
+        lanes_.push_back({from, to, mpegts_ ? AvFilterOwner{} : aac_filter(from), {}});
+    }
+    // For a track this container does not carry.
+    void leave_out() {
+        lanes_.emplace_back();
     }
 
     void start() {
         AvDictionaryOwner options;
+        if (mpegts_) {
+            if (const int rc = avformat_write_header(format_.get(), options.put()); rc < 0)
+                throw Unusable("it cannot be put in MPEG-TS: " + av_error(rc));
+            return;
+        }
         // delay_moov: some init segments can only be written from a packet.
         // frag_discont and no edit list: a fragment says its own time, and the
         // tracks need no edit list to agree.
@@ -210,13 +263,50 @@ class Output {
             throw Unusable("it cannot be put in MP4: " + av_error(rc));
     }
 
-    void write(AVPacket* packet) {
-        av_require(av_interleaved_write_frame(format_.get(), packet), "mux a packet");
+    // Times are from `origin_us` on. The packet is left as it was.
+    void write(size_t track, const AVPacket* source, int64_t origin_us) {
+        auto& lane = lanes_[track];
+        if (!lane.to)
+            return;
+        const auto packet = make_av_packet();
+        av_require(av_packet_ref(packet.get(), source), "take a packet");
+        if (lane.filter) {
+            av_require(av_bsf_send_packet(lane.filter.get(), packet.get()), "filter a packet");
+            // A damaged frame is left out: one is no reason to connect again.
+            if (av_bsf_receive_packet(lane.filter.get(), packet.get()) < 0)
+                return;
+        }
+        const auto origin = av_rescale_q(origin_us, AV_TIME_BASE_Q, lane.from->time_base);
+        for (auto* time : {&packet->pts, &packet->dts})
+            if (*time != AV_NOPTS_VALUE)
+                *time = std::max<int64_t>(0, *time - origin);
+        av_packet_rescale_ts(packet.get(), lane.from->time_base, lane.to->time_base);
+        static_assert(AV_NOPTS_VALUE == kNoMediaTimestamp);
+        MediaPacketTimestamps times{packet->pts, packet->dts, packet->duration};
+        normalize_media_timestamps(lane.timestamps, times);
+        packet->pts = times.pts;
+        packet->dts = times.dts;
+        packet->duration = times.duration;
+        packet->stream_index = lane.to->index;
+        packet->pos = -1;
+        av_require(av_interleaved_write_frame(format_.get(), packet.get()), "mux a packet");
     }
 
-    // Ends the fragment. The first one also gives the init segment.
+    // Ends the segment. The first one also gives the init segment.
     Bytes cut(std::optional<Bytes>& init) {
         av_require(av_interleaved_write_frame(format_.get(), nullptr), "drain the interleaver");
+        if (mpegts_) {
+            av_require(av_write_frame(format_.get(), nullptr), "end a segment");
+            avio_flush(io_);
+            if (bytes_.empty())
+                throw Lost("it gave a segment without media");
+            // A player may begin at any segment, so each opens with the tables.
+            av_require(av_opt_set(format_->priv_data, "mpegts_flags", "+resend_headers", 0),
+                       "repeat the tables");
+            if (!init)
+                init.emplace();
+            return std::exchange(bytes_, {});
+        }
         // The first flush may write the delayed moov alone.
         for (int flush = 0; flush < 2 && !moof(); ++flush) {
             av_require(av_write_frame(format_.get(), nullptr), "end a fragment");
@@ -261,8 +351,18 @@ class Output {
         return std::nullopt;
     }
 
+    struct Lane {
+        const AVStream* from{};
+        AVStream* to{}; // null for a track that is left out
+        AvFilterOwner filter;
+        MediaTimestampRepairState timestamps;
+    };
+
+    const MediaContainer container_;
+    const bool mpegts_;
     AvOutputContextOwner format_;
     AVIOContext* io_{};
+    std::vector<Lane> lanes_;
     Bytes bytes_;
 };
 
@@ -280,7 +380,6 @@ class Connection {
         try {
             Input input(stream, watch_);
             choose(input.get());
-            output_.start();
             copy(input.get());
         } catch (const Lost&) {
             // Whatever libav made of being interrupted, this is why.
@@ -300,7 +399,7 @@ class Connection {
         if (const int best = av_find_best_stream(in, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
             best >= 0 && !(in->streams[best]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
             video = in->streams[best];
-            if (!copied(video))
+            if (!carriers(video))
                 throw Unusable(std::string("its picture is ") +
                                avcodec_get_name(video->codecpar->codec_id) +
                                ", which cannot be copied");
@@ -311,12 +410,49 @@ class Connection {
         // What is not wanted is not fetched either: HLS has a stream for each variant.
         for (unsigned i = 0; i < in->nb_streams; ++i)
             in->streams[i]->discard = AVDISCARD_ALL;
+        std::vector<LiveTrack> tracks;
         for (auto* stream : {video, audio}) {
             if (!stream)
                 continue;
             stream->discard = AVDISCARD_DEFAULT;
-            tracks_.push_back({stream, output_.add(stream), aac_filter(stream), {}, {}});
+            tracks_.push_back({stream, {}});
+            tracks.push_back(described(stream));
         }
+        sink_.tracks(std::move(tracks));
+    }
+
+    // Begins the containers that have come to be wanted. The next packet of the
+    // reference track is a keyframe.
+    void open_wanted() {
+        for (const auto container : copy_containers) {
+            if (std::ranges::find(asked_, container) != asked_.end() || !sink_.wants(container))
+                continue;
+            asked_.push_back(container);
+            try {
+                open(container);
+            } catch (const Unusable& error) {
+                sink_.cannot(container, error.what());
+            }
+        }
+    }
+
+    void open(MediaContainer container) {
+        Opened opened{std::make_unique<Output>(container), {}};
+        for (const auto& track : tracks_) {
+            if (carries(container, track.from)) {
+                opened.output->add(track.from);
+                continue;
+            }
+            const std::string codec = avcodec_get_name(track.from->codecpar->codec_id);
+            if (&track == &tracks_.front())
+                throw Unusable("it is " + codec + ", which " + title(container) +
+                               " does not carry");
+            logger_.warn("a live stream's sound is left out of " + std::string(title(container)) +
+                         ", which does not carry " + codec);
+            opened.output->leave_out();
+        }
+        opened.output->start();
+        outputs_.push_back(std::move(opened));
     }
 
     void copy(AVFormatContext* in) {
@@ -357,6 +493,7 @@ class Connection {
                     return;
                 origin_us_ = us;
                 start_unix_ms_ = unix_now_ms_();
+                open_wanted();
             }
             if (us < *origin_us_)
                 return;
@@ -366,56 +503,39 @@ class Connection {
         }
         if (stop_.stop_requested())
             return;
-        if (track.filter) {
-            av_require(av_bsf_send_packet(track.filter.get(), packet), "filter a packet");
-            // A damaged frame is left out: one is no reason to connect again.
-            if (av_bsf_receive_packet(track.filter.get(), packet) < 0)
-                return;
-        }
         held_ += static_cast<uint64_t>(packet->size);
         if (held_ > limits_.max_segment_bytes)
             throw Unusable("a segment of it is over " +
                            std::to_string(limits_.max_segment_bytes / (1024 * 1024)) + " MiB");
-        write(track, packet);
+        for (auto& opened : outputs_)
+            opened.output->write(static_cast<size_t>(&track - tracks_.data()), packet, *origin_us_);
     }
 
     // Cuts before the reference packet at `at_us` where a segment ends there.
     void follow(int64_t at_us, int64_t duration_us, bool key) {
         const auto into = at_us - segment_us_;
         const bool full = into + duration_us > target_us_;
-        if (into > 0 && (full || (key && into >= target_us_ / 2)))
+        if (into > 0 && (full || (key && into >= target_us_ / 2))) {
             cut(at_us);
+            if (key)
+                open_wanted();
+        }
         end_us_ = std::max(end_us_, at_us + std::max<int64_t>(duration_us, 0));
     }
 
-    void write(Track& track, AVPacket* packet) {
-        const auto origin = av_rescale_q(*origin_us_, AV_TIME_BASE_Q, track.from->time_base);
-        for (auto* time : {&packet->pts, &packet->dts})
-            if (*time != AV_NOPTS_VALUE)
-                *time = std::max<int64_t>(0, *time - origin);
-        av_packet_rescale_ts(packet, track.from->time_base, track.to->time_base);
-        static_assert(AV_NOPTS_VALUE == kNoMediaTimestamp);
-        MediaPacketTimestamps times{packet->pts, packet->dts, packet->duration};
-        normalize_media_timestamps(track.timestamps, times);
-        packet->pts = times.pts;
-        packet->dts = times.dts;
-        packet->duration = times.duration;
-        packet->stream_index = track.to->index;
-        packet->pos = -1;
-        output_.write(packet);
-    }
-
     void cut(int64_t at_us) {
-        const bool first = !init_;
-        auto segment = output_.cut(init_);
-        if (first)
-            sink_.init(*init_);
         // From the rounded ends, so that rounding never adds up. A gap in the
         // stream may reach past the target.
         const milliseconds duration{at_us / 1000 - segment_us_ / 1000};
-        sink_.segment(std::move(segment),
-                      std::clamp<milliseconds>(duration, milliseconds{1}, limits_.target),
-                      start_unix_ms_ + segment_us_ / 1000);
+        for (auto& [output, init] : outputs_) {
+            const bool first = !init;
+            auto segment = output->cut(init);
+            if (first)
+                sink_.init(output->container(), *init);
+            sink_.segment(output->container(), std::move(segment),
+                          std::clamp<milliseconds>(duration, milliseconds{1}, limits_.target),
+                          start_unix_ms_ + segment_us_ / 1000);
+        }
         segment_us_ = at_us;
         held_ = 0;
         watch_.deadline = watch_.time.now() + limits_.stall;
@@ -435,14 +555,19 @@ class Connection {
     Watch watch_;
     const int64_t target_us_;
 
-    Output output_;
+    struct Opened {
+        std::unique_ptr<Output> output;
+        std::optional<Bytes> init;
+    };
+
     std::vector<Track> tracks_; // the first is the one segments are cut by
-    std::optional<Bytes> init_;
-    std::optional<int64_t> origin_us_; // the stream's time of the first keyframe
-    int64_t start_unix_ms_{};          // and the wall clock's
-    int64_t segment_us_{};             // where the open segment begins, from the origin
-    int64_t end_us_{};                 // where what was read ends
-    uint64_t held_{};                  // bytes in the open segment
+    std::vector<Opened> outputs_;
+    std::vector<MediaContainer> asked_; // open, or refused
+    std::optional<int64_t> origin_us_;  // the stream's time of the first keyframe
+    int64_t start_unix_ms_{};           // and the wall clock's
+    int64_t segment_us_{};              // where the open segment begins, from the origin
+    int64_t end_us_{};                  // where what was read ends
+    uint64_t held_{};                   // bytes in the open segment
 };
 
 } // namespace
