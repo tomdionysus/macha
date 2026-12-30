@@ -45,7 +45,13 @@ was refused by it and is queued again). In order:
    (`test_storage_metadata.cpp:1585`, `collection_held()` false with no head known) and
    `test_a_head_set_aside_holds_claims_and_objects` (`test_maintenance_trace.cpp:695`, `accepted_heads().size() == 2`).
    Written in the Opus 5.6 window, never run before: diagnose (is the rule's code in `hold-tree` at all?) and report before
-   any mend; do not commit `refs/scratch/hold`. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
+   any mend; do not commit `refs/scratch/hold`.
+   The same run, the live layers: **window, sessions, config and inputs green** (each red first; inputs' `macha` built).
+   **ts not green:** red names `test_both_containers_come` and `test_a_container_wanted_later` and green group `libav_ingest`
+   match nothing in that tree; the other three named tests went red then green; its `macha` build failed (log overwritten by
+   the api step's; rebuild to read it). **api does not build:** `src/live/live_api.cpp:163` calls `std::string_view::contains`
+   (C++23; Macha is C++20). Mend each after reporting, then run ts and api again. Commit nothing from the
+   live layers until the ones before them are committed in order. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
    `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=`, `api bad=`). Step 1 (a head set aside is never dropped by age) is
    the staged index of `../macha-cluster` (branch `feature/cluster-model`, from `b68c80ae`); step 1 and the small rule
    together are `refs/scratch/hold`. When green: commit the index, then `git read-tree refs/scratch/hold` and commit that,
