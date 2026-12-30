@@ -37,10 +37,7 @@ was refused by it and is queued again). In order:
    (`feature/cluster-model` `f354abcb`, `5357635c`; on `feature/stack-config` as `72ec78da`, `44c5f2ae`), then window
    `01e33d57`, sessions `c01b475d`, config `3d3e2c58`, inputs `6dc95116`. Counts in `COMPLETED.md`. The head `6dc95116`
    built whole and passed whole on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48 (`combo-run.log`).
-   - **In progress:** the window layer's mended test, `test_what_it_holds_is_charged_to_the_node`, run once against
-     `red/window1` (charges nothing to the ledger) in combo-run's directory (`window-red.sh`, queued on build-1). It must
-     fail on its own check. Then report to LDC.
-   - **Then ts** (frozen in `ts-tree`, not committed; LDC's rule: the test comes from the layer's promise, "a player may
+   - **In progress: ts** (frozen in `ts-tree`, not committed; LDC's rule: the test comes from the layer's promise, "a player may
      begin at any segment", never from the flag). Written: `opens_with_tables` in `test_libav_ingest.cpp` (a PAT, then
      the PMT at the PID it names, before any media packet; the muxer's SDT may come first). `red/ts` split into three
      one-mutation reds, each run against its own test by full name: `red/ts-flag` (`+initial_discontinuity`) against

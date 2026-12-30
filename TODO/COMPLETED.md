@@ -14,7 +14,8 @@ Each proved red then green from its frozen tree (`build/scratch/*-tree`), then c
   rewritten from the rule's text (a joiner is held; a founder holding genesis alone is not; a sibling head holds claims
   and objects). Red fails on the rule's checks (test_maintenance_trace.cpp:711-714, 728; test_storage_metadata.cpp:1587,
   1600-1608). Green (build-2): storage_metadata 60, set_aside 5, two_heads 1, truncated 5, maintenance_trace 12.
-- The live window charged to the memory ledger (`01e33d57`). Reds fail (12-25); green live_window 13, live_session 9.
+- The live window charged to the memory ledger (`01e33d57`). Reds fail (12-25); the mended test_what_it_holds_is_charged_to_the_node fails red
+  on its own check (test_live_window.cpp:181, 187, 189; build-1, 12-30); green live_window 13, live_session 9.
 - One live session per watched channel (`c01b475d`). Six reds fail; green live_sessions 6, live_session 16, live_window 13.
 - Live sources in the configuration (`3d3e2c58`). Red fails; green runtime_dependencies 17, live_channels 7, live_plugin
   22, live_plugin_process 6, live_plugin_socket 2.
