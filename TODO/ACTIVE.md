@@ -48,17 +48,15 @@ was refused by it and is queued again). In order:
      copy, and from the eight overlays. Running on build-1 (task chain, logs `api3-run.log` then `api2-guard-red.log`;
      `api3-leftover.txt` lists any old remote processes): the fresh green (live_api and the api2 list, libav_ingest,
      macha's build), the eight reds under the guard ("ran 8 of 8"), then the guard's own red `CUT=2` (must say "SHORT
-     RUN: ran 2 of 8", exit 1). **The 16:19Z chain was stopped by the code-query tool restart before it wrote any result (`api3-run.log` holds only "on
-     corvus-jupiter"); the claim on build-1 may still be held and a remote build may still run: check, release, queue
-     again.** To rerun: read both logs; rerun what did not finish
-     (`STEP=api2 bash build/scratch/mend-run.sh` on a claim named `mend` whose job holds "Macha: 0.98.0 mends"; the
-     guard red with `CUT=2 REDS=1`). Results to LDC, then commit api with `layer-commit.sh ts-tree api-tree msg/api.txt`
-     (write the message with the reds and counts), push, combo on the commit (`REV=<id>`), report.
+     RUN: ran 2 of 8", exit 1). Queued again at 18:5xZ after a restart stopped the first chain before any result
+     (background chain; it holds a claim named `mend` on whichever Pi it got). If a session restarts mid-chain: read both
+     logs; rerun what did not finish (`STEP=api2 bash build/scratch/mend-run.sh` on a claim named `mend` whose job holds
+     "Macha: 0.98.0 mends"; the guard red with `CUT=2 REDS=1`). Then: results to LDC, commit api with
+     `layer-commit.sh ts-tree api-tree msg/api.txt` (write the message with the reds and counts), push, combo on the
+     commit (`REV=<id>`), report.
    - Next for the reds: `mend-run.sh` applies `build/scratch/red-patches/*.patch` with `git apply --check` first (a patch
      that fails is a hard failure); make each later layer's reds patches before its run.
-   - Code queries: code-query tool on the main tree (Tom, 12-30, in the global CLAUDE.md); plain tools on the frozen trees, which it
-     cannot see (LDC asked code-query tool for non-git trees). Tested 12-30; fault and gaps sent to the code-query tool session (a missing name
-     gives word matches: treat "by words" as not found; test macros are not definitions; no callers through wiring).
+   - Code queries: the indexed tool on the main tree; plain tools on the frozen trees under build/, which it cannot see.
    - The later trees (playback first) carry the old `test_libav_ingest.cpp`: copy in ts's before each is run.
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
      every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
