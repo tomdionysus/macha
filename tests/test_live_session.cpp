@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "live/live_session.hpp"
+#include "live_fakes.hpp"
 #include "stepped_time.hpp"
 #include "test_backend_support.hpp"
 #include "test_framework.hpp"
@@ -27,42 +28,6 @@ const LiveOpenResult quay = LiveStream{"https://quay.example/a.m3u8", {{"Referer
 
 LiveOpenResult failure(LiveOpenFailed::Why why, std::string reason) {
     return LiveOpenFailed{why, std::move(reason)};
-}
-
-// Answers an open at once with `next`, or holds it for the test when unset.
-struct FakeSource final : LiveSource {
-    uint64_t open(std::string channel, Opened opened) override {
-        channels.push_back(std::move(channel));
-        if (next)
-            opened(*next);
-        else
-            held.push_back(std::move(opened));
-        return channels.size();
-    }
-    void close(uint64_t request) override {
-        closed.push_back(request);
-    }
-
-    std::optional<LiveOpenResult> next{quay};
-    std::vector<std::string> channels;
-    std::vector<Opened> held;
-    std::vector<uint64_t> closed;
-};
-
-// Each connection is what the test says it is.
-struct FakeIngest final : LiveIngest {
-    LiveIngestEnd read(const LiveStream& stream, LiveIngestSink& sink,
-                       const std::stop_token& stop) override {
-        streams.push_back(stream);
-        return connection(sink, stop);
-    }
-
-    std::function<LiveIngestEnd(LiveIngestSink&, const std::stop_token&)> connection;
-    std::vector<LiveStream> streams;
-};
-
-Bytes bytes(std::string_view text) {
-    return {text.begin(), text.end()};
 }
 
 void one_segment(LiveIngestSink& sink) {
@@ -227,6 +192,20 @@ MACHA_FAST_TEST("live_session", test_an_ingest_that_throws_is_a_lost_stream) {
     CHECK(rig.session.status().state == State::connecting);
     CHECK(!rig.session.status().reason.empty());
     CHECK(rig.source.closed == std::vector<uint64_t>{1});
+}
+
+MACHA_FAST_TEST("live_session", test_a_source_that_throws_is_asked_again) {
+    Rig rig;
+    rig.source.fails = true;
+    CHECK(rig.step() == 0ms);
+    CHECK(rig.session.status().state == State::connecting);
+    CHECK(rig.session.status().reason == "the source fell over");
+    CHECK(rig.step() == rig.times.reconnect.initial_backoff);
+    rig.source.fails = false;
+    rig.time.advance(rig.times.reconnect.initial_backoff);
+    rig.step();
+    CHECK(rig.source.channels.size() == 1);
+    CHECK(!rig.playlist().empty());
 }
 
 MACHA_FAST_TEST("live_session", test_an_answer_may_come_after_the_session) {

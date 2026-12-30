@@ -373,6 +373,7 @@ set(MACHA_CORE_SOURCES
     src/live/live_channels.cpp
     src/live/live_plugin_source.cpp
     src/live/live_session.cpp
+    src/live/live_sessions.cpp
     src/live/live_window.cpp
     src/live/live_protocol.cpp
     src/live/plugin_socket.cpp
@@ -684,6 +685,7 @@ if(MACHA_BUILD_TESTS)
         tests/test_live_channels.cpp
         tests/test_live_plugin_source.cpp
         tests/test_live_session.cpp
+        tests/test_live_sessions.cpp
         tests/test_live_window.cpp
         tests/test_live_protocol.cpp
         tests/test_posix_plugin_process.cpp

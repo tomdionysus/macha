@@ -91,7 +91,12 @@ std::optional<milliseconds> LiveSession::step(const std::stop_token& stop) {
     if (!request_) {
         if (time_.now() < due_)
             return until(due_);
-        ask();
+        try {
+            ask();
+        } catch (const std::exception& error) {
+            lost(error.what());
+            return milliseconds{0};
+        }
     }
     std::optional<LiveOpenResult> answer;
     {
