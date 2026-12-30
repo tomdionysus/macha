@@ -59,6 +59,9 @@ struct MetadataHeadStanding {
     // When the head longest set aside was first set aside, unix ms; zero when
     // none is.
     uint64_t set_aside_since_ms{};
+    // Whether, at the last repair pass, collection waited for the accepted
+    // heads to become one that can be read.
+    bool collection_held{};
 };
 
 struct MetadataMutationTiming {

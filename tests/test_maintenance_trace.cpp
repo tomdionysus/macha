@@ -639,6 +639,95 @@ MACHA_TEST("maintenance_trace", test_trace_peer_unreachable_and_back) {
     check_against_fixture("peer-unreachable", node.trace());
 }
 
+// A head this node cannot count names objects that are in no inventory. While
+// it stands the claim on what it names stays, that object stays, and so does an
+// object nothing names; once the head has merged, collection goes on.
+MACHA_TEST("maintenance_trace", test_a_head_set_aside_holds_claims_and_objects) {
+    constexpr auto grace = 750ms;
+    TracedNode node("held-set-aside");
+    node.config().maintenance.garbage_grace = grace;
+    node.config().maintenance.no_progress_backoff = 500ms;
+    auto& service = node.start();
+    auto& fs = service.filesystem();
+    auto& store = service.store_node();
+    auto& replica = service.local_state().replica();
+    const auto sweeps = [&] {
+        for (int pass = 0; pass < 8; ++pass) {
+            node.advance_exactly(grace * 2);
+            node.advance_exactly(node.config().maintenance.foreground_quiet * 2);
+        }
+    };
+
+    write_file(fs, "/shared.bin", pattern(64 * 1024, 198));
+    auto theirs = fs.getattr("/shared.bin");
+    REQUIRE(theirs.extents.size() == 1);
+    const auto shared = theirs.extents.front().id;
+    const auto orphan_bytes = pattern(64 * 1024, 200);
+    const auto orphan = object_id(orphan_bytes);
+    REQUIRE(store.data().put(orphan, orphan_bytes));
+    node.settle();
+
+    // Another author's head beside this node's own, whose file names the same
+    // extent: a sibling, from the same parent, without this node's last
+    // mutation, so neither covers the other. Its tree's root is missing here,
+    // as when no node present has it.
+    const auto base = replica.committed();
+    const MetadataDot dot{random_node_id(), 1};
+    MetadataDelta delta;
+    stamp_entry_provenance(theirs, "/theirs.bin", nullptr, dot);
+    delta.upsert_entries["/theirs.bin"] = theirs;
+    auto snapshot =
+        with_namespace_delta(decode_snapshot(base.payload), service.store_context(), delta);
+    snapshot.mutation_sequences[dot.author] = dot.sequence;
+    const auto own = snapshot.mutation_sequences.find(service.node().node_id());
+    REQUIRE(own != snapshot.mutation_sequences.end());
+    REQUIRE(own->second > 0);
+    --own->second;
+    snapshot.merge_parents.clear();
+    const auto root = *snapshot.namespace_root;
+    const auto root_bytes = store.control().get(root);
+    REQUIRE(root_bytes.has_value());
+    REQUIRE(store.control().remove(root));
+    MetadataRecord head;
+    head.generation = base.generation;
+    head.previous = base.previous;
+    head.payload = encode_snapshot_v14(snapshot);
+    head.hash = metadata_hash(head.generation, head.previous, head.payload);
+    REQUIRE(replica.store_commit(head));
+    REQUIRE(replica.accept_commit(
+        MetadataAcceptance{head.generation, head.hash, 1, {service.node().node_id()}}));
+    // The node's own pass may have set it aside already.
+    (void)replica.set_aside(head.hash, 1'000);
+    REQUIRE(replica.accepted_heads().size() == 2);
+    REQUIRE(replica.usable_heads().size() == 1);
+    REQUIRE(replica.usable_heads().front().hash != head.hash);
+
+    fs.unlink("/shared.bin");
+    // An object's age is also its file's own, which the manual clock does not
+    // move.
+    std::this_thread::sleep_for(grace * 2);
+    sweeps();
+    REQUIRE(replica.acceptance(head.hash).has_value());
+    CHECK(store.claims().retained(RetentionClass::data, shared));
+    CHECK(store.data().has(shared));
+    CHECK(store.data().has(orphan));
+    CHECK(wait_until([&] { return service.metadata_manager().head_standing().collection_held; },
+                     10s));
+
+    REQUIRE(store.control().put(root, *root_bytes));
+    replica.clear_set_aside();
+    write_file(fs, "/after.bin", pattern(4096, 197));
+    CHECK(wait_until(
+        [&] {
+            sweeps();
+            return !store.data().has(orphan);
+        },
+        30s));
+    CHECK(replica.accepted_heads().size() == 1);
+    CHECK(fs.getattr("/theirs.bin").extents.front().id == shared);
+    CHECK(store.data().has(shared));
+}
+
 // A viewer arriving while a repair step runs makes the step yield. The pass
 // began with no viewer, so neither its busy wake nor the share's next turn is
 // set, and the credit is past an extent: repair must still come back within an

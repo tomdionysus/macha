@@ -41,6 +41,9 @@ class MetadataServer {
     uint64_t known_generation() const;
     // The highest generation a peer advertises that is news to this node.
     uint64_t remote_generation() const;
+    // While true the collector deletes nothing and releases no claim
+    // (MetadataReplica::collection_held).
+    bool collection_held() const;
 
   private:
     void route(MessageType, MessageRoutes::Handler);

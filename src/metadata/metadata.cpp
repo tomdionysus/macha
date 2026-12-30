@@ -3079,6 +3079,33 @@ void MetadataReplica::clear_set_aside() {
         persist(checkpoint_p_, *pending_checkpoint);
 }
 
+bool MetadataReplica::collection_held() const {
+    Lock lock(m_);
+    const bool several = accepted_heads_.size() > 1;
+    std::map<Hash256, std::string_view> now;
+    for (const auto& [hash, _] : accepted_heads_) {
+        if (unreconstructable_head_retry_at_.contains(hash))
+            now.emplace(hash, "unreadable");
+        else if (set_aside_.contains(hash))
+            now.emplace(hash, "set_aside");
+        // Its merge is tried again: the same wait, not a new one.
+        else if (const auto before = heads_not_counted_.find(hash);
+                 several && before != heads_not_counted_.end())
+            now.insert(*before);
+    }
+    for (const auto& [hash, reason] : now)
+        if (!heads_not_counted_.contains(hash))
+            Log::warn("metadata head not counted: no object is deleted and no claim released "
+                      "while it stands hash=" +
+                      hex(hash.bytes) + " reason=" + std::string(reason));
+    for (const auto& [hash, reason] : heads_not_counted_)
+        if (!now.contains(hash))
+            Log::warn("metadata head no longer holds collection hash=" + hex(hash.bytes) +
+                      " was=" + std::string(reason));
+    heads_not_counted_ = std::move(now);
+    return recovery_required_ || accepted_heads_.size() != 1 || !heads_not_counted_.empty();
+}
+
 std::vector<MetadataRecord> MetadataReplica::usable_heads() const {
     auto heads = accepted_heads();
     Lock lock(m_);

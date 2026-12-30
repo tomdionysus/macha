@@ -75,6 +75,10 @@ uint64_t MetadataServer::known_generation() const {
     return local > remote ? local : remote;
 }
 
+bool MetadataServer::collection_held() const {
+    return replica_.collection_held();
+}
+
 void MetadataServer::route(MessageType type, MessageRoutes::Handler handler) {
     routes_.bind(type, std::move(handler));
     bound_.push_back(type);
