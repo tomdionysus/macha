@@ -43,14 +43,18 @@ was refused by it and is queued again). In order:
      test_a_refused_container_leaves_the_stream_to_the_other (runtime); live_session test_a_container_is_given_once_
      somebody_asks_for_it, test_a_container_that_does_not_fit_is_refused_alone; live_sessions
      test_a_refused_container_leaves_the_channel_open_in_the_other (macha-tests).
-   - **api committed: e1973a82** (green on build-3; the eight reds "ran 8 of 8"; the guard red "SHORT RUN: ran 2
-     of 8", exit 1, on build-1). In progress: the combo on e1973a82 (`combo-api.log`, claim `combo`, 4 cores); its
-     result to LDC. Then playback-go: convert its red overlays to patches first (next item). Note: `layer-commit.sh`
-     takes tree names (`ts-tree`), not paths.
-   - Next for the reds: `mend-run.sh` applies `build/scratch/red-patches/*.patch` with `git apply --check` first (a patch
-     that fails is a hard failure); make each later layer's reds patches before its run.
-   - Code queries: the indexed tool on the main tree; plain tools on the frozen trees under build/, which it cannot see.
-   - The later trees (playback first) carry the old `test_libav_ingest.cpp`: copy in ts's before each is run.
+   - **api committed: e1973a82**, ACCEPTED by LDC (combo on build-3: build 0, macha-tests 759 of 759, runtime 51 of
+     51, `combo-api.log`).
+   - **In progress: playback** (`playback-tree`). api-tree's `test_libav_ingest.cpp` and `test_live_api.cpp` are
+     copied in. Seven one-mutation reds in `red-patches/pb-*.patch` (search, boundary, reseek, sound-cuts,
+     sound-encode, sound-copy, tables), each `git apply --check`ed outside the repository (GIT_CEILING_DIRECTORIES
+     build/scratch, or a subdirectory check skips silently). `mend-run.sh STEP=pb`: green (media_playback live_api
+     live_sessions node_services; media_engine libav_ingest in runtime; macha), then the seven reds, each by full name,
+     "pb ran 7 of 7"; then the guard red `CUT=2 REDS=1` ("SHORT RUN"). Results to LDC, then
+     `layer-commit.sh api-tree playback-tree <abs msg>` (tree names, not paths), push, combo, report.
+     `pb-tables` may pass: if so, the VOD MPEG-TS tables at each cut are untested; report it to LDC, never mend first.
+   - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
+     `test_live_api.cpp` into each tree first (channels, places, recording and shares change libav_ingest: merge).
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
      every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
      name that matches nothing. Causes on the audit list (`build/scratch/audit-2026-12-29.md`).
