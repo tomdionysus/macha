@@ -46,8 +46,10 @@ was refused by it and is queued again). In order:
      libav_ingest 16, `macha` builds).
    - **ts:** green (libav_ingest 16, live_session 20, live_sessions 8, live_inputs 3, live_window 13, node_services 9,
      `macha` builds) and its three `macha-tests` reds fail; its two runtime reds did not build, because `red/ts`'s
-     `libav_ingest.cpp` kept the old `containers` name. Mended 12-30; to run: only that red step (the configuration that
-     found it).
+     `libav_ingest.cpp` kept the old `containers` name. Mended; the step ran 12-30 on build-1: `test_a_container_wanted_later`
+     fails red as it should, but **`test_both_containers_come` passes red**: the red's `+initial_discontinuity` for
+     `+resend_headers` (`libav_ingest.cpp:304`) leaves each segment still opening with a table packet and readable alone.
+     Reported to LDC; no mend yet. Commit nothing from ts until settled.
    - **Then commit in the frozen order:** the index of `../macha-cluster`; then `git read-tree refs/scratch/hold` with
      hold-tree's two test files over it, the commit quoting the rule ("held unless exactly one head is accepted and
      readable"); bring both to `feature/stack-config`; then window, sessions, config, inputs, ts, api from their trees.
