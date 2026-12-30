@@ -43,17 +43,10 @@ was refused by it and is queued again). In order:
      test_a_refused_container_leaves_the_stream_to_the_other (runtime); live_session test_a_container_is_given_once_
      somebody_asks_for_it, test_a_container_that_does_not_fit_is_refused_alone; live_sessions
      test_a_refused_container_leaves_the_channel_open_in_the_other (macha-tests).
-   - **In progress: api** (`api-tree`). The eight reds that fail were accepted by LDC; `api-slash` passed, and its clause
-     (`id.find('/')`, `live_api.cpp:163`) is removed as a dead guard (Decisions) in api-tree, the later trees and the main
-     copy, and from the eight overlays. Running on build-1 (task chain, logs `api3-run.log` then `api2-guard-red.log`;
-     `api3-leftover.txt` lists any old remote processes): the fresh green (live_api and the api2 list, libav_ingest,
-     macha's build), the eight reds under the guard ("ran 8 of 8"), then the guard's own red `CUT=2` (must say "SHORT
-     RUN: ran 2 of 8", exit 1). Queued again at 18:5xZ after a restart stopped the first chain before any result
-     (background chain; it holds a claim named `mend` on whichever Pi it got). If a session restarts mid-chain: read both
-     logs; rerun what did not finish (`STEP=api2 bash build/scratch/mend-run.sh` on a claim named `mend` whose job holds
-     "Macha: 0.98.0 mends"; the guard red with `CUT=2 REDS=1`). Then: results to LDC, commit api with
-     `layer-commit.sh ts-tree api-tree msg/api.txt` (write the message with the reds and counts), push, combo on the
-     commit (`REV=<id>`), report.
+   - **api committed: e1973a82** (green on build-3; the eight reds "ran 8 of 8"; the guard red "SHORT RUN: ran 2
+     of 8", exit 1, on build-1). In progress: the combo on e1973a82 (`combo-api.log`, claim `combo`, 4 cores); its
+     result to LDC. Then playback-go: convert its red overlays to patches first (next item). Note: `layer-commit.sh`
+     takes tree names (`ts-tree`), not paths.
    - Next for the reds: `mend-run.sh` applies `build/scratch/red-patches/*.patch` with `git apply --check` first (a patch
      that fails is a hard failure); make each later layer's reds patches before its run.
    - Code queries: the indexed tool on the main tree; plain tools on the frozen trees under build/, which it cannot see.
