@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-29, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2026-12-30, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -17,12 +17,9 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - deleted live-a's 11-05 state copy and the `*.pre-migration.*` files on live-a and live-b;
   - every `/root/pre-*` kit made root-only, 700/600, on live-a, live-b and live-c.
 - Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
-- Now: branch `fix/metadata-dump-locks`, worktree `../macha-dump-locks`, from cc5707b5.
-  - `tests/test_metadata_dump_tool.cpp`, wired in CMake (`MACHA_METADATA_DUMP`): a running BareNode, a planted `packs/*.tmp` that must survive, and `--merge-deltas --objects` (without `--merge-deltas` or a heads file the tool never opens the store).
-  - The fix: with `--objects`, `tools/metadata_history_dump.cpp` takes `dagda::store::StorageLock` on the state and on the control path before any open, and refuses with exit 2 and "in use". Docs and CHANGELOG say so.
-  - 2026-12-29 on build-6, Dagda 0.6.1 prefix: red without the fix (exit 0, the planted `.tmp` deleted), green with it.
-  - Full suite on build-6: 731 of 731 pass. `2e214c4c` and `964563b2` (the copied-history.log limit in operations.md) pushed. LDC accepted it: a Dagda 0.5.0 node on Dannan 0.12.4 takes the same `flock(LOCK_EX|LOCK_NB)` on the same two `.macha.lock` files (read in the tagged sources), held for the tool's whole run.
-  - Held for 0.98.0 (the maintainer, 2026-12-29): develop gets nothing now. Bring the two commits into 0.98.0.
+- Done: the dump tool takes the store locks (`fix/metadata-dump-locks`, worktree `../macha-dump-locks`, `2e214c4c` and
+  `964563b2`, pushed; red then green on build-6; full suite 731 of 731; LDC accepted it). Held for 0.98.0 (the maintainer,
+  2026-12-29): develop gets nothing now; bring the two commits into 0.98.0.
 - Backups wait on Dagda (the maintainer chose "Ask Dagda for a live snapshot" over a daily rolling stop). Dagda took the request: an async `snapshot(target, deadline, executor, done)` on the running node, not in 0.9.0, placed by LDC and the maintainer. No live backups until it ships; then the backup step on it, and a restore drill on a build Pi copy.
 - Dagda 0.6.1's source, for reading only: `build/scratch/dagda-0.6.1`. The node locks state, control and backends there (`dagda/node.cpp:233`).
 
@@ -37,38 +34,28 @@ a layer is committed from its frozen tree only when green, one after another ("0
 only when no priority session waits for that machine, and still yields when asked (the maintainer, relayed by LDC,
 2026-12-26: "Start only when clear"; `build/scratch/clear.sh` checks it at the top of each run script; a run that exits 75
 was refused by it and is queued again). In order:
-1. `bash build/scratch/keep-go.sh` in the background (2026-12-29: `keep-run.sh` read in full before its first run since the
-   audit; a red test that passes now marks the run bad, where it only printed "passed").
-   **2026-12-30 run on build-6: step 1 green** (red: both named tests fail; green: they and `storage_metadata`,
-   `set_aside`, `two_heads`, `truncated`, `maintenance_trace` pass): commit it only once the small rule is settled (LDC 12-30). **The small rule is NOT green**:
-   red fails as it should, but green fails too: `test_collection_is_held_unless_one_head_is_accepted`
-   (`test_storage_metadata.cpp:1585`, `collection_held()` false with no head known) and
-   `test_a_head_set_aside_holds_claims_and_objects` (`test_maintenance_trace.cpp:695`, `accepted_heads().size() == 2`).
-   Written in the Opus 5.6 window, never run before: diagnose (is the rule's code in `hold-tree` at all?) and report before
-   any mend; do not commit `refs/scratch/hold`.
-   The same run, the live layers: **window, sessions, config and inputs green** (each red first; inputs' `macha` built).
-   **ts not green:** red names `test_both_containers_come` and `test_a_container_wanted_later` and green group `libav_ingest`
-   match nothing in that tree; the other three named tests went red then green; its `macha` build failed (log overwritten by
-   the api step's; rebuild to read it). **api does not build:** `src/live/live_api.cpp:163` calls `std::string_view::contains`
-   (C++23; Macha is C++20). Mend each after reporting, then run ts and api again. Commit nothing from the
-   live layers until the ones before them are committed in order.
-   **Causes, reported to LDC 12-30, no mend yet** (`build/scratch/audit-2026-12-29.md`): the small rule's code is sound; both
-   its tests are wrong (a founder holds genesis as one accepted head; the "other" head is a child of this node's, so it
-   supersedes rather than stands beside, and red failed for that reason, proving nothing). ts: `libav_ingest.cpp:146`'s new
-   `containers` array collides with the whitelist string of that name at line 30; its libav tests are in
-   `macha-tests-runtime`, which the script did not run. api: `live_api.cpp:163` `contains`.
-   **Mends made 12-30 on LDC's yes, in the frozen trees** (hold-tree's two tests from the rule's text, the founder case
-   kept as its own assertion; red/hold gains a `collection_held` that ignores the heads; `copy_containers` in ts-tree and
-   every later tree; `find` in api-tree and every later tree; both carried into the main tree's working copy).
-   `bash build/scratch/mend-go.sh` runs the three again, each test in the binary that holds it (log `mend-run.log`).
-   When green: commit in the frozen order, the hold commit taking hold-tree's two test files over `refs/scratch/hold`;
-   quote the rule ("held unless exactly one head is accepted and readable") in that commit. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
-   `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=`, `api bad=`). Step 1 (a head set aside is never dropped by age) is
-   the staged index of `../macha-cluster` (branch `feature/cluster-model`, from `b68c80ae`); step 1 and the small rule
-   together are `refs/scratch/hold`. When green: commit the index, then `git read-tree refs/scratch/hold` and commit that,
-   bring both commits to `feature/stack-config`, push to GitHub, tell LDC. The worktree's files hold more than this (the
-   standing port), so never commit them as the small rule. If the run asks for a mend, make the ref again. Then the live
-   layers' commits from their trees, in the log's order.
+1. The first layers, frozen in `build/scratch/*-tree`; logs `keep-run.log` (12-29/30, build-6) and `mend-run.log` (12-30,
+   build-2). Each is proved red then green, each test in the binary that holds it; a red that passes, or a name that
+   matches nothing, fails the run.
+   - **Green:** step 1 (a head set aside is never dropped by age; the staged index of `../macha-cluster`, branch
+     `feature/cluster-model`, from `b68c80ae`); the small rule, after its two tests were mended from the rule's text
+     (`hold-tree`; red: `red/hold`, a `collection_held` that ignores the heads, failing on the rule's own checks:
+     `test_maintenance_trace.cpp:711-714`, `test_storage_metadata.cpp:1587-1608`; green: storage_metadata 60,
+     set_aside 5, two_heads 1, truncated 5, maintenance_trace 12); live window, sessions, config, inputs; api (red 7 of 7
+     fail; green live_api 7, live_inputs 3, live_sessions 8, node_services 9, service_root 14, media_playback 21,
+     libav_ingest 16, `macha` builds).
+   - **ts:** green (libav_ingest 16, live_session 20, live_sessions 8, live_inputs 3, live_window 13, node_services 9,
+     `macha` builds) and its three `macha-tests` reds fail; its two runtime reds did not build, because `red/ts`'s
+     `libav_ingest.cpp` kept the old `containers` name. Mended 12-30; to run: only that red step (the configuration that
+     found it).
+   - **Then commit in the frozen order:** the index of `../macha-cluster`; then `git read-tree refs/scratch/hold` with
+     hold-tree's two test files over it, the commit quoting the rule ("held unless exactly one head is accepted and
+     readable"); bring both to `feature/stack-config`; then window, sessions, config, inputs, ts, api from their trees.
+     Push to GitHub and tell LDC with the counts. The worktree's files hold more than this (the standing port): never
+     commit them as the small rule.
+   - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, carried
+     into every later tree and the main tree's working copy. The causes are on the audit list
+     (`build/scratch/audit-2026-12-29.md`).
 2. `playback-go.sh` (the two playback faults), then `places-go.sh`, `channels-go.sh`, `recording-go.sh` (then the
    recording's adapter and wiring), `shares-go.sh`: each only when the one before is green and committed, as they share one
    directory on a Pi.
@@ -403,6 +390,11 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+
+- **2026-12-30, LDC: the three mends, on conditions.** The small rule's tests are settled from the rule's text, never from
+  what the code does, the founder case kept as its own assertion, and each red fails on the rule's own check; every test
+  name runs in the binary that holds it, and a name that matches nothing fails the run; `find` for `contains`. Reason:
+  the tests and the run script were written in the Opus 5.6 window and had never been run.
 
 - **2026-12-30, LDC: keep the frozen-tree order: commit nothing until the small rule is settled, step 1 included.**
   Diagnose the small rule, ts and api and report the causes before any mend. On the api layer the code changes, not the
