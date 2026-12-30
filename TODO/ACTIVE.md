@@ -37,15 +37,20 @@ was refused by it and is queued again). In order:
    (`feature/cluster-model` `f354abcb`, `5357635c`; on `feature/stack-config` as `72ec78da`, `44c5f2ae`), then window
    `01e33d57`, sessions `c01b475d`, config `3d3e2c58`, inputs `6dc95116`. Counts in `COMPLETED.md`. The head `6dc95116`
    built whole and passed whole on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48 (`combo-run.log`).
-   - **ts committed** (`22a80a42`, pushed, LDC's yes; reds and libav citations in its message and in
-     `build/scratch/audit-2026-12-30-ts.md`). **In progress:** its clean whole-tree run (`REV=22a80a42 bash
-     build/scratch/combo-run.sh`, claim `combo`, log `combo-ts-run.log`); report to LDC before anything else.
-   - **In progress: api** (`api-tree`; it now carries ts's committed `test_libav_ingest.cpp`). The old red held seven
-     mutations; now nine one-mutation reds `red/api-*`, each against its test by full name (`STEP=api2 bash
-     build/scratch/mend-run.sh`, claim `mend`, log `api2-run.log`). New checks in
-     test_a_session_is_its_accounts_and_its_stream_the_capabilitys for `live_api.cpp:163` (a path one step below the
-     collection only): reds `api-below`, `api-slash`. The slash clause may be unobservable (lookup is exact): if its
-     red passes, bring it to LDC as a finding before removing anything. Results to LDC, then commit api from its tree.
+   - **ts committed** (`22a80a42`, pushed, LDC's yes). Its clean whole-tree run on build-1 is green and accepted by LDC:
+     build 0, macha-tests 752 of 752, runtime 51 of 51 (`combo-ts-run.log`). The six new tests: libav_ingest
+     test_both_containers_come_from_one_connection, test_a_container_wanted_later_starts_at_a_keyframe,
+     test_a_refused_container_leaves_the_stream_to_the_other (runtime); live_session test_a_container_is_given_once_
+     somebody_asks_for_it, test_a_container_that_does_not_fit_is_refused_alone; live_sessions
+     test_a_refused_container_leaves_the_channel_open_in_the_other (macha-tests).
+   - **In progress: api** (`api-tree`). Green done (`api2-run.log`): live_api 7, live_inputs 3, live_sessions 8,
+     node_services 9, service_root 14, media_playback 21, libav_ingest 16, macha builds. Nine one-mutation reds `red/api-*`,
+     each against its test by full name. The first run ran only api-container (fails at test_live_api.cpp:288 as it must):
+     ssh read the pair list from stdin and the script said bad=0. Fixed (list on fd 3); the nine reds rerun
+     (`REDS=1 STEP=api2`, log `api2-reds-run.log`). Then, per LDC: the short-run guard in `mend-run.next.sh` (count
+     from the list, "ran N of 9") swapped in, and its own red `CUT=2` must fail with "SHORT RUN: ran 2 of 9". `api-slash`
+     may pass (lookup is exact): bring it to LDC as a finding before removing anything. Results to LDC, then commit api
+     with `layer-commit.sh ts-tree api-tree msg/api.txt`, push, combo on the commit, report.
    - The later trees (playback first) carry the old `test_libav_ingest.cpp`: copy in ts's before each is run.
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
      every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
