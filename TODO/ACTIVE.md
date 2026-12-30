@@ -45,14 +45,23 @@ was refused by it and is queued again). In order:
      test_a_refused_container_leaves_the_channel_open_in_the_other (macha-tests).
    - **api committed: e1973a82**, ACCEPTED by LDC (combo on build-3: build 0, macha-tests 759 of 759, runtime 51 of
      51, `combo-api.log`).
-   - **In progress: playback** (`playback-tree`). api-tree's `test_libav_ingest.cpp` and `test_live_api.cpp` are
-     copied in. Seven one-mutation reds in `red-patches/pb-*.patch` (search, boundary, reseek, sound-cuts,
-     sound-encode, sound-copy, tables), each `git apply --check`ed outside the repository (GIT_CEILING_DIRECTORIES
-     build/scratch, or a subdirectory check skips silently). `mend-run.sh STEP=pb`: green (media_playback live_api
-     live_sessions node_services; media_engine libav_ingest in runtime; macha), then the seven reds, each by full name,
-     "pb ran 7 of 7"; then the guard red `CUT=2 REDS=1` ("SHORT RUN"). Results to LDC, then
-     `layer-commit.sh api-tree playback-tree <abs msg>` (tree names, not paths), push, combo, report.
-     `pb-tables` may pass: if so, the VOD MPEG-TS tables at each cut are untested; report it to LDC, never mend first.
+   - **In progress: playback** (`playback-tree`; api-tree's `test_libav_ingest.cpp` and `test_live_api.cpp` copied in,
+     so it differs only in its own nine files). First run 12-30 on build-3 (`pb-run.log`): green all passed (media_playback
+     21, live_api 7, live_sessions 8, node_services 9; media_engine 9, libav_ingest 16; macha builds); "pb ran 7 of 7";
+     guard red "SHORT RUN: ran 2 of 7" (`pb-guard-red.log`). pb-search, pb-boundary and pb-reseek red at their own lines.
+     LDC's rulings 12-30, all to do before any commit:
+     - pb-sound-cuts did not build (has_video unused, -Werror): keep the removal of `|| !has_video`, add
+       `(void)has_video;` in the same patch.
+     - pb-sound-encode and pb-sound-copy fail at the same lines (953, 954, 956): add to test_sound_alone_is_cut_where_its_
+       plan_says, after the remux, `CHECK(audio != MediaTransform::copy || run.exit_code == 0);` and the same for
+       `transcode`, each on its own line.
+     - pb-tables passed: a GAP in the test. Move `opens_with_tables` (test_libav_ingest.cpp:146) unchanged into
+       `tests/synthesized_media.hpp` as the one definition; in the sound-alone test, for MPEG-TS, one CHECK per segment
+       naming its index (as `each_opens_with_tables` does). libav_ingest must stay 16 of 16. pb-tables must then fail at
+       the new line; if it still passes, report that the flag does nothing and change nothing.
+     - Then every red of that test again (sound-cuts, sound-encode, sound-copy, tables; pb-search too, same binary), its
+       green, the guard red; each red's failing file:line and message to LDC before any mend.
+     Then `layer-commit.sh api-tree playback-tree <abs msg>` (tree names, not paths), push, combo, report.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
      `test_live_api.cpp` into each tree first (channels, places, recording and shares change libav_ingest: merge).
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
@@ -393,6 +402,12 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-30, LDC: two mutations failing at the same line are not told apart by the test.** Reason: the test then
+  shows only that something broke, not which promise. Where it happens, an assertion that separates them goes in before
+  the mend, and the test's reds run again.
+- **2026-12-30, LDC (on Macha's objection): the MPEG-TS tables check is `opens_with_tables`, one definition, in
+  `tests/synthesized_media.hpp`.** Reason: "the first two packets are PAT and PMT" fails on correct output, as libav writes
+  the SDT first (mpegtsenc.c:1327, :1334 in 7.1.6); the ts layer's check allows that and nothing else before the tables.
 - **2026-12-30, LDC: each red is a one-mutation patch, never a full-file overlay.** Reason: an overlay silently undoes
   every later change to the tree, so a red can fail or pass for another reason. The script runs `git apply --check` first;
   a patch that no longer applies is a hard failure, never a skip. The api reds are in `build/scratch/red-patches/`
