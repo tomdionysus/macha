@@ -1,6 +1,27 @@
 # Completed and tested
 
-Last updated: 2026-12-29. Documents named below without a path are in `archive/`.
+Last updated: 2026-12-30. Documents named below without a path are in `archive/`.
+
+## 2026-12-30 -- 0.98.0: step 1, the small rule and four live layers committed
+
+Each proved red then green from its frozen tree (`build/scratch/*-tree`), then committed from it in order on
+`feature/stack-config` and pushed; each commit's index was checked file by file against its tree.
+
+- Step 1, a head set aside is never dropped by age (`72ec78da`; `f354abcb` on `feature/cluster-model`). Red:
+  test_a_set_aside_head_leaves_the_view, test_history_compacts_around_a_head_set_aside fail. Green (build-6):
+  storage_metadata, set_aside, two_heads, truncated, maintenance_trace.
+- The small rule, "held unless exactly one head is accepted and readable" (`44c5f2ae`; `5357635c`). Its two tests were
+  rewritten from the rule's text (a joiner is held; a founder holding genesis alone is not; a sibling head holds claims
+  and objects). Red fails on the rule's checks (test_maintenance_trace.cpp:711-714, 728; test_storage_metadata.cpp:1587,
+  1600-1608). Green (build-2): storage_metadata 60, set_aside 5, two_heads 1, truncated 5, maintenance_trace 12.
+- The live window charged to the memory ledger (`01e33d57`). Reds fail (12-25); green live_window 13, live_session 9.
+- One live session per watched channel (`c01b475d`). Six reds fail; green live_sessions 6, live_session 16, live_window 13.
+- Live sources in the configuration (`3d3e2c58`). Red fails; green runtime_dependencies 17, live_channels 7, live_plugin
+  22, live_plugin_process 6, live_plugin_socket 2.
+- The node's live inputs in the root (`6dc95116`). Three reds fail; green live_inputs 3, live_plugin 22, live_sessions 7,
+  node_services 9, service_root 14, lifecycle_record 2.
+- The head `6dc95116` whole, release build on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48.
+- The dump tool takes the store locks (`fix/metadata-dump-locks`, `2e214c4c`, `964563b2`; 731 of 731): held for 0.98.0.
 
 ## 2026-12-29 -- Read-only checks of the live nodes, live-node tidying, and the plans rationalised
 

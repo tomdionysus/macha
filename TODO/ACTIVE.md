@@ -17,9 +17,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - deleted live-a's 11-05 state copy and the `*.pre-migration.*` files on live-a and live-b;
   - every `/root/pre-*` kit made root-only, 700/600, on live-a, live-b and live-c.
 - Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
-- Done: the dump tool takes the store locks (`fix/metadata-dump-locks`, worktree `../macha-dump-locks`, `2e214c4c` and
-  `964563b2`, pushed; red then green on build-6; full suite 731 of 731; LDC accepted it). Held for 0.98.0 (the maintainer,
-  2026-12-29): develop gets nothing now; bring the two commits into 0.98.0.
+- The dump tool's lock fix (`fix/metadata-dump-locks`, `2e214c4c`, `964563b2`; in `COMPLETED.md`) is held for 0.98.0
+  (the maintainer, 2026-12-29): bring the two commits into 0.98.0; develop gets nothing now.
 - Backups wait on Dagda (the maintainer chose "Ask Dagda for a live snapshot" over a daily rolling stop). Dagda took the request: an async `snapshot(target, deadline, executor, done)` on the running node, not in 0.9.0, placed by LDC and the maintainer. No live backups until it ships; then the backup step on it, and a restore drill on a build Pi copy.
 - Dagda 0.6.1's source, for reading only: `build/scratch/dagda-0.6.1`. The node locks state, control and backends there (`dagda/node.cpp:233`).
 
@@ -28,40 +27,32 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
 may be a write in progress. Only on a stopped node or a copy. The read-only checks of 2026-12-28 and 29 are in `COMPLETED.md`.
 
 **Then: finish and release 0.98.0** (the maintainer, relayed by LDC, 2026-12-26: "0.98.0 first"). It carries the live crash
-fix: a JSON text nested more than 64 deep is refused (`8d775f06`). It is built on Dannan 0.13.1 and Dagda 0.6.1. Its layers
-are written and unbuilt, frozen in `build/scratch/*-tree` (this Mac only); each run script proves its layer red then green, and
+fix: a JSON text nested more than 64 deep is refused (`8d775f06`). It is built on Dannan 0.13.1 and Dagda 0.6.1. Its later layers
+are frozen in `build/scratch/*-tree` (this Mac only); each run script proves its layer red then green, and
 a layer is committed from its frozen tree only when green, one after another ("0.98.0: the layers", below). A run starts
 only when no priority session waits for that machine, and still yields when asked (the maintainer, relayed by LDC,
 2026-12-26: "Start only when clear"; `build/scratch/clear.sh` checks it at the top of each run script; a run that exits 75
 was refused by it and is queued again). In order:
-1. The first layers, frozen in `build/scratch/*-tree`; logs `keep-run.log` (12-29/30, build-6) and `mend-run.log` (12-30,
-   build-2). Each is proved red then green, each test in the binary that holds it; a red that passes, or a name that
-   matches nothing, fails the run.
-   - **Green:** step 1 (a head set aside is never dropped by age; the staged index of `../macha-cluster`, branch
-     `feature/cluster-model`, from `b68c80ae`); the small rule, after its two tests were mended from the rule's text
-     (`hold-tree`; red: `red/hold`, a `collection_held` that ignores the heads, failing on the rule's own checks:
-     `test_maintenance_trace.cpp:711-714`, `test_storage_metadata.cpp:1587-1608`; green: storage_metadata 60,
-     set_aside 5, two_heads 1, truncated 5, maintenance_trace 12); live window, sessions, config, inputs; api (red 7 of 7
-     fail; green live_api 7, live_inputs 3, live_sessions 8, node_services 9, service_root 14, media_playback 21,
-     libav_ingest 16, `macha` builds).
-   - **ts:** green (libav_ingest 16, live_session 20, live_sessions 8, live_inputs 3, live_window 13, node_services 9,
-     `macha` builds) and its three `macha-tests` reds fail; its two runtime reds did not build, because `red/ts`'s
-     `libav_ingest.cpp` kept the old `containers` name. Mended; the step ran 12-30 on build-1: `test_a_container_wanted_later`
-     fails red as it should, but **`test_both_containers_come` passes red**: the red's `+initial_discontinuity` for
-     `+resend_headers` (`libav_ingest.cpp:304`) leaves each segment still opening with a table packet and readable alone.
-     LDC's rule (12-30): the test comes from the layer's promise (a client joining at any segment decodes it alone):
-     each segment begins PAT, then the PMT at its PID, before any media packet. Then a PID dump, red against green,
-     decides: red fails it, the flag stays; red passes on every segment, the flag goes, the reason in the commit. Also a
-     test for the dropped `throw;` in `open_wanted` (a surviving mutant), red first. Both results to LDC before any mend.
-     ts and api are not committed until then.
-   - **Committing now (LDC's yes, 12-30), in the frozen order:** step 1 is `f354abcb` on `feature/cluster-model`. the index of `../macha-cluster`; then `git read-tree refs/scratch/hold` with
-     hold-tree's two test files over it, the commit quoting the rule ("held unless exactly one head is accepted and
-     readable"); bring both to `feature/stack-config`; then window, sessions, config, inputs, ts, api from their trees.
-     Push to GitHub and tell LDC with the counts. The worktree's files hold more than this (the standing port): never
-     commit them as the small rule.
-   - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, carried
-     into every later tree and the main tree's working copy. The causes are on the audit list
-     (`build/scratch/audit-2026-12-29.md`).
+1. The first layers. **Committed and pushed 12-30 (LDC's yes), in the frozen order:** step 1 and the small rule
+   (`feature/cluster-model` `f354abcb`, `5357635c`; on `feature/stack-config` as `72ec78da`, `44c5f2ae`), then window
+   `01e33d57`, sessions `c01b475d`, config `3d3e2c58`, inputs `6dc95116`. Counts in `COMPLETED.md`. The head `6dc95116`
+   built whole and passed whole on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48 (`combo-run.log`).
+   - **In progress:** the window layer's mended test, `test_what_it_holds_is_charged_to_the_node`, run once against
+     `red/window1` (charges nothing to the ledger) in combo-run's directory (`window-red.sh`, queued on build-1). It must
+     fail on its own check. Then report to LDC.
+   - **Then ts** (frozen in `ts-tree`, not committed; LDC's rule: the test comes from the layer's promise, "a player may
+     begin at any segment", never from the flag). Written: `opens_with_tables` in `test_libav_ingest.cpp` (a PAT, then
+     the PMT at the PID it names, before any media packet; the muxer's SDT may come first). `red/ts` split into three
+     one-mutation reds, each run against its own test by full name: `red/ts-flag` (`+initial_discontinuity`) against
+     `test_both_containers_come_from_one_connection`, `red/ts-throw` (rethrows after `cannot`) against
+     `test_a_refused_container_leaves_the_stream_to_the_other` (that test existed; a prefix had matched a live_sessions
+     test in the other binary instead), `red/ts-key` against `test_a_container_wanted_later_starts_at_a_keyframe`. Run:
+     `STEP=ts2 bash build/scratch/mend-run.sh` under a claim job named "Macha: 0.98.0 mends", claim name `mend`. If
+     ts-flag passes, the flag is redundant: drop it, the reason in the commit. Results to LDC before any mend; then
+     commit ts, then api (green; red 7 of 7), each from its tree over the head.
+   - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
+     every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
+     name that matches nothing. Causes on the audit list (`build/scratch/audit-2026-12-29.md`).
 2. `playback-go.sh` (the two playback faults), then `places-go.sh`, `channels-go.sh`, `recording-go.sh` (then the
    recording's adapter and wiring), `shares-go.sh`: each only when the one before is green and committed, as they share one
    directory on a Pi.
@@ -397,6 +388,9 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-30, LDC: the committed head is built and run whole, and a test changed after its red is run red again.**
+  Reason: the live layers were frozen before step 1 and the small rule, so the combination had never been built; a
+  test changed after its red has no red. Also: one mutation per red, each test named in full in its own binary.
 - **2026-12-30, LDC: commit the six green layers; ts and api wait.** Step 1, the small rule, window, sessions, config
   and inputs, each red having failed on its own checks. MPEG-TS's test is written from the layer's promise, never from
   the flag. Reason: one ts red passed, so that layer is not proved.
