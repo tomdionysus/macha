@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "live/live_window.hpp"
+#include "test_backend_support.hpp"
 #include "test_framework.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 using namespace macha;
+using namespace macha::test_support;
 using namespace std::chrono_literals;
 
 namespace {
@@ -24,12 +28,25 @@ void ignore() {}
 
 // Segments of two seconds, each holding its own number.
 struct Rig {
+    CapturingLogger logger{LogLevel::info};
+    // One byte is control's; a window alone may have the rest.
+    RetainedMemoryLedger ledger;
     LiveWindow window;
     int published = 0;
 
     explicit Rig(LiveWindowLimits limits = {2s, 6s, 1 << 20},
-                 MediaContainer container = MediaContainer::fmp4)
-        : window(container, limits) {}
+                 MediaContainer container = MediaContainer::fmp4, uint64_t memory = 1 << 20)
+        : ledger(memory + 1, 1, 1, 1, 1), window("Quay", container, limits, ledger, logger) {}
+    uint64_t charge() const {
+        const auto stats = ledger.stats();
+        CHECK(stats.owner_bytes[static_cast<size_t>(MemoryOwner::playback_segment)] ==
+              stats.used_bytes);
+        return stats.used_bytes;
+    }
+    size_t logged(LogLevel level) const {
+        return static_cast<size_t>(
+            std::ranges::count(logger.records, level, &std::pair<LogLevel, std::string>::first));
+    }
     void publish(int count, size_t size = 0) {
         for (; count > 0; --count, ++published) {
             auto body = bytes(std::to_string(published));
@@ -148,6 +165,68 @@ MACHA_FAST_TEST("live_window", test_the_byte_limit_shortens_the_window_to_three_
     CHECK(unlisted.lists("#EXT-X-MEDIA-SEQUENCE:6"));
     CHECK(!unlisted.ended("segment-000005.m4s"));
     CHECK(unlisted.ended("segment-000004.m4s"));
+}
+
+MACHA_FAST_TEST("live_window", test_what_it_holds_is_charged_to_the_node) {
+    Rig rig;
+    {
+        LiveWindow window("Pier", MediaContainer::fmp4, {2s, 6s, 1 << 20}, rig.ledger, rig.logger);
+        std::shared_ptr<const Bytes> reading;
+        for (int run = 0; run < 2; ++run) {
+            window.start_run(bytes("init"));
+            for (int at = 0; at < 9; ++at) {
+                window.publish(Bytes(1000), 2s, noon);
+                // What a viewer is being sent stays charged after the window drops it.
+                const bool dropped = reading && window.object("segment-000008.m4s", ignore).ended;
+                CHECK(rig.charge() == window.held_bytes() + (dropped ? 1000 : 0));
+            }
+            if (run == 0)
+                reading = window.object("segment-000008.m4s", ignore).object;
+        }
+        CHECK(window.object("segment-000008.m4s", ignore).ended);
+        CHECK(rig.charge() == window.held_bytes() + 1000);
+        reading.reset();
+        CHECK(rig.charge() == window.held_bytes());
+    }
+    CHECK(rig.charge() == 0);
+    CHECK(rig.logger.records.empty());
+}
+
+MACHA_FAST_TEST("live_window", test_a_full_ledger_shortens_the_window_to_three_targets) {
+    Rig rig({2s, 10s, 1 << 20}, MediaContainer::fmp4, 10'000);
+    rig.window.start_run(bytes("init"));
+    rig.publish(5, 1000);
+    CHECK(rig.logged(LogLevel::warn) == 0);
+    // Somebody else takes all that is left, and more.
+    auto other = rig.ledger.restore(WorkClass::foreground, MemoryOwner::cache, 10'000);
+    const auto held = [&] { return rig.ledger.stats().used_bytes - 10'000; };
+    rig.publish(1, 1000);
+    CHECK(rig.lists("#EXT-X-MEDIA-SEQUENCE:3"));
+    CHECK(rig.window.held_bytes() == 3004);
+    CHECK(held() == 3004);
+    rig.publish(5, 1000);
+    CHECK(rig.lists("#EXT-X-MEDIA-SEQUENCE:8"));
+    CHECK(rig.object("segment-000010.m4s").size() == 1000);
+    CHECK(held() == 3004);
+    CHECK(rig.logged(LogLevel::warn) == 1);
+    CHECK(rig.logged(LogLevel::info) == 0);
+    // With room again it grows back, and says so once.
+    other.reset();
+    rig.publish(10, 1000);
+    CHECK(rig.lists("#EXT-X-MEDIA-SEQUENCE:16"));
+    CHECK(rig.logged(LogLevel::warn) == 1);
+    CHECK(rig.logged(LogLevel::info) == 1);
+}
+
+MACHA_FAST_TEST("live_window", test_a_full_ledger_takes_first_what_has_left_the_playlist) {
+    Rig rig({2s, 6s, 1 << 20}, MediaContainer::fmp4, 5500);
+    rig.window.start_run(bytes("init"));
+    rig.publish(9, 1000);
+    CHECK(rig.lists("#EXT-X-MEDIA-SEQUENCE:6"));
+    CHECK(rig.object("segment-000004.m4s").size() == 1000);
+    CHECK(rig.ended("segment-000003.m4s"));
+    CHECK(rig.charge() == 5004);
+    CHECK(rig.logger.records.empty()); // it lists all it should
 }
 
 MACHA_FAST_TEST("live_window", test_a_reader_ahead_of_the_stream_is_woken_once) {

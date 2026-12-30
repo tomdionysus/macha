@@ -7,6 +7,7 @@
 #include "live/live_source.hpp"
 #include "live/live_window.hpp"
 #include "log.hpp"
+#include "retained_memory.hpp"
 #include "retry_policy.hpp"
 
 #include <chrono>
@@ -54,8 +55,8 @@ class LiveSession {
     // `name` is the channel's in the log and `channel` its id at the source.
     // All it is handed by reference outlives it.
     LiveSession(std::string name, std::string channel, LiveSource& source, LiveIngest& ingest,
-                MediaContainer container, LiveWindowLimits limits, const TimeSource& time,
-                Logger& logger, LiveSessionTimes times);
+                MediaContainer container, LiveWindowLimits limits, RetainedMemoryLedger& ledger,
+                const TimeSource& time, Logger& logger, LiveSessionTimes times);
 
     // Viewer side, from any thread. HLS viewers hold no connection, so each of
     // these counts as a sign of one.

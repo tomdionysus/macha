@@ -2,7 +2,9 @@
 #pragma once
 
 #include "contract/thread_safety.hpp"
+#include "log.hpp"
 #include "media/media_engine.hpp"
+#include "retained_memory.hpp"
 #include "types.hpp"
 
 #include <chrono>
@@ -33,10 +35,17 @@ struct LiveWindowLimits {
 // The stream is a series of runs, one for each time the source was connected.
 // Timestamps and codecs may change between runs, so each is marked as a
 // discontinuity and has its own init segment.
+//
+// What it holds is charged to the node's ledger for as long as the window or a
+// reader has it. When the ledger is full the window shortens, to three targets
+// at the least, and takes the new segment all the same.
 class LiveWindow {
   public:
+    // `name` is the channel's in the log. The ledger and the logger outlive the
+    // window and every object read from it.
     // Throws std::invalid_argument for limits outside what they say above.
-    LiveWindow(MediaContainer container, LiveWindowLimits limits);
+    LiveWindow(std::string name, MediaContainer container, LiveWindowLimits limits,
+               RetainedMemoryLedger& ledger, Logger& logger);
 
     // Producer side.
     // The source is connected (again). `init` is the run's init segment, empty
@@ -80,13 +89,25 @@ class LiveWindow {
     };
     using Wakers = std::vector<std::function<void()>>;
 
+    // The bytes with their charge, after making room for them. `coming` is how
+    // much they add to the playlist. Called with no lock held: the ledger may
+    // have others give memory back before it answers.
+    std::shared_ptr<const Bytes> charged(Bytes bytes, std::chrono::milliseconds coming);
     std::string segment_name(uint64_t number) const;
     std::string playlist_text() const MACHA_REQUIRES(mutex_);
-    void trim() MACHA_REQUIRES(mutex_);
+    // True when the window is as long as its own limits let it be.
+    bool trim() MACHA_REQUIRES(mutex_);
+    // Drops the oldest segment, unless that leaves less than three targets
+    // listed once `coming` is added.
+    bool shorten(std::chrono::milliseconds coming) MACHA_REQUIRES(mutex_);
     void drop_oldest() MACHA_REQUIRES(mutex_);
 
+    const std::string name_;
     const MediaContainer container_;
     const LiveWindowLimits limits_;
+    RetainedMemoryLedger& ledger_;
+    Logger& logger_;
+    bool short_{}; // the producer's: the ledger has kept the window from its length
 
     mutable Mutex mutex_;
     std::shared_ptr<const Run> run_ MACHA_GUARDED_BY(mutex_); // the producer's

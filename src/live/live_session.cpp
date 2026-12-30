@@ -40,10 +40,12 @@ class LiveSession::Sink final : public LiveIngestSink {
 
 LiveSession::LiveSession(std::string name, std::string channel, LiveSource& source,
                          LiveIngest& ingest, MediaContainer container, LiveWindowLimits limits,
-                         const TimeSource& time, Logger& logger, LiveSessionTimes times)
+                         RetainedMemoryLedger& ledger, const TimeSource& time, Logger& logger,
+                         LiveSessionTimes times)
     : name_(std::move(name)), channel_(std::move(channel)), source_(source), ingest_(ingest),
-      time_(time), logger_(logger), times_(times), window_(container, limits),
-      mailbox_(std::make_shared<Mailbox>()), watched_(time.now()) {}
+      time_(time), logger_(logger), times_(times),
+      window_(name_, container, limits, ledger, logger), mailbox_(std::make_shared<Mailbox>()),
+      watched_(time.now()) {}
 
 bool LiveSession::join() {
     Lock lock(mutex_);

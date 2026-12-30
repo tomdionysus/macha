@@ -73,12 +73,13 @@ void one_segment(LiveIngestSink& sink) {
 struct Rig {
     SteppedTime time;
     CapturingLogger logger{LogLevel::info};
+    RetainedMemoryLedger ledger{1 << 20, 1, 1, 1, 1};
     FakeSource source;
     FakeIngest ingest;
     LiveSessionTimes times;
     std::stop_source stop;
-    LiveSession session{"Quay",         "a",  source, ingest, MediaContainer::fmp4,
-                        {2s, 6s, 1000}, time, logger, times};
+    LiveSession session{"Quay",         "a",    source, ingest, MediaContainer::fmp4,
+                        {2s, 6s, 1000}, ledger, time,   logger, times};
 
     Rig() {
         ingest.connection = [](LiveIngestSink& sink, const std::stop_token&) {
@@ -234,7 +235,7 @@ MACHA_FAST_TEST("live_session", test_an_answer_may_come_after_the_session) {
     {
         Rig rig;
         LiveSession session("Quay", "a", source, rig.ingest, MediaContainer::fmp4, {2s, 6s, 1000},
-                            rig.time, rig.logger, rig.times);
+                            rig.ledger, rig.time, rig.logger, rig.times);
         session.step(rig.stop.get_token());
     }
     REQUIRE(source.held.size() == 1);

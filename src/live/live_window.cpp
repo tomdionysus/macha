@@ -48,13 +48,48 @@ LiveWindowLimits checked(LiveWindowLimits limits) {
     return limits;
 }
 
+struct Charged {
+    RetainedMemoryLedger::Lease lease;
+    Bytes bytes;
+};
+
 } // namespace
 
-LiveWindow::LiveWindow(MediaContainer container, LiveWindowLimits limits)
-    : container_(container), limits_(checked(limits)) {}
+LiveWindow::LiveWindow(std::string name, MediaContainer container, LiveWindowLimits limits,
+                       RetainedMemoryLedger& ledger, Logger& logger)
+    : name_(std::move(name)), container_(container), limits_(checked(limits)), ledger_(ledger),
+      logger_(logger) {}
+
+std::shared_ptr<const Bytes> LiveWindow::charged(Bytes bytes, milliseconds coming) {
+    if (bytes.empty())
+        return std::make_shared<const Bytes>();
+    constexpr auto work = WorkClass::foreground;
+    constexpr auto owner = MemoryOwner::playback_segment;
+    auto lease = ledger_.try_acquire(work, owner, bytes.size());
+    while (!lease) {
+        bool listed = false;
+        {
+            Lock lock(mutex_);
+            listed = unlisted_ == 0;
+            if (!shorten(coming))
+                break;
+        }
+        if (listed && !std::exchange(short_, true))
+            logger_.warn("live channel " + name_ + " keeps less than its " +
+                         std::to_string(limits_.listed.count()) +
+                         " s: the node's retained memory is full");
+        lease = ledger_.try_acquire(work, owner, bytes.size());
+    }
+    // At its shortest the window takes the bytes all the same. They are on the
+    // heap already, so the ledger is told and others wait for them to go.
+    if (!lease)
+        lease = ledger_.restore(work, owner, bytes.size());
+    auto held = std::make_shared<const Charged>(Charged{std::move(*lease), std::move(bytes)});
+    return {held, &held->bytes};
+}
 
 void LiveWindow::start_run(Bytes init) {
-    auto held = std::make_shared<const Bytes>(std::move(init));
+    auto held = charged(std::move(init), milliseconds{0});
     Lock lock(mutex_);
     // A run that gave no segment was in no playlist, so its number is used again.
     uint64_t number = 0;
@@ -66,8 +101,9 @@ void LiveWindow::start_run(Bytes init) {
 void LiveWindow::publish(Bytes segment, milliseconds duration, int64_t start_unix_ms) {
     if (duration <= milliseconds{0} || duration > limits_.target)
         throw std::invalid_argument("a live segment's duration does not fit the target");
-    auto bytes = std::make_shared<const Bytes>(std::move(segment));
+    auto bytes = charged(std::move(segment), duration);
     Wakers wakers;
+    bool full = false;
     {
         Lock lock(mutex_);
         if (!run_ || finished_)
@@ -77,9 +113,11 @@ void LiveWindow::publish(Bytes segment, milliseconds duration, int64_t start_uni
         listed_ += duration;
         held_ += duration;
         segments_.push_back({next_++, run_, first, std::move(bytes), duration, start_unix_ms});
-        trim();
+        full = trim();
         wakers.swap(wakers_);
     }
+    if (full && std::exchange(short_, false))
+        logger_.info("live channel " + name_ + " is back to its full length");
     for (const auto& wake : wakers)
         wake();
 }
@@ -95,23 +133,34 @@ void LiveWindow::finish() {
         wake();
 }
 
-void LiveWindow::trim() {
-    while (listed_ - segments_[unlisted_].duration >= limits_.listed)
+bool LiveWindow::trim() {
+    bool full = false;
+    while (listed_ - segments_[unlisted_].duration >= limits_.listed) {
         listed_ -= segments_[unlisted_++].duration;
+        full = true;
+    }
     // A playlist read just before a segment left it is still being played for
     // as long as that playlist and the segment last (RFC 8216, 6.2.2).
     while (unlisted_ > 0 &&
            held_ - listed_ - segments_.front().duration >= limits_.listed + limits_.target)
         drop_oldest();
     while (bytes_ > limits_.max_bytes) {
-        if (unlisted_ == 0) {
-            if (listed_ - segments_.front().duration < 3 * limits_.target)
-                break;
-            listed_ -= segments_.front().duration;
-            ++unlisted_;
-        }
-        drop_oldest();
+        full = true;
+        if (!shorten(milliseconds{0}))
+            break;
     }
+    return full;
+}
+
+bool LiveWindow::shorten(milliseconds coming) {
+    if (unlisted_ == 0) {
+        if (segments_.empty() || listed_ + coming - segments_.front().duration < 3 * limits_.target)
+            return false;
+        listed_ -= segments_.front().duration;
+        ++unlisted_;
+    }
+    drop_oldest();
+    return true;
 }
 
 void LiveWindow::drop_oldest() {
