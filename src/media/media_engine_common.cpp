@@ -57,6 +57,9 @@ std::optional<HlsVodPlan> reseek_hls_vod(const HlsVodPlan& prepared,
             prepared.source_duration_seconds, prepared.picture_end_seconds, requested_seconds,
             prepared.seek_segment_seconds);
     }
+    result.segment_durations = media_vod::without_boundaries_before(
+        std::move(result.segment_durations),
+        prepared.picture_before_sound_seconds - result.playback.seek.count() / 1000.0);
     return result;
 }
 

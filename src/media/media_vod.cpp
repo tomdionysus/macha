@@ -153,6 +153,18 @@ std::vector<double> fixed_durations(double duration_seconds, double picture_end_
     return durations;
 }
 
+std::vector<double> without_boundaries_before(std::vector<double> durations, double seconds) {
+    if (durations.empty() || !(seconds > 0.0))
+        return durations;
+    size_t kept = 0;
+    double first = durations.front();
+    while (kept + 1 < durations.size() && first <= seconds + kTimestampEpsilon)
+        first += durations[++kept];
+    durations.erase(durations.begin(), durations.begin() + static_cast<std::ptrdiff_t>(kept));
+    durations.front() = first;
+    return durations;
+}
+
 bool requires_seek_index_materialisation(std::string_view input_format_name) {
     return format_token(input_format_name, "matroska") || format_token(input_format_name, "webm");
 }

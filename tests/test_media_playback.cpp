@@ -1110,6 +1110,24 @@ MACHA_FAST_TEST("media_playback", test_a_fixed_plan_cuts_only_where_picture_foll
     const auto sought = reseek_hls_vod(prepared, 4s);
     REQUIRE(sought.has_value());
     CHECK(same(sought->segment_durations, {2.0, 7.0}));
+
+    // A boundary at or before the sound's beginning is not one; the last stays.
+    CHECK(same(media_vod::without_boundaries_before({2.0, 4.0, 4.0}, 0.0), {2.0, 4.0, 4.0}));
+    CHECK(same(media_vod::without_boundaries_before({2.0, 4.0, 4.0}, -1.0), {2.0, 4.0, 4.0}));
+    CHECK(same(media_vod::without_boundaries_before({2.0, 4.0, 4.0}, 1.9), {2.0, 4.0, 4.0}));
+    CHECK(same(media_vod::without_boundaries_before({2.0, 4.0, 4.0}, 2.0), {6.0, 4.0}));
+    CHECK(same(media_vod::without_boundaries_before({2.0, 4.0, 4.0}, 7.0), {10.0}));
+    CHECK(same(media_vod::without_boundaries_before({2.0, 4.0, 4.0}, 60.0), {10.0}));
+
+    // It is measured from the start of the media, so a re-seek counts what is left.
+    prepared.picture_end_seconds = 0.0;
+    prepared.picture_before_sound_seconds = 7.0;
+    const auto early = reseek_hls_vod(prepared, 4s);
+    REQUIRE(early.has_value());
+    CHECK(same(early->segment_durations, {6.0, 3.0}));
+    const auto after = reseek_hls_vod(prepared, 7s);
+    REQUIRE(after.has_value());
+    CHECK(same(after->segment_durations, {2.0, 4.0}));
 }
 
 MACHA_FAST_TEST("media_playback", test_media_vocabulary_names_containers_codecs_and_subtitles) {

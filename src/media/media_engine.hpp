@@ -173,6 +173,9 @@ struct HlsVodPlan {
     double source_duration_seconds{};
     // Of a picture to be encoded; zero where the file does not say.
     double picture_end_seconds{};
+    // How much of the picture the file holds before its sound begins. No fragment
+    // ends within it. Zero where the sound is there from the start, or not found.
+    double picture_before_sound_seconds{};
     double seek_segment_seconds{};
     std::vector<double> video_random_access_points;
     bool reusable_seek{};

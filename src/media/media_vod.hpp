@@ -42,6 +42,11 @@ std::optional<IndexedPlan> indexed_plan(std::span<const double> keyframe_seconds
 std::vector<double> fixed_durations(double duration_seconds, double picture_end_seconds,
                                     double seek_seconds, double segment_seconds);
 
+// The same media without the boundaries at or before `seconds` from its start:
+// what they ended belongs to the fragment after. No fragment can end before
+// every stream has begun.
+std::vector<double> without_boundaries_before(std::vector<double> durations, double seconds);
+
 // Matroska/WebM defers Cues parsing until a seek; materialise the index before
 // inspecting AVStream's entries, or it can look complete but very sparse.
 bool requires_seek_index_materialisation(std::string_view input_format_name);

@@ -424,6 +424,48 @@ double picture_end_seconds(const AVFormatContext* format, const AVStream* stream
     return static_cast<double>(end_us) / AV_TIME_BASE;
 }
 
+// The furthest the picture is read for the sound's beginning.
+constexpr double kSoundSearchSeconds = 30.0;
+// Sound to be encoded reaches the muxer only after its decoder, resampler and
+// encoder have filled: a few frames.
+constexpr double kSoundEncodeDelaySeconds = 0.15;
+
+// How much of the picture the pipeline reads before its sound begins, from the
+// start of the media, by reading as it does. Zero where that is not found.
+double picture_before_sound_seconds(AVFormatContext* format, int video_stream, int audio_stream,
+                                    MediaTransform audio) {
+    const int64_t start_us = format->start_time == AV_NOPTS_VALUE ? 0 : format->start_time;
+    if (avformat_seek_file(format, -1, std::numeric_limits<int64_t>::min(), start_us,
+                           std::numeric_limits<int64_t>::max(), AVSEEK_FLAG_BACKWARD) < 0)
+        return 0.0;
+    const double wanted_sound = audio == MediaTransform::copy ? 0.0 : kSoundEncodeDelaySeconds;
+    double picture = 0.0;
+    std::optional<double> sound_began;
+    auto packet = make_av_packet();
+    while (av_read_frame(format, packet.get()) >= 0) {
+        const auto* stream = format->streams[packet->stream_index];
+        const int index = packet->stream_index;
+        const auto pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+        av_packet_unref(packet.get());
+        if (pts == AV_NOPTS_VALUE)
+            continue;
+        const double seconds =
+            static_cast<double>(av_rescale_q(pts, stream->time_base, AV_TIME_BASE_Q) - start_us) /
+            AV_TIME_BASE;
+        if (index == audio_stream && seconds >= 0.0) {
+            if (!sound_began)
+                sound_began = seconds;
+            if (seconds >= *sound_began + wanted_sound)
+                return picture;
+        } else if (index == video_stream) {
+            picture = std::max(picture, seconds);
+            if (picture > kSoundSearchSeconds)
+                break;
+        }
+    }
+    return 0.0;
+}
+
 void materialise_deferred_seek_index(AVFormatContext* format, int video_stream,
                                      double requested_seek_seconds) {
     if (!format || !format->iformat || !format->iformat->name || video_stream < 0 ||
@@ -772,6 +814,7 @@ class FragmentCuts {
         return true;
     }
 
+    // Asked before each keyframe, or each packet of sound alone.
     bool before_keyframe(double seconds) {
         if (durations_.size() < 2 || next_cut_ + 1 >= durations_.size())
             return false;
@@ -936,8 +979,26 @@ void cut_fragment(AVFormatContext* output) {
     av_require(av_interleaved_write_frame(output, nullptr), "drain the interleaver");
     av_require(av_write_frame(output, nullptr), "flush VOD fragment");
     avio_flush(output->pb);
-    if (auto* writer = static_cast<FragmentWriter*>(output->pb->opaque))
-        writer->cut();
+    auto* writer = static_cast<FragmentWriter*>(output->pb->opaque);
+    if (!writer)
+        return;
+    writer->cut();
+    // A player may begin at any segment, so each opens with the tables. The muxer
+    // repeats them of itself only at a picture's keyframes.
+    if (writer->raw_fragments())
+        av_require(av_opt_set(output->priv_data, "mpegts_flags", "+resend_headers", 0),
+                   "repeat the MPEG-TS tables");
+}
+
+// Closes the current fragment at a planned boundary. The flush that writes the
+// delayed moov produces no moof: that boundary's media joins the next fragment,
+// so its duration is carried, or the playlist misplaces every later segment.
+void cut_planned_fragment(AVFormatContext* output) {
+    auto* writer = static_cast<FragmentWriter*>(output->pb->opaque);
+    const auto before = writer ? writer->published() : 0;
+    cut_fragment(output);
+    if (writer && writer->published() == before)
+        writer->carry_boundary();
 }
 
 class OutputIo {
@@ -1003,6 +1064,9 @@ struct StreamPipeline {
     // delayed moov is written once every pipeline has (see run_pipeline).
     bool output_started{};
     MediaStartProgress* progress{};
+    // The planned boundaries, for the stream they are cut on: the picture, or
+    // sound alone. Null for sound that goes with a picture.
+    FragmentCuts* cuts{};
 
     ~StreamPipeline() {
         if (fifo)
@@ -1256,16 +1320,8 @@ void encode_video_frame(StreamPipeline& pipe, AVFormatContext* output, AVFrame* 
         av_require(rc, "receive encoded video packet");
         auto seconds =
             encoded->pts == AV_NOPTS_VALUE ? 0.0 : encoded->pts * av_q2d(pipe.encoder->time_base);
-        if ((encoded->flags & AV_PKT_FLAG_KEY) != 0 && cuts.before_keyframe(seconds)) {
-            auto* writer = static_cast<FragmentWriter*>(output->pb->opaque);
-            const auto before = writer ? writer->published() : 0;
-            cut_fragment(output);
-            // The flush that writes the delayed moov produces no moof, so this boundary's
-            // media joins the next fragment; carry its duration or the playlist
-            // misplaces every later segment.
-            if (writer && writer->published() == before)
-                writer->carry_boundary();
-        }
+        if ((encoded->flags & AV_PKT_FLAG_KEY) != 0 && cuts.before_keyframe(seconds))
+            cut_planned_fragment(output);
         av_packet_rescale_ts(encoded, pipe.encoder->time_base, pipe.output_stream->time_base);
         static_assert(AV_NOPTS_VALUE == kNoMediaTimestamp);
         const auto repairs_before = pipe.encoded_timestamps.repair_count();
@@ -1353,6 +1409,9 @@ void encode_audio_available(StreamPipeline& pipe, AVFormatContext* output, AVPac
             if (rc == AVERROR(EAGAIN) || rc == AVERROR_EOF)
                 break;
             av_require(rc, "receive encoded audio packet");
+            if (pipe.cuts && encoded->pts != AV_NOPTS_VALUE &&
+                pipe.cuts->before_keyframe(encoded->pts * av_q2d(pipe.encoder->time_base)))
+                cut_planned_fragment(output);
             av_packet_rescale_ts(encoded, pipe.encoder->time_base, pipe.output_stream->time_base);
             encoded->stream_index = pipe.output_stream->index;
             encoded->pos = -1;
@@ -1699,14 +1758,9 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
         const bool has_video = std::any_of(pipelines.begin(), pipelines.end(), [](const auto& p) {
             return p->type == MediaStreamType::video;
         });
-        if (!has_video && !mpegts) {
-            av_require(
-                av_dict_set(
-                    options.put(), "frag_duration",
-                    std::to_string(static_cast<int64_t>(segment_duration.count()) * 1000).c_str(),
-                    0),
-                "set audio fragment duration");
-        }
+        for (auto& pipe : pipelines)
+            if (pipe->type == MediaStreamType::video || !has_video)
+                pipe->cuts = &cuts;
         int rc = avformat_write_header(out, options.put());
         av_require(rc, mpegts ? "write MPEG-TS header" : "write fragmented MP4 header");
         avio_flush(out->pb);
@@ -1800,7 +1854,7 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                         Log::warn("libav remux repairing packet timestamps media=" +
                                   source.media_id + " stream=" + std::to_string(pipe.input_index));
                     }
-                    if (pipe.type == MediaStreamType::video) {
+                    if (pipe.cuts) {
                         auto seconds = packet->pts == AV_NOPTS_VALUE
                                            ? 0.0
                                            : packet->pts * av_q2d(pipe.output_stream->time_base);
@@ -1813,12 +1867,7 @@ void run_pipeline(const MediaSource& source, const HlsVodPlan& vod_plan,
                                 // the plan has no entry for. The boundary is carried.
                                 writer.carry_boundary();
                             } else {
-                                const auto before = writer.published();
-                                cut_fragment(out);
-                                // Writing the delayed moov produces no moof; the buffered media
-                                // joins the next fragment, so carry the boundary.
-                                if (writer.published() == before)
-                                    writer.carry_boundary();
+                                cut_planned_fragment(out);
                             }
                         }
                     }
@@ -2348,6 +2397,16 @@ class LibavMediaEngine final : public MediaEngine {
                 media_vod::fixed_durations(source_duration_seconds, 0.0, requested_seek, target);
             result.playback.seek = std::chrono::milliseconds(requested_ms);
             result.playback.seek_offset = {};
+        }
+
+        if (result.playback.video != MediaTransform::omit && result.playback.video_stream >= 0 &&
+            result.playback.audio != MediaTransform::omit && result.playback.audio_stream >= 0) {
+            result.picture_before_sound_seconds =
+                picture_before_sound_seconds(format, result.playback.video_stream,
+                                             result.playback.audio_stream, result.playback.audio);
+            result.segment_durations = media_vod::without_boundaries_before(
+                std::move(result.segment_durations),
+                result.picture_before_sound_seconds - result.playback.seek.count() / 1000.0);
         }
 
         if (result.segment_durations.empty())

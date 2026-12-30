@@ -23,6 +23,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -674,9 +675,10 @@ MediaSource memory_source(const Synthesized& synthesized, std::string media_id) 
     return source;
 }
 
-std::string fragment_name(size_t index) {
+std::string fragment_name(size_t index, MediaContainer container = MediaContainer::fmp4) {
     std::ostringstream name;
-    name << "segment-" << std::setfill('0') << std::setw(6) << index << ".m4s";
+    name << "segment-" << std::setfill('0') << std::setw(6) << index
+         << (container == MediaContainer::mpegts ? ".ts" : ".m4s");
     return name.str();
 }
 
@@ -710,22 +712,24 @@ struct RemuxRun {
 
 // A stream-copy generation planned by the engine from the source's own keyframe
 // index, or with its picture transcoded for want of one, consumed in order until the store stops
-// producing.
+// producing. With `video` omitted, the sound alone.
 RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
                const std::filesystem::path& spill, std::chrono::milliseconds segment_duration,
-               MediaTransform video = MediaTransform::copy) {
+               MediaTransform video = MediaTransform::copy,
+               MediaTransform audio = MediaTransform::copy,
+               MediaContainer container = MediaContainer::fmp4) {
     const bool may_transcode = video == MediaTransform::transcode;
     const auto source = memory_source(synthesized, "remux");
     const auto probe = engine.probe(source, std::chrono::milliseconds{30000});
 
     PlaybackPlan plan;
     plan.mode = PlaybackMode::remux;
-    plan.container = MediaContainer::fmp4;
+    plan.container = container;
     plan.video_stream = synthesized.video_stream;
     plan.audio_stream = synthesized.audio_stream;
     plan.subtitle_stream = -1;
-    plan.video = MediaTransform::copy;
-    plan.audio = MediaTransform::copy;
+    plan.video = video == MediaTransform::omit ? video : MediaTransform::copy;
+    plan.audio = audio;
     plan.video_codec = may_transcode ? "h264" : "mpeg4";
     plan.audio_codec = "aac";
 
@@ -734,7 +738,7 @@ RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
     REQUIRE(!vod.segment_durations.empty());
     // A copy still: the planner used the keyframe index rather than refusing it.
     REQUIRE(vod.playback.video == video);
-    REQUIRE(vod.playback.audio == MediaTransform::copy);
+    REQUIRE(vod.playback.audio == audio);
 
     RemuxRun run;
     run.planned = vod.segment_durations;
@@ -748,12 +752,15 @@ RemuxRun remux(MediaEngine& engine, const Synthesized& synthesized,
     if (!ready)
         std::cout << "remux produced no fragment: " << store->snapshot().error << "\n";
     REQUIRE(ready);
-    const auto init = store->object("init.mp4");
-    REQUIRE(init.has_value());
-    run.init = *init;
+    if (container == MediaContainer::fmp4) {
+        const auto init = store->object("init.mp4");
+        REQUIRE(init.has_value());
+        run.init = *init;
+    }
     for (size_t i = 0; i <= run.planned.size(); ++i) {
         session->note_segment_requested(i);
-        auto fragment = store->wait_object(fragment_name(i), std::chrono::milliseconds{60000});
+        auto fragment =
+            store->wait_object(fragment_name(i, container), std::chrono::milliseconds{60000});
         if (!fragment)
             break;
         run.fragments.push_back(std::move(*fragment));
@@ -882,13 +889,10 @@ MACHA_TEST("media_engine", test_every_remux_fragment_opens_on_a_sync_sample) {
     }
 }
 
-MACHA_TEST("media_engine",
-           test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward) {
-    // Audio begins 2.5 s in, after the planned boundaries at 1 s and 2 s. A cut
-    // there finds nothing the muxer can fragment yet, so the boundary passes
-    // without a fragment and its length is carried into a later one. The
-    // generation still ends clean, carries all the media, and publishes the
-    // plan's length exactly once: no planned second lost, none counted twice.
+MACHA_TEST("media_engine", test_a_plan_has_no_boundary_before_the_sound_begins) {
+    // The sound begins 2.5 s in, after the keyframes at 1 s and 2 s. No fragment
+    // can end before every stream has begun, so the plan does not say one does:
+    // its last entry too is a fragment that comes.
     StreamingConfig streaming;
     auto engine = make_libav_media_engine(streaming);
     REQUIRE(engine != nullptr);
@@ -896,31 +900,89 @@ MACHA_TEST("media_engine",
     SourceShape shape;
     shape.seconds = 12.0;
     shape.audio_start_seconds = 2.5;
-    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+    shape.h264 = true;
 
-    const auto run = remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{1});
-    CHECK(run.exit_code == 0);
-    CHECK(run.state.error.empty());
-    REQUIRE(run.planned.size() >= 10);
-    REQUIRE(!run.fragments.empty());
-    // A boundary passed without a fragment.
-    CHECK(run.fragments.size() < run.planned.size());
+    for (const auto video : {MediaTransform::copy, MediaTransform::transcode}) {
+        // MPEG-TS has no keyframe index, so its picture is encoded.
+        const bool copied = video == MediaTransform::copy;
+        const auto synthesized =
+            synthesize_source(temp.path() / (copied ? "source.mkv" : "source.ts"),
+                              copied ? "matroska" : "mpegts", shape);
+        const auto run =
+            remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{1}, video);
+        CHECK(run.exit_code == 0);
+        CHECK(run.state.error.empty());
+        REQUIRE(run.planned.size() >= 8);
+        CHECK(run.planned.front() > shape.audio_start_seconds - 0.1);
+        REQUIRE(run.fragments.size() == run.planned.size());
+        double boundary = 0.0;
+        for (size_t i = 0; i < run.fragments.size(); ++i) {
+            const auto one = measure(joined(run.init, run.fragments[i]));
+            REQUIRE(one.video.present);
+            CHECK(one.video.first_key);
+            CHECK(std::fabs(one.video.first_seconds - boundary) <= 0.05);
+            boundary += run.planned[i];
+        }
 
-    // The first fragment holds the media of more than its own planned entry.
-    const auto first = measure(joined(run.init, run.fragments.front()));
-    REQUIRE(first.video.present);
-    CHECK(first.video.first_seconds < 0.002);
-    CHECK(first.video.end_seconds > run.planned.front() + 0.5);
+        const auto whole = measure(run.whole());
+        REQUIRE(whole.video.present);
+        REQUIRE(whole.audio.present);
+        CHECK(whole.video.span_seconds() > shape.seconds - 0.5);
+        // Late, less the AAC priming frame, but not shifted to zero.
+        CHECK(whole.audio.first_seconds > shape.audio_start_seconds - 0.1);
+        CHECK(std::llabs(static_cast<int64_t>(run.state.produced_media_ms) -
+                         std::llround(run.planned_seconds() * 1000.0)) <= 2);
+    }
+}
 
-    const auto whole = measure(run.whole());
-    REQUIRE(whole.video.present);
-    REQUIRE(whole.audio.present);
-    CHECK(whole.video.span_seconds() > shape.seconds - 0.5);
-    // Late, less the AAC priming frame, but not shifted to zero.
-    CHECK(whole.audio.first_seconds > shape.audio_start_seconds - 0.1);
+MACHA_TEST("media_engine", test_sound_alone_is_cut_where_its_plan_says) {
+    // 11 s is planned as 2, 4, 4 and 1. Cut every 4 s it would make three.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 11.0;
+    shape.audio_start_seconds = 0.0;
+    shape.sound_alone = true;
+    const auto synthesized = synthesize_source(temp.path() / "source.mka", "matroska", shape);
 
-    CHECK(std::llabs(static_cast<int64_t>(run.state.produced_media_ms) -
-                     std::llround(run.planned_seconds() * 1000.0)) <= 2);
+    for (const auto container : {MediaContainer::fmp4, MediaContainer::mpegts})
+        for (const auto audio : {MediaTransform::copy, MediaTransform::transcode}) {
+            const auto run = remux(*engine, synthesized, temp.path() / "spill",
+                                   std::chrono::seconds{4}, MediaTransform::omit, audio, container);
+            CHECK(audio != MediaTransform::copy || run.exit_code == 0);
+            CHECK(audio != MediaTransform::transcode || run.exit_code == 0);
+            CHECK(run.exit_code == 0);
+            CHECK(run.state.error.empty());
+            // A failed case goes on to the next, so each red shows every case it breaks.
+            CHECK(run.planned.size() >= 3);
+            CHECK(run.fragments.size() == run.planned.size());
+            if (run.planned.size() < 3 || run.fragments.size() != run.planned.size())
+                continue;
+            double boundary = 0.0;
+            std::optional<double> origin;
+            for (size_t i = 0; i < run.fragments.size(); ++i) {
+                // A player that begins at an MPEG-TS segment needs its tables there: with no
+                // picture, libav writes them only when the engine asks at each cut.
+                if (container == MediaContainer::mpegts) {
+                    const auto tables = opens_with_tables(run.fragments[i]);
+                    if (!tables.empty())
+                        std::fprintf(stderr, "segment %zu: %s\n", i, tables.c_str());
+                    CHECK(tables.empty());
+                }
+                // Each is read on its own, as a player that seeks to it does.
+                const auto one = measure(joined(run.init, run.fragments[i]));
+                REQUIRE(one.audio.present);
+                // MPEG-TS starts its clock where the muxer likes.
+                if (!origin)
+                    origin = one.audio.first_seconds;
+                CHECK(std::fabs(one.audio.first_seconds - *origin - boundary) <= 0.05);
+                boundary += run.planned[i];
+            }
+            CHECK(std::llabs(static_cast<int64_t>(run.state.produced_media_ms) -
+                             std::llround(run.planned_seconds() * 1000.0)) <= 2);
+        }
 }
 
 namespace {

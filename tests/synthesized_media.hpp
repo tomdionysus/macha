@@ -622,4 +622,49 @@ inline std::map<uint32_t, uint64_t> fragment_decode_times(const Bytes& fragment)
     return out;
 }
 
+// Whether an MPEG-TS segment can be decoded by a player that begins at it: a
+// PAT, then the PMT at the PID it names, before any packet of media. Empty when
+// it can; otherwise why not, with the PIDs read up to there. The SDT may come
+// first: libav writes it before the PAT, and a player that reads it first loses
+// nothing, as it names the service and not the streams.
+inline std::string opens_with_tables(const Bytes& bytes) {
+    constexpr size_t packet = 188;
+    constexpr int pat_pid = 0x0000;
+    constexpr int sdt_pid = 0x0011;
+    std::string pids;
+    int pmt_pid = -1;
+    for (size_t at = 0; at + packet <= bytes.size(); at += packet) {
+        const auto* p = bytes.data() + at;
+        if (p[0] != 0x47)
+            return "no sync byte at " + std::to_string(at) + "; PIDs" + pids;
+        const int pid = (p[1] & 0x1f) << 8 | p[2];
+        pids += " " + std::to_string(pid);
+        // A table's section begins after the header, any adaptation field and its pointer.
+        size_t start = 4;
+        if (p[3] & 0x20)
+            start += 1 + p[4];
+        const bool unit_start = (p[1] & 0x40) != 0;
+        const auto table = [&](uint8_t id) {
+            return unit_start && start < packet && start + 1 + p[start] + 3 < packet &&
+                   p[start + 1 + p[start]] == id;
+        };
+        if (pid == pat_pid && table(0x00)) {
+            // The programs follow the section's 8-byte header; program 0 names the NIT.
+            const size_t section = start + 1 + p[start];
+            const size_t length = (p[section + 1] & 0x0f) << 8 | p[section + 2];
+            // The section's last 4 bytes are its CRC.
+            const size_t end = std::min(section + 3 + std::max<size_t>(length, 4) - 4, packet);
+            for (size_t entry = section + 8; entry + 4 <= end; entry += 4)
+                if ((p[entry] << 8 | p[entry + 1]) != 0)
+                    pmt_pid = (p[entry + 2] & 0x1f) << 8 | p[entry + 3];
+        } else if (pmt_pid >= 0 && pid == pmt_pid && table(0x02)) {
+            return {};
+        } else if (pid != pat_pid && pid != sdt_pid && pid != pmt_pid) {
+            return std::string(pmt_pid < 0 ? "media before a PAT" : "media before the PMT") +
+                   "; PIDs" + pids;
+        }
+    }
+    return "no PAT and PMT; PIDs" + pids;
+}
+
 } // namespace macha::test_support
