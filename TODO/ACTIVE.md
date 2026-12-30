@@ -43,14 +43,19 @@ was refused by it and is queued again). In order:
      test_a_refused_container_leaves_the_stream_to_the_other (runtime); live_session test_a_container_is_given_once_
      somebody_asks_for_it, test_a_container_that_does_not_fit_is_refused_alone; live_sessions
      test_a_refused_container_leaves_the_channel_open_in_the_other (macha-tests).
-   - **In progress: api** (`api-tree`). Green done (`api2-run.log`): live_api 7, live_inputs 3, live_sessions 8,
-     node_services 9, service_root 14, media_playback 21, libav_ingest 16, macha builds. Nine one-mutation reds `red/api-*`,
-     each against its test by full name. The first run ran only api-container (fails at test_live_api.cpp:288 as it must):
-     ssh read the pair list from stdin and the script said bad=0. Fixed (list on fd 3); the nine reds rerun
-     (`REDS=1 STEP=api2`, log `api2-reds-run.log`). Then, per LDC: the short-run guard in `mend-run.next.sh` (count
-     from the list, "ran N of 9") swapped in, and its own red `CUT=2` must fail with "SHORT RUN: ran 2 of 9". `api-slash`
-     may pass (lookup is exact): bring it to LDC as a finding before removing anything. Results to LDC, then commit api
-     with `layer-commit.sh ts-tree api-tree msg/api.txt`, push, combo on the commit, report.
+   - **In progress: api** (`api-tree`). The eight reds that fail were accepted by LDC; `api-slash` passed, and its clause
+     (`id.find('/')`, `live_api.cpp:163`) is removed as a dead guard (Decisions) in api-tree, the later trees and the main
+     copy, and from the eight overlays. Running on build-1 (task chain, logs `api3-run.log` then `api2-guard-red.log`;
+     `api3-leftover.txt` lists any old remote processes): the fresh green (live_api and the api2 list, libav_ingest,
+     macha's build), the eight reds under the guard ("ran 8 of 8"), then the guard's own red `CUT=2` (must say "SHORT
+     RUN: ran 2 of 8", exit 1). **If the session restarted mid-chain:** read both logs; rerun what did not finish
+     (`STEP=api2 bash build/scratch/mend-run.sh` on a claim named `mend` whose job holds "Macha: 0.98.0 mends"; the
+     guard red with `CUT=2 REDS=1`). Results to LDC, then commit api with `layer-commit.sh ts-tree api-tree msg/api.txt`
+     (write the message with the reds and counts), push, combo on the commit (`REV=<id>`), report.
+   - Next for the reds: `mend-run.sh` applies `build/scratch/red-patches/*.patch` with `git apply --check` first (a patch
+     that fails is a hard failure); make each later layer's reds patches before its run.
+   - Code queries: code-query tool on the main tree (Tom, 12-30); plain tools on the frozen trees, which it cannot see (LDC asked
+     code-query tool for non-git trees).
    - The later trees (playback first) carry the old `test_libav_ingest.cpp`: copy in ts's before each is run.
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
      every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
