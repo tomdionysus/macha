@@ -84,6 +84,40 @@ class ConfigNode {
         const YAML::Node& node = node_;
         return {node[std::string(key)], std::move(child), read_};
     }
+    // All below here as JSON, for a reader that is not Macha: no key in it is
+    // unknown. A plain scalar that is a JSON number, true, false or null is
+    // that, and any other is text. `depth` is how deep in its reader's JSON
+    // it will be.
+    Json json(size_t depth) const {
+        if (depth > json_max_depth)
+            throw std::runtime_error(path_ + " is nested too deeply");
+        if (IsMap()) {
+            Json::Object out;
+            for (const auto& entry : node_) {
+                auto key = entry.first.as<std::string>();
+                auto value = (*this)[key].json(depth + 1);
+                out.insert_or_assign(std::move(key), std::move(value));
+            }
+            return out;
+        }
+        if (IsSequence()) {
+            Json::Array out;
+            for (const auto& element : elements())
+                out.push_back(element.json(depth + 1));
+            return out;
+        }
+        if (IsNull())
+            return nullptr;
+        auto text = as<std::string>();
+        if (node_.Tag() == "?") { // neither quoted nor tagged
+            try {
+                return Json::parse(text);
+            } catch (const JsonError&) {
+                // Text.
+            }
+        }
+        return text;
+    }
     std::vector<ConfigNode> elements() const {
         std::vector<ConfigNode> out;
         out.reserve(node_.size());
@@ -780,6 +814,35 @@ void parse_torrent(const ConfigNode& root, Config& c) {
     }
 }
 
+void parse_live(const ConfigNode& root, Config& c) {
+    auto live = root["live"];
+    if (!live)
+        return;
+    if (live["channels"])
+        c.live.channels = live["channels"].as<size_t>();
+    auto sources = live["sources"];
+    // `sources:` with only commented examples is null: none.
+    if (!sources || sources.IsNull())
+        return;
+    if (!sources.IsSequence())
+        throw std::runtime_error("live.sources must be a sequence");
+    for (const auto& value : sources.elements()) {
+        LiveSourceConfig source;
+        if (value["enabled"])
+            source.enabled = value["enabled"].as<bool>();
+        if (value["name"])
+            source.name = value["name"].as<std::string>();
+        if (value["socket"])
+            source.socket = value["socket"].as<std::string>();
+        if (auto settings = value["settings"]; settings && !settings.IsNull()) {
+            if (!settings.IsMap())
+                throw std::runtime_error("a live source's settings must be a map");
+            source.settings = settings.json(2).asObject(); // within the hello
+        }
+        c.live.sources.push_back(std::move(source));
+    }
+}
+
 void parse_streaming(const ConfigNode& root, Config& c) {
     auto streaming = root["streaming"];
     if (!streaming)
@@ -1091,6 +1154,7 @@ Config load_yaml_config(const std::filesystem::path& path) {
             c.catalogue.scanner.books.enabled = true;
     }
     parse_streaming(root, c);
+    parse_live(root, c);
     parse_hydration(root, c);
     parse_runtime(root, c);
     parse_session(root, c);

@@ -345,6 +345,82 @@ MACHA_FAST_TEST("runtime_dependencies", test_books_enabled_is_the_one_switch_for
 #endif
 }
 
+MACHA_FAST_TEST("runtime_dependencies", test_live_sources_are_read_and_checked) {
+    TempDir t;
+    const auto yaml = t.path() / "macha.yaml";
+    auto write = [&](const std::string& body) {
+        std::ofstream out(yaml);
+        out << "state_path: " << (t.path() / "state").string() << "\n"
+            << "key_file: " << (t.path() / "key").string() << "\n"
+            << "storage:\n  hosts_extents: false\n  metadata:\n    limit: 1G\n"
+            << "bootstrap:\n  - seed1.example:7437\n"
+            << body;
+    };
+    const auto refusal = [&](const std::string& body) -> std::string {
+        write(body);
+        try {
+            (void)load_yaml_config(yaml);
+        } catch (const std::runtime_error& error) {
+            return error.what();
+        }
+        return {};
+    };
+    write("");
+    CHECK(load_yaml_config(yaml).live.sources.empty());
+    CHECK(load_yaml_config(yaml).live.channels == 4);
+    write("live:\n  sources:\n    # - name: news\n");
+    CHECK(load_yaml_config(yaml).live.sources.empty());
+
+    write("live:\n  channels: 2\n  sources:\n"
+          "    - name: news\n"
+          "      settings:\n"
+          "        channels:\n"
+          "          url: https://lists.example/news.m3u\n"
+          "          refresh_seconds: 3600\n"
+          "          headers: {X-Code: \"0042\", X-Plain: 0042, X-Ask: yes}\n"
+          "        ratio: 1.5\n"
+          "        whole: true\n"
+          "        nothing: ~\n"
+          "        list: [1, two]\n"
+          "    - name: sport-2\n"
+          "      enabled: false\n"
+          "      socket: /run/elsewhere/sport.sock\n");
+    const auto live = load_yaml_config(yaml).live;
+    CHECK(live.channels == 2);
+    REQUIRE(live.sources.size() == 2);
+    CHECK(live.sources[0].enabled);
+    CHECK(live.sources[0].name == "news");
+    CHECK(live.sources[0].socket == "/run/macha-live/http.sock");
+    // As JSON, its scalars typed as they are written; no key of it is unknown.
+    CHECK(Json(live.sources[0].settings).dump() ==
+          Json::parse(R"({"channels":{"url":"https://lists.example/news.m3u",)"
+                      R"("refresh_seconds":3600,)"
+                      R"("headers":{"X-Code":"0042","X-Plain":"0042","X-Ask":"yes"}},)"
+                      R"("ratio":1.5,"whole":true,"nothing":null,"list":[1,"two"]})")
+              .dump());
+    CHECK(!live.sources[1].enabled);
+    CHECK(live.sources[1].socket == "/run/elsewhere/sport.sock");
+    CHECK(live.sources[1].settings.empty());
+
+    const auto says = [&](const std::string& body, std::string_view what) {
+        return refusal("live:\n" + body).find(what) != std::string::npos;
+    };
+    CHECK(says("  channels: 0\n", "live.channels must be 1..64"));
+    CHECK(says("  channels: 65\n", "live.channels must be 1..64"));
+    CHECK(says("  sources: news\n", "live.sources must be a sequence"));
+    CHECK(says("  sources:\n    - socket: /run/a.sock\n", "name must be letters"));
+    CHECK(says("  sources:\n    - name: News\n", "name must be letters"));
+    CHECK(says("  sources:\n    - name: a\n    - name: a\n", "two live sources are named a"));
+    CHECK(says("  sources:\n    - name: a\n      socket: a.sock\n", "absolute path"));
+    CHECK(says("  sources:\n    - name: a\n      socket: /" + std::string(107, 'a') + "\n",
+               "absolute path"));
+    CHECK(says("  sources:\n    - name: a\n      settings: text\n", "settings must be a map"));
+    CHECK(says("  sources:\n    - name: a\n      sokcet: /run/a.sock\n", "live.sources[0].sokcet"));
+    CHECK(says("  sources:\n    - name: a\n      settings: {a: " + std::string(64, '[') +
+                   std::string(64, ']') + "}\n",
+               "nested too deeply"));
+}
+
 MACHA_FAST_TEST("runtime_dependencies", test_yaml_refuses_unknown_keys) {
     // Unknown keys are refused, so a misspelt key cannot silently leave its
     // setting at the default. Each is named, at any depth, including in lists.

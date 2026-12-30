@@ -15,6 +15,9 @@
 
 namespace macha {
 
+// Whether a source may have this name: letters a-z, digits and '-'.
+bool live_source_name(std::string_view name) noexcept;
+
 // A channel as this node lists it.
 struct LiveChannelEntry {
     std::string id; // "source:channel", unique over every source
@@ -33,9 +36,9 @@ class LiveChannels {
     using Guide = std::vector<LiveProgramme>;
     using Graphics = std::vector<LiveGraphic>;
 
-    // The sources in the order they are listed; a name is one or more of
-    // [a-z0-9-], and no two are the same. `detail_max_bytes` bounds the guides
-    // and graphics kept for each source. Throws std::invalid_argument.
+    // The sources in the order they are listed; each has a
+    // live_source_name(), and no two the same. `detail_max_bytes` bounds the
+    // guides and graphics kept for each source. Throws std::invalid_argument.
     LiveChannels(const std::vector<std::string>& sources, size_t detail_max_bytes);
 
     // `source` is one of the names given at construction; any other throws

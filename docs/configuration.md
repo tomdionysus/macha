@@ -916,6 +916,46 @@ For the web client, a precompressed file sitting next to the asset (`app.js.gz` 
 
 Set `compression: false` on a node that sits behind a proxy which already compresses. That is a supported deployment, not a degraded one, and the counters `responses_compressed` and `compression_bytes_saved` in the diagnostics route say what the setting is actually doing.
 
+## Live channels
+
+```yaml
+live:
+  channels: 4
+  sources:
+    - name: news
+      enabled: true
+      socket: /run/macha-live/http.sock
+      settings:
+        name: Example News
+        channels:
+          url: https://lists.example.net/news.m3u
+          headers: {User-Agent: "Example/1.0"}
+          refresh_seconds: 3600
+```
+
+A source is a plugin: a separate program that lists channels and names their
+streams. `live.sources` holds at most 32, and none by default.
+
+- `name`: letters a-z, digits and `-`, different for each source. It begins the
+  id of each of its channels.
+- `enabled` (default `true`).
+- `socket` (default `/run/macha-live/http.sock`): where the plugin's systemd unit
+  listens. The default is the packaged plugin for HTTP sources, which serves
+  several sources, each on a connection of its own; its unit accepts 4
+  (`MaxConnections` in `macha-live-http.socket`).
+- `settings`: a map handed to the plugin unread. Macha does not check its keys. An
+  unquoted number, `true`, `false` or `null` is given as that, and all else as
+  text. A cookie or a password in it makes the configuration file a secret.
+
+The settings of the plugin for HTTP sources: `name`, required, what it calls
+itself; `channels` with the `url` of an M3U list, required, `headers` and `refresh_seconds` (default 3600); `guide` with the same
+(default 21600), an XMLTV document, read from the address the list names when
+it has no `url`; and `streams` with `headers`, which win over the list's own. The
+headers of each go only with its own requests.
+
+`live.channels` (1..64, default 4) is how many channels this node reads at
+once, whatever the number of their viewers.
+
 ## Streaming, ingest and acquisition
 
 Streaming, ingest and BitTorrent configuration remain independent of the storage authority model. Their fields are shown, with comments, in [`../macha.yaml.example`](../macha.yaml.example).

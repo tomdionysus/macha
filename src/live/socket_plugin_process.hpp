@@ -5,6 +5,7 @@
 #include "live/plugin_socket.hpp"
 
 #include <string>
+#include <string_view>
 
 namespace macha {
 
@@ -12,7 +13,10 @@ namespace macha {
 // connecting starts it, and closing the connection tells that program to end it.
 class SocketPluginProcess final : public PluginProcess {
   public:
-    // Throws std::invalid_argument for a path no socket address can hold.
+    // Whether a socket's address can hold this path, which is absolute.
+    static bool can_reach(std::string_view path) noexcept;
+
+    // Throws std::invalid_argument for a path that is not can_reach().
     explicit SocketPluginProcess(std::string path);
 
     std::optional<std::string> start() override;

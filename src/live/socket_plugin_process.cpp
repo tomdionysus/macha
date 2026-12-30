@@ -12,8 +12,12 @@
 
 namespace macha {
 
+bool SocketPluginProcess::can_reach(std::string_view path) noexcept {
+    return path.starts_with('/') && path.size() < sizeof(sockaddr_un::sun_path);
+}
+
 SocketPluginProcess::SocketPluginProcess(std::string path) : path_(std::move(path)) {
-    if (!path_.starts_with('/') || path_.size() >= sizeof(sockaddr_un::sun_path))
+    if (!can_reach(path_))
         throw std::invalid_argument("a plugin's socket is an absolute path that fits an address");
 }
 

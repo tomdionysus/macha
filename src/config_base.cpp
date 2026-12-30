@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config.hpp"
+#include "live/live_channels.hpp"
+#include "live/socket_plugin_process.hpp"
 #include "log.hpp"
 #include "macha_version.hpp"
 
@@ -9,7 +11,9 @@
 #include <charconv>
 #include <cstddef>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 
 namespace macha {
 namespace {
@@ -354,6 +358,22 @@ void validate(Config& config) {
             throw std::runtime_error("torrent search provider URL must use http or https");
         if (!provider.max_results || provider.max_results > 1000)
             throw std::runtime_error("torrent search provider max_results must be 1..1000");
+    }
+    if (!config.live.channels || config.live.channels > 64)
+        throw std::runtime_error("live.channels must be 1..64");
+    if (config.live.sources.size() > 32)
+        throw std::runtime_error("live.sources must be at most 32");
+    std::set<std::string_view> live_names;
+    for (const auto& source : config.live.sources) {
+        if (!live_source_name(source.name))
+            throw std::runtime_error(
+                "a live source's name must be letters a-z, digits and '-': \"" + source.name +
+                "\"");
+        if (!live_names.insert(source.name).second)
+            throw std::runtime_error("two live sources are named " + source.name);
+        if (!SocketPluginProcess::can_reach(source.socket.native()))
+            throw std::runtime_error("live source " + source.name +
+                                     ": socket must be an absolute path a socket address can hold");
     }
     if (config.streaming.enabled && !config.catalogue.api.enabled)
         throw std::runtime_error("streaming requires catalogue.api.enabled");

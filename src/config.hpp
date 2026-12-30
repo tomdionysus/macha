@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "json.hpp"
 #include "log.hpp"
 #include "media/ffmpeg_log.hpp"
 #include "retry_policy.hpp"
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace macha {
@@ -607,6 +609,23 @@ struct CustodyConfig {
     std::filesystem::path credentials_directory;
 };
 
+// One plugin of live channels (docs/configuration.md, "Live channels").
+struct LiveSourceConfig {
+    bool enabled{true};
+    std::string name; // the first part of its channels' ids
+    // Where its plugin's systemd unit listens: the packaged one for HTTP
+    // sources, which serves several, each on a connection of its own.
+    std::filesystem::path socket{"/run/macha-live/http.sock"};
+    // The plugin's own, handed to it unread. May hold a password or a cookie:
+    // never logged.
+    Json::Object settings;
+};
+
+struct LiveConfig {
+    size_t channels{4}; // the most watched at once on this node
+    std::vector<LiveSourceConfig> sources;
+};
+
 struct Config {
     std::filesystem::path state_path;
     std::vector<StorageBackendConfig> storage_backends;
@@ -629,6 +648,7 @@ struct Config {
     TorrentConfig torrent;
     BooksConfig books;
     StreamingConfig streaming;
+    LiveConfig live;
     HydrationConfig hydration;
     RuntimeConfig runtime;
     SessionConfig session;

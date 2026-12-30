@@ -8,12 +8,6 @@
 namespace macha {
 namespace {
 
-bool source_name(std::string_view name) {
-    return !name.empty() && std::ranges::all_of(name, [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
-    });
-}
-
 size_t bytes_of(const LiveProgramme& programme) {
     return sizeof(programme) + programme.title.size() + programme.description.size() +
            programme.category.size() + programme.artwork_url.size();
@@ -37,11 +31,17 @@ LiveChannelEntry entry_of(const std::string& source, bool available, const LiveC
 
 } // namespace
 
+bool live_source_name(std::string_view name) noexcept {
+    return !name.empty() && std::ranges::all_of(name, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+    });
+}
+
 LiveChannels::LiveChannels(const std::vector<std::string>& sources, size_t detail_max_bytes)
     : detail_max_bytes_(detail_max_bytes) {
     const Lock lock(mutex_);
     for (const auto& name : sources) {
-        if (!source_name(name))
+        if (!live_source_name(name))
             throw std::invalid_argument("a live source's name is letters a-z, digits and '-': " +
                                         name);
         if (std::ranges::find(sources_, name, &Source::name) != sources_.end())

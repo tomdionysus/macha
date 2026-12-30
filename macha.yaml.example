@@ -565,6 +565,16 @@ books:
     timeout_ms: 60000
     max_concurrent: 1
 
+# Live channels, from plugins (docs/configuration.md, "Live channels").
+# live:
+#   channels: 4 # the most watched at once on this node
+#   sources:
+#     - name: news
+#       settings: # the plugin's own; these are macha-live-http's
+#         name: Example News
+#         channels:
+#           url: https://lists.example.net/news.m3u
+
 # Playback and transcoding, through linked FFmpeg libraries.
 streaming:
   enabled: true
