@@ -37,15 +37,16 @@ was refused by it and is queued again). In order:
    (`feature/cluster-model` `f354abcb`, `5357635c`; on `feature/stack-config` as `72ec78da`, `44c5f2ae`), then window
    `01e33d57`, sessions `c01b475d`, config `3d3e2c58`, inputs `6dc95116`. Counts in `COMPLETED.md`. The head `6dc95116`
    built whole and passed whole on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48 (`combo-run.log`).
-   - **In progress: ts** (frozen in `ts-tree`, not committed; LDC's rule: the test comes from the layer's promise, "a player may
-     begin at any segment", never from the flag). `opens_with_tables` in `test_libav_ingest.cpp`: a PAT, then the PMT
-     at the PID it names, before any media packet; the SDT may come first. Four one-mutation reds, run 12-30 on build-1
-     (`STEP=ts2 bash build/scratch/mend-run.sh`, log `build/scratch/ts2-run.log`, notes `audit-2026-12-30-ts.md`):
-     ts-tables (segments cut past their tables) fails on the check's own line, 236; ts-throw fails (289, 292); ts-key
-     fails (266, 273-276); ts-flag (`+initial_discontinuity`) PASSES on all 5 segments, each of which begins on a
-     keyframe. Green libav_ingest 16 of 16. Waiting on LDC: the proposal to put the check on the full-cut test and the
-     sound-alone test, then ts-flag red against both; the flag is called redundant only if it passes there too. Then
-     commit ts, then api (green; red 7 of 7), each from its tree over the head.
+   - **ts committed** (`22a80a42`, pushed, LDC's yes; reds and libav citations in its message and in
+     `build/scratch/audit-2026-12-30-ts.md`). **In progress:** its clean whole-tree run (`REV=22a80a42 bash
+     build/scratch/combo-run.sh`, claim `combo`, log `combo-ts-run.log`); report to LDC before anything else.
+   - **In progress: api** (`api-tree`; it now carries ts's committed `test_libav_ingest.cpp`). The old red held seven
+     mutations; now nine one-mutation reds `red/api-*`, each against its test by full name (`STEP=api2 bash
+     build/scratch/mend-run.sh`, claim `mend`, log `api2-run.log`). New checks in
+     test_a_session_is_its_accounts_and_its_stream_the_capabilitys for `live_api.cpp:163` (a path one step below the
+     collection only): reds `api-below`, `api-slash`. The slash clause may be unobservable (lookup is exact): if its
+     red passes, bring it to LDC as a finding before removing anything. Results to LDC, then commit api from its tree.
+   - The later trees (playback first) carry the old `test_libav_ingest.cpp`: copy in ts's before each is run.
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
      every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
      name that matches nothing. Causes on the audit list (`build/scratch/audit-2026-12-29.md`).
@@ -384,6 +385,8 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-30, LDC: every new check gets its own red; the flag stays.** Reason: a check never seen to fail proves
+  nothing; ts-flag failed the cuts without a keyframe, and libav 7.1.6 forces the tables only before a video keyframe.
 - **2026-12-30, LDC: the committed head is built and run whole, and a test changed after its red is run red again.**
   Reason: the live layers were frozen before step 1 and the small rule, so the combination had never been built; a
   test changed after its red has no red. Also: one mutation per red, each test named in full in its own binary.

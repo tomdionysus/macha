@@ -21,6 +21,9 @@ Each proved red then green from its frozen tree (`build/scratch/*-tree`), then c
   22, live_plugin_process 6, live_plugin_socket 2.
 - The node's live inputs in the root (`6dc95116`). Three reds fail; green live_inputs 3, live_plugin 22, live_sessions 7,
   node_services 9, service_root 14, lifecycle_record 2.
+- MPEG-TS beside fMP4 from one connection (`22a80a42`). Four one-mutation reds fail by full name (tables cut: 236 in
+  three tests; flag swapped: full cut and sound alone; rethrow: 289, 292; keyframe wait: 266, 273-276). Green
+  libav_ingest 16 of 16. The flag is needed (libav mpegtsenc.c 7.1.6:1502, 1511-1515).
 - The head `6dc95116` whole, release build on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48.
 - The dump tool takes the store locks (`fix/metadata-dump-locks`, `2e214c4c`, `964563b2`; 731 of 731): held for 0.98.0.
 
