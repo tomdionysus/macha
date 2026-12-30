@@ -56,7 +56,13 @@ was refused by it and is queued again). In order:
    its tests are wrong (a founder holds genesis as one accepted head; the "other" head is a child of this node's, so it
    supersedes rather than stands beside, and red failed for that reason, proving nothing). ts: `libav_ingest.cpp:146`'s new
    `containers` array collides with the whitelist string of that name at line 30; its libav tests are in
-   `macha-tests-runtime`, which the script did not run. api: `live_api.cpp:163` `contains`. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
+   `macha-tests-runtime`, which the script did not run. api: `live_api.cpp:163` `contains`.
+   **Mends made 12-30 on LDC's yes, in the frozen trees** (hold-tree's two tests from the rule's text, the founder case
+   kept as its own assertion; red/hold gains a `collection_held` that ignores the heads; `copy_containers` in ts-tree and
+   every later tree; `find` in api-tree and every later tree; both carried into the main tree's working copy).
+   `bash build/scratch/mend-go.sh` runs the three again, each test in the binary that holds it (log `mend-run.log`).
+   When green: commit in the frozen order, the hold commit taking hold-tree's two test files over `refs/scratch/hold`;
+   quote the rule ("held unless exactly one head is accepted and readable") in that commit. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
    `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=`, `api bad=`). Step 1 (a head set aside is never dropped by age) is
    the staged index of `../macha-cluster` (branch `feature/cluster-model`, from `b68c80ae`); step 1 and the small rule
    together are `refs/scratch/hold`. When green: commit the index, then `git read-tree refs/scratch/hold` and commit that,
