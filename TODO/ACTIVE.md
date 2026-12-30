@@ -40,7 +40,7 @@ was refused by it and is queued again). In order:
 1. `bash build/scratch/keep-go.sh` in the background (2026-12-29: `keep-run.sh` read in full before its first run since the
    audit; a red test that passes now marks the run bad, where it only printed "passed").
    **2026-12-30 run on build-6: step 1 green** (red: both named tests fail; green: they and `storage_metadata`,
-   `set_aside`, `two_heads`, `truncated`, `maintenance_trace` pass): commit its index. **The small rule is NOT green**:
+   `set_aside`, `two_heads`, `truncated`, `maintenance_trace` pass): commit it only once the small rule is settled (LDC 12-30). **The small rule is NOT green**:
    red fails as it should, but green fails too: `test_collection_is_held_unless_one_head_is_accepted`
    (`test_storage_metadata.cpp:1585`, `collection_held()` false with no head known) and
    `test_a_head_set_aside_holds_claims_and_objects` (`test_maintenance_trace.cpp:695`, `accepted_heads().size() == 2`).
@@ -392,6 +392,10 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+
+- **2026-12-30, LDC: keep the frozen-tree order: commit nothing until the small rule is settled, step 1 included.**
+  Diagnose the small rule, ts and api and report the causes before any mend. On the api layer the code changes, not the
+  standard (C++20). Reason: the layers are frozen trees in order; a later commit over an unsettled one changes what it holds.
 
 - **2026-12-29, the maintainer, through LDC: "Resume, fixes first"; the Opus 5.6 audit is accepted.** Work starts again after
   the stand-down of 2026-12-26, fixes before new work. Reason: the audit found damage on the live nodes (`build/scratch/audit-2026-12-29.md`), mended first.
