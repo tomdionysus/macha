@@ -38,14 +38,13 @@ was refused by it and is queued again). In order:
    `01e33d57`, sessions `c01b475d`, config `3d3e2c58`, inputs `6dc95116`. Counts in `COMPLETED.md`. The head `6dc95116`
    built whole and passed whole on build-1: macha-tests 749 of 749, macha-tests-runtime 48 of 48 (`combo-run.log`).
    - **In progress: ts** (frozen in `ts-tree`, not committed; LDC's rule: the test comes from the layer's promise, "a player may
-     begin at any segment", never from the flag). Written: `opens_with_tables` in `test_libav_ingest.cpp` (a PAT, then
-     the PMT at the PID it names, before any media packet; the muxer's SDT may come first). `red/ts` split into three
-     one-mutation reds, each run against its own test by full name: `red/ts-flag` (`+initial_discontinuity`) against
-     `test_both_containers_come_from_one_connection`, `red/ts-throw` (rethrows after `cannot`) against
-     `test_a_refused_container_leaves_the_stream_to_the_other` (that test existed; a prefix had matched a live_sessions
-     test in the other binary instead), `red/ts-key` against `test_a_container_wanted_later_starts_at_a_keyframe`. Run:
-     `STEP=ts2 bash build/scratch/mend-run.sh` under a claim job named "Macha: 0.98.0 mends", claim name `mend`. If
-     ts-flag passes, the flag is redundant: drop it, the reason in the commit. Results to LDC before any mend; then
+     begin at any segment", never from the flag). `opens_with_tables` in `test_libav_ingest.cpp`: a PAT, then the PMT
+     at the PID it names, before any media packet; the SDT may come first. Four one-mutation reds, run 12-30 on build-1
+     (`STEP=ts2 bash build/scratch/mend-run.sh`, log `build/scratch/ts2-run.log`, notes `audit-2026-12-30-ts.md`):
+     ts-tables (segments cut past their tables) fails on the check's own line, 236; ts-throw fails (289, 292); ts-key
+     fails (266, 273-276); ts-flag (`+initial_discontinuity`) PASSES on all 5 segments, each of which begins on a
+     keyframe. Green libav_ingest 16 of 16. Waiting on LDC: the proposal to put the check on the full-cut test and the
+     sound-alone test, then ts-flag red against both; the flag is called redundant only if it passes there too. Then
      commit ts, then api (green; red 7 of 7), each from its tree over the head.
    - The mends (LDC's yes, 12-30): `copy_containers` in `libav_ingest.cpp` and `find('/')` in `live_api.cpp:163`, in
      every later tree and the main tree's working copy. `keep-run.sh` names each test in full in its binary and fails a
