@@ -288,30 +288,6 @@ class LogicalMediaInput final : public MediaInput {
     }
 };
 
-class MemoryBody final : public HttpBodySource {
-    std::shared_ptr<const Bytes> bytes_;
-    uint64_t base_{};
-    uint64_t size_{};
-
-  public:
-    MemoryBody(std::shared_ptr<const Bytes> bytes, uint64_t base, uint64_t size)
-        : bytes_(std::move(bytes)), base_(base), size_(size) {}
-    uint64_t size() const override {
-        return size_;
-    }
-    size_t read(uint64_t offset, std::span<uint8_t> destination) override {
-        if (offset >= size_)
-            return 0;
-        auto wanted = static_cast<size_t>(std::min<uint64_t>(destination.size(), size_ - offset));
-        std::copy_n(bytes_->data() + base_ + offset, wanted, destination.data());
-        return wanted;
-    }
-    // Resident for the body's lifetime, so the server sends straight from it.
-    const uint8_t* resident() const noexcept override {
-        return bytes_->data() + base_;
-    }
-};
-
 struct PlaybackPreferences {
     // Required; the server never chooses: "direct" (source over byte ranges),
     // "remux" (copy into HLS) or "transcode" (re-encode).
@@ -1595,17 +1571,6 @@ struct PlaybackManager::Impl {
             else
                 ++it;
         }
-    }
-
-    // The key for everything account-scoped: the cap and the collection
-    // listing. Per account, not per viewer, since a rogue client can claim any
-    // number of viewers (hence the generous max_sessions_per_account). An
-    // anonymous session is bounded as itself, not pooled with other anonymous
-    // callers.
-    static std::string account_key(const SessionIdentity& identity) {
-        if (!identity.user_id.empty())
-            return identity.user_id;
-        return "session:" + identity.id;
     }
 
     std::shared_ptr<LogicalViewerSession> logical_session_for(std::string client_key) {
@@ -3302,7 +3267,7 @@ struct PlaybackManager::Impl {
             if (!seek_ms)
                 return http_error(400, "bad_seek", "seek_ms must be non-negative");
         }
-        const auto account = account_key(*request.session);
+        const auto account = session_account(*request.session);
         std::string idempotency_key;
         if (auto it = request.query.find("idempotency_key"); it != request.query.end())
             idempotency_key = it->second;
@@ -3507,7 +3472,7 @@ struct PlaybackManager::Impl {
     // any account could read, seek or DELETE another's session. A mismatch is
     // 404, not 403, so one account cannot learn another's ids exist.
     bool caller_owns(const Session& session, const HttpRequest& request) const {
-        return request.session && session.account == account_key(*request.session);
+        return request.session && session.account == session_account(*request.session);
     }
 
     Json account_state_json(std::string_view account) const {
@@ -3527,7 +3492,7 @@ struct PlaybackManager::Impl {
             return http_error(401, "unauthorized", "a valid session bearer token is required");
         // Node-local by design: a session's resources live on this node, and
         // asking each node gives the client every session's provenance.
-        const auto account = account_key(*request.session);
+        const auto account = session_account(*request.session);
         std::vector<std::shared_ptr<Session>> owned;
         size_t transcodes = 0;
         size_t max_sessions = 0;
@@ -3571,7 +3536,7 @@ struct PlaybackManager::Impl {
                 prune_failed_starts_locked();
                 auto failed = failed_starts.find(id);
                 if (failed != failed_starts.end() && request.session &&
-                    failed->second.account == account_key(*request.session))
+                    failed->second.account == session_account(*request.session))
                     return http_json(200, failed->second.payload.dump());
                 return http_error(404, "not_found", "playback session not found");
             }

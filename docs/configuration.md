@@ -954,7 +954,11 @@ it has no `url`; and `streams` with `headers`, which win over the list's own. Th
 headers of each go only with its own requests.
 
 `live.channels` (1..64, default 4) is how many channels this node reads at
-once, whatever the number of their viewers.
+once, whatever the number of their viewers. Viewers are limited by
+`streaming.max_sessions` and `streaming.max_sessions_per_account`, counted
+apart from the films' sessions, and a request for a segment that is not there
+yet is held for `streaming.segment_timeout_ms`. These three apply on a reload.
+See [Watch a live channel](streaming.md#watch-a-live-channel).
 
 ## Streaming, ingest and acquisition
 

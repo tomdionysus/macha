@@ -52,6 +52,14 @@ live_inputs_for(const LiveConfig& config,
                                         logger);
 }
 
+LiveApiLimits live_api_limits(const StreamingConfig& config) {
+    LiveApiLimits limits;
+    limits.sessions = config.max_sessions;
+    limits.sessions_per_account = config.max_sessions_per_account;
+    limits.hold = config.segment_timeout;
+    return limits;
+}
+
 } // namespace
 
 NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalState& local,
@@ -157,6 +165,8 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
       live_processes_(live_processes_for(node_.config().live)),
       live_inputs_(live_inputs_for(node_.config().live, live_processes_, live_ingest,
                                    resources_.memory, live_logger_)),
+      live_api_(live_inputs_ ? &live_inputs_->sessions() : nullptr,
+                live_api_limits(node_.config().streaming), random_bytes, steady_time_source()),
       subsystems_(node_.config().plugin_path.value_or(std::filesystem::path{})),
       reachability_(filesystem_, catalogue_, metadata_, metadata_server_, context_),
       files_api_(filesystem_, availability_),
@@ -197,6 +207,7 @@ void NodeServices::reconfigure(const Config& updated) {
     ingest_.reconfigure(updated.ingest);
     cluster_jobs_.reconfigure(updated.torrent);
     streaming_.reconfigure(updated.streaming);
+    live_api_.reconfigure(live_api_limits(updated.streaming));
 }
 
 std::map<std::string, uint64_t> NodeServices::observation_gauges() {

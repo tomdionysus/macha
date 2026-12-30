@@ -185,6 +185,31 @@ class ReaderBody final : public HttpBodySource {
     }
 };
 
+// The bytes [base, base + size) of what is in memory already.
+class MemoryBody final : public HttpBodySource {
+    std::shared_ptr<const Bytes> bytes_;
+    uint64_t base_{};
+    uint64_t size_{};
+
+  public:
+    MemoryBody(std::shared_ptr<const Bytes> bytes, uint64_t base, uint64_t size)
+        : bytes_(std::move(bytes)), base_(base), size_(size) {}
+    uint64_t size() const override {
+        return size_;
+    }
+    size_t read(uint64_t offset, std::span<uint8_t> destination) override {
+        if (offset >= size_)
+            return 0;
+        auto wanted = static_cast<size_t>(std::min<uint64_t>(destination.size(), size_ - offset));
+        std::copy_n(bytes_->data() + base_ + offset, wanted, destination.data());
+        return wanted;
+    }
+    // Resident for the body's lifetime, so the server sends straight from it.
+    const uint8_t* resident() const noexcept override {
+        return bytes_->data() + base_;
+    }
+};
+
 struct HttpServerDiagnostics {
     struct Lane {
         uint64_t workers{};

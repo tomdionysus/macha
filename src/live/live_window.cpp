@@ -242,6 +242,11 @@ std::string LiveWindow::playlist_text() const {
     return out;
 }
 
+bool LiveWindow::ready() const {
+    Lock lock(mutex_);
+    return !segments_.empty() && !finished_;
+}
+
 uint64_t LiveWindow::held_bytes() const {
     Lock lock(mutex_);
     return bytes_;

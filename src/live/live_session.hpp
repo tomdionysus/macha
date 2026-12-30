@@ -78,6 +78,9 @@ class LiveSession {
     // For the viewers of one container: ended and refused when the stream
     // cannot be put in it, whatever the session does for others.
     LiveSessionStatus status(MediaContainer container) const;
+    // The playlist lists something to play. It stays so while the source is
+    // connected again.
+    bool ready(MediaContainer container) const;
     // What the stream is, once it has been read; none before.
     std::vector<LiveTrack> tracks() const;
     uint64_t held_bytes() const;
@@ -100,6 +103,7 @@ class LiveSession {
     };
 
     LiveWindow& window(MediaContainer container);
+    const LiveWindow& window(MediaContainer container) const;
     void finish_windows();
     void ask();
     void connect(const LiveStream& stream, const std::stop_token& stop);

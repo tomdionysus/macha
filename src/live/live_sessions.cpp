@@ -73,7 +73,8 @@ std::optional<LiveWatch> LiveSessions::known(std::string_view id, MediaContainer
     if (session->join(container))
         return session;
     if (const auto status = session->status(container); status.refused)
-        return LiveNotWatched{Why::refused, status.reason};
+        return LiveNotWatched{Why::refused, status.reason,
+                              session->status().state != LiveSessionStatus::State::ended};
     return std::nullopt;
 }
 

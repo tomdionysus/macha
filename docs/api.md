@@ -30,6 +30,7 @@ twice. Cursors are opaque.
 | `GET /api/v1/ingest/jobs`, `GET /api/v1/torrents/jobs` | job `id` |
 | `GET /api/v1/users` | `username` |
 | `GET /api/v1/playback/sessions` | `session_id` |
+| `GET /api/v1/live/sessions` | `session_id` |
 | `GET /api/v1/status/nodes` | node `id` |
 
 ## Catalogue lists

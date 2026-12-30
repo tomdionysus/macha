@@ -13,6 +13,10 @@ size_t NodeIdHash::operator()(const NodeId& id) const noexcept {
     return value;
 }
 
+std::string session_account(const SessionIdentity& identity) {
+    return identity.user_id.empty() ? "session:" + identity.id : identity.user_id;
+}
+
 std::string hex(std::span<const uint8_t> bytes) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string out(bytes.size() * 2, '0');

@@ -260,6 +260,8 @@ HttpResponse Service::handle_http(const HttpRequest& request) {
 
     if (request.path.starts_with("/api/v1/playback/"))
         return services_->streaming().handle(request);
+    if (request.path.starts_with("/api/v1/live/"))
+        return services_->live_api().handle(request);
     if (request.path.starts_with("/api/v1/ingest/") ||
         request.path.starts_with("/api/v1/torrents/"))
         return services_->acquisition_api().handle(request);
@@ -466,7 +468,7 @@ bool Service::capability_request(const HttpRequest& request) {
         return true;
     if (!services_ready_.load(std::memory_order_acquire))
         return false;
-    if (services_->streaming().capability_request(request))
+    if (services_->streaming().capability_request(request) || LiveApi::capability_request(request))
         return true;
     return services_->catalogue_api().capability_request(request);
 }

@@ -89,6 +89,14 @@ LiveWindow& LiveSession::window(MediaContainer container) {
     return container == MediaContainer::mpegts ? mpegts_ : fmp4_;
 }
 
+const LiveWindow& LiveSession::window(MediaContainer container) const {
+    return container == MediaContainer::mpegts ? mpegts_ : fmp4_;
+}
+
+bool LiveSession::ready(MediaContainer container) const {
+    return window(container).ready();
+}
+
 void LiveSession::finish_windows() {
     fmp4_.finish();
     mpegts_.finish();

@@ -45,6 +45,7 @@ struct LiveNotWatched {
     };
     Why why{Why::later};
     std::string reason;
+    bool other_container{}; // refused in this one, not in the other
 };
 using LiveWatch = std::variant<std::shared_ptr<LiveSession>, LiveNotWatched>;
 

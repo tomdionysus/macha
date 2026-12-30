@@ -748,6 +748,81 @@ A seek or quality/track/media change creates a new internal generation. Old gene
 
 Subtitles are off by default. Select one by stream index or language. `stream.subtitle_url` points to a small Macha subtitle manifest (`format: macha-webvtt-segments`) whose `segment_durations_ms` follows the active playback timeline. Individual `segment-N.vtt` resources are extracted lazily and cached only when requested, so selecting subtitles never requires scanning the complete media file before the first cue can appear. For transformed playback the subtitle segment plan follows the active HLS VOD segment durations; direct playback uses the configured streaming segment duration. `options.subtitle_streams` contains only WebVTT-convertible text tracks; bitmap formats such as PGS are not advertised through this mechanism.
 
+## Watch a live channel
+
+```text
+POST   /api/v1/live/sessions              {"channel_id": "news:one", "container": "fmp4"}
+GET    /api/v1/live/sessions              the caller's own, on this node
+GET    /api/v1/live/sessions/{id}
+DELETE /api/v1/live/sessions/{id}
+POST   /api/v1/live/sessions/{id}/stream/{token}/close
+```
+
+A channel comes from a source under `live.sources`
+([configuration](configuration.md#live-channels)). Its id is the source's name, a
+colon and the source's own id for it. The routes need the `media_viewer` role. A
+session belongs to one account and is `404` to every other, and the stream and
+`close` are authorised by the token in their path, all as for films.
+
+`container` is `fmp4` (the default) or `mpegts`. Streams are copied and never
+transcoded, so the client judges from `tracks` whether it can play them. All the
+viewers of a channel share one connection to its source, in either container.
+
+`POST` answers `201` at once, before the source is reached:
+
+```json
+{
+  "session_id": "...",
+  "channel_id": "news:one",
+  "container": "fmp4",
+  "state": "live",
+  "tracks": [
+    {"type": "video", "codec": "h264", "width": 1280, "height": 720, "interlaced": false},
+    {"type": "audio", "codec": "aac", "channels": 2}
+  ],
+  "stream": {
+    "url": "/api/v1/live/sessions/.../stream/.../live.m3u8",
+    "close_url": "/api/v1/live/sessions/.../stream/.../close",
+    "ready": true,
+    "hold_ms": 6000
+  }
+}
+```
+
+- `state` is `connecting`, `live` or `ended`; `reason` says why when there is
+  something to say. `tracks` is empty until the source has been read.
+- `stream.ready` is true once the playlist lists a segment, and stays true while
+  the source reconnects. Give the address to a player only then: some take the
+  `500` below as final.
+- The playlist is a sliding window with no end. A reconnection is marked as a
+  discontinuity.
+- What is not there yet is held for `stream.hold_ms`, then answered
+  `500 segment_not_ready` with `Retry-After: 1`. A segment can still be fetched
+  for about 66 seconds after it leaves the playlist, less when the node is short
+  of memory; then it is `404`. The stream of an ended session is
+  `410 live_session_ended`.
+
+**Keep a session by asking for it.** Any request on the session or its stream
+counts, a `GET` of the session included; listing does not. A viewer who asks for nothing
+for 120 seconds is ended, and a channel that nobody has asked for in 30 seconds
+is left. An ended session answers its owner's `GET` with `state: ended` and the
+reason for 5 minutes, then `404`; one that was deleted or closed is `404` at once.
+
+`POST` takes no `Idempotency-Key`. Asked again after a lost answer, it makes a
+second session on the same connection to the source, and the first counts against the
+account until its 120 seconds are over, or until the client finds it in the
+list and deletes it.
+
+| Refusal | Meaning |
+|---|---|
+| `400 bad_live_request` | the body is not as above |
+| `404 live_channel_not_found` | this node does not list the channel; another may |
+| `422 live_channel_refused` | the channel cannot be watched, with the `reason`. With `alternative_may_succeed: true`, only not in this container: ask for the other |
+| `429 account_session_limit` | the account's sessions on this node, with `kind: live` and the counts |
+| `429 resource_limit` | the node's sessions |
+| `503 live_try_later` | the source is away or the node reads as many channels as it may; `Retry-After: 5` |
+| `503 live_disabled` | no live source is on at this node |
+
 ## Browser player
 
 A direct MP4 can be assigned directly to a normal HTML `<video>` element. For transformed output, use the returned HLS URL. Browsers with native HLS support can consume it directly; other browser clients can feed the same fragmented-MP4 HLS through an MSE HLS implementation such as hls.js. This distinction belongs in the client platform adapter, not the React playback screen or server resolver.

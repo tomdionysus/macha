@@ -22,6 +22,7 @@
 #include "filesystem/filesystem.hpp"
 #include "filesystem/hydration.hpp"
 #include "ledger/macha_reachability.hpp"
+#include "live/live_api.hpp"
 #include "live/live_ingest.hpp"
 #include "live/live_inputs.hpp"
 #include "live/socket_plugin_process.hpp"
@@ -169,6 +170,10 @@ class NodeServices {
     LiveInputs* live_inputs() {
         return live_inputs_.get();
     }
+    // Answers that live is off when no source is enabled.
+    LiveApi& live_api() {
+        return live_api_;
+    }
     SubsystemSupervisor& subsystems() {
         return subsystems_;
     }
@@ -226,6 +231,7 @@ class NodeServices {
     std::vector<std::unique_ptr<SocketPluginProcess>> live_processes_;
     // Present when a live source is enabled.
     std::unique_ptr<LiveInputs> live_inputs_;
+    LiveApi live_api_;
     SubsystemSupervisor subsystems_;
     // What Macha's state refers to, for the store node's collector:
     // registered for Macha's domain while this runs, when it reclaims.

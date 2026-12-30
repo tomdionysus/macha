@@ -94,6 +94,10 @@ struct SessionIdentity {
     std::string user_id{}; // empty for an anonymous session
 };
 
+// The key for everything counted or listed by account. An anonymous session is
+// an account of its own, not pooled with the others.
+std::string session_account(const SessionIdentity& identity);
+
 std::string hex(std::span<const uint8_t>);
 std::optional<Bytes> unhex(const std::string&);
 std::string to_string(const ObjectId&);

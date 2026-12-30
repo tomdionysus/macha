@@ -72,6 +72,9 @@ class LiveWindow {
     // There from the first segment on.
     Awaited playlist(std::function<void()> wake);
 
+    // The playlist is there and more may come.
+    bool ready() const;
+
     uint64_t held_bytes() const;
 
   private:
