@@ -1008,6 +1008,8 @@ HttpResponse ClusterStatusService::diagnostics_response(const StatusSources& sou
         metadata_diagnostics["head_holders"] = standing.holders;
         metadata_diagnostics["head_holders_present"] = standing.present;
         metadata_diagnostics["heads_set_aside"] = standing.set_aside;
+        if (standing.set_aside)
+            metadata_diagnostics["heads_set_aside_since_ms"] = standing.set_aside_since_ms;
         // Where a mutation's wall time goes since start: the pre-publication
         // retention barrier and the commit fan-out (totals and maxima, ms).
         const auto timing = metadata_manager->mutation_timing();

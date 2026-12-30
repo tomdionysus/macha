@@ -31,7 +31,7 @@ A node whose peers are all absent, for a minute or for good, keeps reading and w
 
 Media is readable where a node present holds its extents; the availability survey reports the rest (see [Files and availability](files.md)). A rename, a chmod or an append to a file whose older extents live on an absent node commits. The one refusal is a commit that brings new bytes into the namespace when no node present holds those bytes (`DATA object is held by no node present before metadata publication`); the writer still has them and puts them again.
 
-If the absent nodes wrote too, there are two accepted heads when they return, and they are merged. The merge reads the two heads only, so it does not matter how long the nodes were apart or what history either still holds. A second head whose namespace cannot be fetched from any node present is set aside until the membership changes: reads serve the node's own head and writes extend it. `diagnostics.metadata.heads_set_aside` counts them, and each is logged once as `metadata head set aside until membership changes`. A head set aside for `maintenance.garbage_grace_ms` is dropped and logged as `metadata: dropped N head(s) set aside for the absence horizon; their content never arrived`; the times are kept in `<state_path>/metadata/set-aside.meta`.
+If the absent nodes wrote too, there are two accepted heads when they return, and they are merged. The merge reads the two heads only, so it does not matter how long the nodes were apart or what history either still holds. A second head whose namespace cannot be fetched from any node present is set aside until the membership changes: reads serve the node's own head and writes extend it. `diagnostics.metadata.heads_set_aside` counts them, and each is logged once as `metadata head set aside until membership changes`. It is never dropped by age: `heads_set_aside_since_ms` says when the oldest was first set aside, and it goes only when its content arrives and it merges. Bring back a node that holds it.
 
 A node not heard of for `maintenance.garbage_grace_ms` (never sooner than twice `network.dead_after_ms`) is dropped from each node's known-node roster and logged as `membership: forgot N node(s) not heard of for the absence horizon`. Gossip that old does not teach it back; if it returns, its own connection does, and its namespace is merged like any other. An identity reset (see [Management](management.md)) removes a node sooner.
 
@@ -200,7 +200,9 @@ diagnostics under `diagnostics` (`GET /api/v1/status` names this route in
   the nodes present held the current head at the last repair pass),
   `head_holders_present` (how many nodes were present at it) and
   `heads_set_aside` (accepted heads whose namespace no node present can
-  supply, waiting for the membership to change);
+  supply, waiting for the membership to change), with
+  `heads_set_aside_since_ms` (when the oldest was first set aside, unix ms)
+  while there is one;
 - `rpc_server` reports current metadata queue jobs/bytes, active and rejected
   jobs, plus request count, total/max queue wait, and total/max handler time in
   microseconds, grouped by wire message and frame class;

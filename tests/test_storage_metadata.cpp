@@ -1520,7 +1520,7 @@ MACHA_FAST_TEST("storage_metadata", test_a_journal_compaction_holds_no_reader_of
 #endif
 }
 
-MACHA_FAST_TEST("storage_metadata", test_a_head_set_aside_for_the_horizon_is_dropped) {
+MACHA_FAST_TEST("storage_metadata", test_history_compacts_around_a_head_set_aside) {
     TempDir t;
     auto keyfile = t.path() / "key";
     write_key(keyfile);
@@ -1532,51 +1532,36 @@ MACHA_FAST_TEST("storage_metadata", test_a_head_set_aside_for_the_horizon_is_dro
         record_with_clock(genesis.generation + 1, genesis.hash, {{author(1), 1}}, {"/mine"});
     const auto theirs =
         record_with_clock(genesis.generation + 3, genesis.hash, {{author(2), 1}}, {"/theirs"});
-    const uint64_t first = 10'000;
-    const auto horizon = 1000ms;
-
     {
         TestReplica replica(path, keys.storage);
         REQUIRE(replica.store_commit(mine));
         REQUIRE(replica.accept_commit(accepted_by_two(mine)));
-
-        // The only head is never set aside, and nothing expires.
-        CHECK(!replica.set_aside(mine.hash, first));
-        CHECK(replica.expire_set_aside(first + 100'000, horizon) == 0);
-        CHECK(hashes_of(replica.accepted_heads()) == std::vector<Hash256>{mine.hash});
+        // The only head is never set aside.
+        CHECK(!replica.set_aside(mine.hash, 10'000));
 
         REQUIRE(replica.import_history(rootless_entry(theirs)));
         REQUIRE(replica.accept_commit(accepted_by_two(theirs)));
-        CHECK(hashes_of(replica.usable_heads()) == hashes_of({mine, theirs}));
-        CHECK(replica.set_aside_generation() == 0);
+        const auto records = replica.diagnostics().history_records;
+        REQUIRE(records >= 2);
+        // Two heads that may still merge keep their history.
+        CHECK(!replica.compact_history_if_safe(1, 1));
+        CHECK(replica.diagnostics().history_records == records);
 
-        REQUIRE(replica.set_aside(theirs.hash, first));
-        CHECK(hashes_of(replica.usable_heads()) == std::vector<Hash256>{mine.hash});
-        CHECK(replica.set_aside_generation() == theirs.generation);
+        REQUIRE(replica.set_aside(theirs.hash, 10'000));
         // A node keeps a head to work on.
-        CHECK(!replica.set_aside(mine.hash, first));
-
-        CHECK(replica.expire_set_aside(first + 999, horizon) == 0);
-        CHECK(hashes_of(replica.accepted_heads()) == hashes_of({mine, theirs}));
-        CHECK(replica.set_aside_generation() == theirs.generation);
-    }
-    {
-        // A reopened replica holds both heads as usable again, and still
-        // counts the wait from the first time the head was set aside.
-        TestReplica replica(path, keys.storage);
-        CHECK(hashes_of(replica.usable_heads()) == hashes_of({mine, theirs}));
-        CHECK(replica.set_aside_generation() == 0);
-        REQUIRE(replica.set_aside(theirs.hash, first + 600));
-        CHECK(replica.expire_set_aside(first + 999, horizon) == 0);
-        CHECK(replica.expire_set_aside(first + 1000, horizon) == 1);
-        CHECK(hashes_of(replica.accepted_heads()) == std::vector<Hash256>{mine.hash});
+        CHECK(!replica.set_aside(mine.hash, 10'000));
+        CHECK(replica.compact_history_if_safe(1, 1));
+        CHECK(replica.diagnostics().history_records == 2);
         CHECK(hashes_of(replica.usable_heads()) == std::vector<Hash256>{mine.hash});
-        CHECK(replica.set_aside_generation() == 0);
-        CHECK(replica.committed().hash == mine.hash);
-        CHECK(replica.expire_set_aside(first + 100'000, horizon) == 0);
+        CHECK(hashes_of(replica.accepted_heads()) == hashes_of({mine, theirs}));
     }
+    // Both read back from the compacted history, and both are usable again.
     TestReplica reopened(path, keys.storage);
-    CHECK(hashes_of(reopened.accepted_heads()) == std::vector<Hash256>{mine.hash});
+    CHECK(hashes_of(reopened.usable_heads()) == hashes_of({mine, theirs}));
+    const auto read = reopened.historical(theirs.hash);
+    REQUIRE(read.has_value());
+    CHECK(read->payload == theirs.payload);
+    REQUIRE(reopened.historical(mine.hash).has_value());
 }
 
 MACHA_FAST_TEST("storage_metadata", test_the_set_aside_time_of_a_head_no_longer_held_is_forgotten) {
@@ -1595,7 +1580,6 @@ MACHA_FAST_TEST("storage_metadata", test_the_set_aside_time_of_a_head_no_longer_
     const auto merged = record_with_clock(theirs.generation + 1, mine.hash,
                                           {{a, 1}, {b, 1}, {c, 1}}, {"/mine", "/theirs"});
     const uint64_t first = 10'000;
-    const auto horizon = 1000ms;
     const auto times = path / "metadata" / "set-aside.meta";
 
     TestReplica replica(path, keys.storage);
@@ -1604,6 +1588,13 @@ MACHA_FAST_TEST("storage_metadata", test_the_set_aside_time_of_a_head_no_longer_
     REQUIRE(replica.import_history(rootless_entry(theirs)));
     REQUIRE(replica.accept_commit(accepted_by_two(theirs)));
     REQUIRE(replica.set_aside(theirs.hash, first));
+    CHECK(replica.set_aside_since_ms() == first);
+    // Set aside again after a new try, it is still dated from the first time.
+    replica.clear_set_aside();
+    CHECK(replica.set_aside_since_ms() == 0);
+    REQUIRE(replica.set_aside(theirs.hash, first + 600));
+    replica.forget_set_aside_times();
+    CHECK(replica.set_aside_since_ms() == first);
     const auto recorded = std::filesystem::file_size(times);
 
     REQUIRE(replica.import_history(rootless_entry(merged)));
@@ -1611,8 +1602,9 @@ MACHA_FAST_TEST("storage_metadata", test_the_set_aside_time_of_a_head_no_longer_
     CHECK(hashes_of(replica.accepted_heads()) == std::vector<Hash256>{merged.hash});
     CHECK(replica.set_aside_generation() == 0);
 
-    CHECK(replica.expire_set_aside(first + 100'000, horizon) == 0);
+    replica.forget_set_aside_times();
     CHECK(hashes_of(replica.accepted_heads()) == std::vector<Hash256>{merged.hash});
+    CHECK(replica.set_aside_since_ms() == 0);
     CHECK(std::filesystem::file_size(times) < recorded);
 }
 

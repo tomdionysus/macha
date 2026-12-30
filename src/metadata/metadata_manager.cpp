@@ -958,13 +958,11 @@ void MetadataManager::truncate_history(size_t record_threshold, uint64_t byte_th
     Lock mutation_lock(mutation_mutex_);
     if (local_.replica().recovery_required())
         return;
-    if (const auto dropped =
-            local_.replica().expire_set_aside(unix_ms(), node_.config().maintenance.garbage_grace))
-        Log::warn("metadata: dropped " + std::to_string(dropped) +
-                  " head(s) set aside for the absence horizon; their content never arrived");
-    // A node's history is its own: once it holds one head and the history
-    // has grown past the thresholds, the head becomes its root. Nothing a
-    // peer may still hold depends on it, since heads merge without ancestry.
+    local_.replica().forget_set_aside_times();
+    // A node's history is its own: once it works on one head and the history
+    // has grown past the thresholds, that head and any set aside become its
+    // roots. Nothing a peer may still hold depends on it, since heads merge
+    // without ancestry.
     (void)local_.replica().compact_history_if_safe(record_threshold, byte_threshold);
 }
 

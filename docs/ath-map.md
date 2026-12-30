@@ -684,7 +684,7 @@ Covers: for the three namespace files and test_metadata_merge.cpp, from the case
 | test_returning_replica_adopts_a_head_whose_ancestry_a_peer_truncated | storage_metadata | returning node | (a) | with a fixture swap |
 | test_a_checkpoint_write_holds_no_reader_of_the_replica | storage_metadata | lock scope | (a) | with a fixture swap |
 | test_a_journal_compaction_holds_no_reader_of_the_replica | storage_metadata | lock scope | (a) | with a fixture swap |
-| test_a_head_set_aside_for_the_horizon_is_dropped | storage_metadata | set-aside expiry | (a) | with a fixture swap (injected clock) |
+| test_history_compacts_around_a_head_set_aside | storage_metadata | history around a head set aside | (a) | with a fixture swap |
 | test_the_set_aside_time_of_a_head_no_longer_held_is_forgotten | storage_metadata | set-aside cleanup | (a) | with a fixture swap |
 | test_metadata_recovery_cache_seed_is_not_accepted_authority | storage_metadata | seed not authority | (a) | with a fixture swap |
 | test_metadata_journal_mid_frame_corruption_truncates_not_reseeds | storage_metadata | journal.log recovery | (a) | no: journal.log is drained, no Ath reader |

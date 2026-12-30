@@ -25,6 +25,9 @@
   segment.
 - Playback: a transcoded film whose sound outlasts its picture no longer lists a last segment that is never made. The
   last segment runs to the end of the sound.
+- Metadata: a head set aside because no node present holds its content is no longer dropped after
+  `maintenance.garbage_grace_ms`. It is kept until the content arrives, and
+  `diagnostics.metadata.heads_set_aside_since_ms` says since when. History is still compacted meanwhile.
 - JSON: a text nested more than 64 arrays and objects deep is refused as malformed.
 - Management: `GET` and `PUT /api/v1/manage/catalogue/articles` read and set the articles, for the whole cluster.
 - Upgrade: catalogue shards are written in a new format (`MCAT0024`), and the manifest in another (`MCROOT19`) once

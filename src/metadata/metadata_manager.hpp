@@ -291,7 +291,8 @@ class MetadataManager final : public MetadataView, public MetadataMaintenance {
     MetadataHeadStanding head_standing() const noexcept override {
         return {head_holders_.load(std::memory_order_relaxed),
                 head_present_.load(std::memory_order_relaxed),
-                set_aside_count_.load(std::memory_order_relaxed)};
+                set_aside_count_.load(std::memory_order_relaxed),
+                local_.replica().set_aside_since_ms()};
     }
     uint64_t conflicts_superseded() const noexcept override {
         return conflicts_superseded_.load(std::memory_order_relaxed);

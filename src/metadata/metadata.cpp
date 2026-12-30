@@ -2992,9 +2992,15 @@ bool MetadataReplica::refresh_materialized_head_in_memory_locked() {
 
 void MetadataReplica::note_set_aside_locked() {
     uint64_t highest = 0;
-    for (const auto& [_, generation] : set_aside_)
+    uint64_t oldest = 0;
+    for (const auto& [hash, generation] : set_aside_) {
         highest = std::max(highest, generation);
+        if (const auto since = set_aside_since_.find(hash);
+            since != set_aside_since_.end() && (!oldest || since->second < oldest))
+            oldest = since->second;
+    }
     set_aside_generation_.store(highest, std::memory_order_release);
+    set_aside_since_ms_.store(oldest, std::memory_order_release);
 }
 
 void MetadataReplica::load_set_aside_since_locked() {
@@ -3016,7 +3022,7 @@ void MetadataReplica::load_set_aside_since_locked() {
         }
         reader.finish();
     } catch (const std::exception& error) {
-        // Lost times only restart the wait.
+        // Lost times only make the wait look shorter.
         Log::warn("metadata set-aside record unreadable: " + std::string(error.what()));
         set_aside_since_.clear();
     }
@@ -3050,43 +3056,14 @@ bool MetadataReplica::set_aside(const Hash256& hash, uint64_t now_unix_ms) {
     return true;
 }
 
-size_t MetadataReplica::expire_set_aside(uint64_t now_unix_ms, std::chrono::milliseconds horizon) {
-    const HeadsRevisionBump heads_bump(heads_revision_);
+void MetadataReplica::forget_set_aside_times() {
     Lock durable(durable_mutation_m_);
     Lock lock(m_);
     load_set_aside_since_locked();
-    if (set_aside_since_.empty())
-        return 0;
-    size_t dropped = 0;
-    bool changed = false;
-    for (auto it = set_aside_since_.begin(); it != set_aside_since_.end();) {
-        const bool held = accepted_heads_.contains(it->first);
-        const bool expired = held && set_aside_.contains(it->first) && accepted_heads_.size() > 1 &&
-                             now_unix_ms >= it->second &&
-                             now_unix_ms - it->second >= static_cast<uint64_t>(horizon.count());
-        if (expired) {
-            accepted_heads_.erase(it->first);
-            set_aside_.erase(it->first);
-            ++dropped;
-        }
-        if (expired || !held) {
-            it = set_aside_since_.erase(it);
-            changed = true;
-        } else {
-            ++it;
-        }
-    }
-    if (changed)
+    if (std::erase_if(set_aside_since_, [&](const auto& item) MACHA_REQUIRES(m_) {
+            return !accepted_heads_.contains(item.first);
+        }))
         persist_set_aside_since_locked();
-    std::optional<MetadataRecord> pending_checkpoint;
-    if (dropped) {
-        persist_heads_locked();
-        pending_checkpoint = refresh_materialized_head_deferred_locked();
-    }
-    lock.unlock();
-    if (pending_checkpoint)
-        persist(checkpoint_p_, *pending_checkpoint);
-    return dropped;
 }
 
 void MetadataReplica::clear_set_aside() {
@@ -4170,33 +4147,49 @@ bool MetadataReplica::compact_history_if_safe(size_t record_threshold, uint64_t 
     Lock lock(m_);
     if ((history_records_ < record_threshold && history_bytes_ < byte_threshold) ||
         cur_.generation != committed_.generation || cur_.hash != committed_.hash ||
-        pending_history_ || accepted_heads_.size() != 1 ||
-        !accepted_heads_.contains(committed_.hash))
+        pending_history_ || !accepted_heads_.contains(committed_.hash))
         return false;
+    std::vector<MetadataRecord> heads{committed_};
+    for (const auto& [hash, _] : accepted_heads_) {
+        if (hash == committed_.hash)
+            continue;
+        if (!set_aside_.contains(hash))
+            return false;
+        const auto kept = materialized_locked(hash);
+        if (!kept)
+            return false;
+        heads.push_back(kept->record);
+    }
 
-    // The sole accepted head becomes a full entry with no known previous:
-    // the root of this node's history.
-    MetadataHistoryEntry root;
-    root.generation = committed_.generation;
-    root.previous = committed_.previous;
-    root.hash = committed_.hash;
-    root.previous_known = false;
-    root.merge_parents = decode_snapshot(committed_.payload).merge_parents;
-    root.body = MetadataHistoryEntry::Body::full;
-    root.payload.assign(committed_.payload.begin(), committed_.payload.end());
-
-    auto frame = encode_history_frame(root);
-    durable_replace_file(
-        history_p_, std::string_view(reinterpret_cast<const char*>(frame.data()), frame.size()));
+    // Each head becomes a full entry with no known previous: a root of this
+    // node's history.
+    Bytes file;
+    std::vector<HistoryIndexEntry> index;
+    for (const auto& head : heads) {
+        MetadataHistoryEntry root;
+        root.generation = head.generation;
+        root.previous = head.previous;
+        root.hash = head.hash;
+        root.previous_known = false;
+        root.merge_parents = decode_snapshot(head.payload).merge_parents;
+        root.body = MetadataHistoryEntry::Body::full;
+        root.payload.assign(head.payload.begin(), head.payload.end());
+        const auto frame = encode_history_frame(root);
+        index.push_back(index_history_entry(root, file.size(), frame.size()));
+        file.insert(file.end(), frame.begin(), frame.end());
+    }
+    durable_replace_file(history_p_,
+                         std::string_view(reinterpret_cast<const char*>(file.data()), file.size()));
 
     history_.clear();
-    history_.emplace(root.hash, index_history_entry(root, 0, frame.size()));
+    for (const auto& entry : index)
+        history_.emplace(entry.hash, entry);
     materialized_history_.clear();
     materialized_history_clock_ = 0;
     materialized_history_bytes_ = 0;
     cache_materialization_locked(committed_);
-    history_records_ = 1;
-    history_bytes_ = frame.size();
+    history_records_ = index.size();
+    history_bytes_ = file.size();
     return true;
 }
 
