@@ -25,6 +25,14 @@
   segment.
 - Playback: a transcoded film whose sound outlasts its picture no longer lists a last segment that is never made. The
   last segment runs to the end of the sound.
+- Metadata: a head set aside because no node present holds its content is no longer dropped after
+  `maintenance.garbage_grace_ms`. It is kept until the content arrives, and
+  `diagnostics.metadata.heads_set_aside_since_ms` says since when. History is still compacted meanwhile.
+- Fixed, in 0.97 and earlier as well: with `maintenance.collect_garbage` on, a node could release claims and delete
+  objects while it held an accepted metadata head it could not count: one set aside, or one it cannot read. A file that
+  only that head names could lose its data. Now nothing is deleted and no claim is released unless the node has exactly
+  one accepted head and can read it. The log warns when such a head begins and ends, and `diagnostics.metadata` gains
+  `collection_held`. While a head stays set aside or unreadable, the space of deleted files stays used.
 - Playback: music and other sound without a picture is cut where its playlist says, in fragmented MP4 and in MPEG-TS.
   The playlist could list a last segment that was never made.
 - Playback: a film whose sound begins after its picture no longer lists segments that are never made. Its first segment
