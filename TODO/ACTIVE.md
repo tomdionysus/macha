@@ -49,8 +49,12 @@ was refused by it and is queued again). In order:
      `libav_ingest.cpp` kept the old `containers` name. Mended; the step ran 12-30 on build-1: `test_a_container_wanted_later`
      fails red as it should, but **`test_both_containers_come` passes red**: the red's `+initial_discontinuity` for
      `+resend_headers` (`libav_ingest.cpp:304`) leaves each segment still opening with a table packet and readable alone.
-     Reported to LDC; no mend yet. Commit nothing from ts until settled.
-   - **Then commit in the frozen order:** the index of `../macha-cluster`; then `git read-tree refs/scratch/hold` with
+     LDC's rule (12-30): the test comes from the layer's promise (a client joining at any segment decodes it alone):
+     each segment begins PAT, then the PMT at its PID, before any media packet. Then a PID dump, red against green,
+     decides: red fails it, the flag stays; red passes on every segment, the flag goes, the reason in the commit. Also a
+     test for the dropped `throw;` in `open_wanted` (a surviving mutant), red first. Both results to LDC before any mend.
+     ts and api are not committed until then.
+   - **Committing now (LDC's yes, 12-30), in the frozen order:** step 1 is `f354abcb` on `feature/cluster-model`. the index of `../macha-cluster`; then `git read-tree refs/scratch/hold` with
      hold-tree's two test files over it, the commit quoting the rule ("held unless exactly one head is accepted and
      readable"); bring both to `feature/stack-config`; then window, sessions, config, inputs, ts, api from their trees.
      Push to GitHub and tell LDC with the counts. The worktree's files hold more than this (the standing port): never
@@ -393,6 +397,9 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-30, LDC: commit the six green layers; ts and api wait.** Step 1, the small rule, window, sessions, config
+  and inputs, each red having failed on its own checks. MPEG-TS's test is written from the layer's promise, never from
+  the flag. Reason: one ts red passed, so that layer is not proved.
 - **2026-12-30, LDC: the three mends, on conditions.** The small rule's tests are settled from the rule's text, never from
   what the code does, the founder case kept as its own assertion, and each red fails on the rule's own check; every test
   name runs in the binary that holds it, and a name that matches nothing fails the run; `find` for `contains`. Reason:
