@@ -51,7 +51,12 @@ was refused by it and is queued again). In order:
    match nothing in that tree; the other three named tests went red then green; its `macha` build failed (log overwritten by
    the api step's; rebuild to read it). **api does not build:** `src/live/live_api.cpp:163` calls `std::string_view::contains`
    (C++23; Macha is C++20). Mend each after reporting, then run ts and api again. Commit nothing from the
-   live layers until the ones before them are committed in order. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
+   live layers until the ones before them are committed in order.
+   **Causes, reported to LDC 12-30, no mend yet** (`build/scratch/audit-2026-12-29.md`): the small rule's code is sound; both
+   its tests are wrong (a founder holds genesis as one accepted head; the "other" head is a child of this node's, so it
+   supersedes rather than stands beside, and red failed for that reason, proving nothing). ts: `libav_ingest.cpp:146`'s new
+   `containers` array collides with the whitelist string of that name at line 30; its libav tests are in
+   `macha-tests-runtime`, which the script did not run. api: `live_api.cpp:163` `contains`. (log `keep-run.log`: `step 1 bad=`, `all bad=`, then `window bad=`,
    `sessions bad=`, `config bad=`, `inputs bad=`, `ts bad=`, `api bad=`). Step 1 (a head set aside is never dropped by age) is
    the staged index of `../macha-cluster` (branch `feature/cluster-model`, from `b68c80ae`); step 1 and the small rule
    together are `refs/scratch/hold`. When green: commit the index, then `git read-tree refs/scratch/hold` and commit that,
