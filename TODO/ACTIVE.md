@@ -390,6 +390,12 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-30, LDC: an audit mend undone, the `id.find('/')` clause at `live_api.cpp:163`.** Reason: its red
+  (`api-slash`) passed. The id taken from the path is used only as an exact key into the in-memory `std::map`
+  (`viewers_.find(id)`, `live_api.cpp:249`; the map at `live_api.hpp:63`); ids are `hex(entropy_)` (`:189`), so one
+  holding '/' never matches and gets 404 anyway. It reaches no store key, file path, log line or forwarded URL, so it was
+  a dead guard. Removed in api-tree, every later tree and the main copy; `test_live_api.cpp:235-236` still hold the 404.
+  Not in CHANGELOG: the clause was never released.
 - **2026-12-30, LDC: every new check gets its own red; the flag stays.** Reason: a check never seen to fail proves
   nothing; ts-flag failed the cuts without a keyframe, and libav 7.1.6 forces the tables only before a video keyframe.
 - **2026-12-30, LDC: the committed head is built and run whole, and a test changed after its red is run red again.**
