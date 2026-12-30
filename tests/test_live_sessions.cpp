@@ -171,3 +171,17 @@ MACHA_FAST_TEST("live_sessions", test_an_idle_worker_takes_the_next_channel) {
     CHECK(rig.watch("quay:a") != nullptr);
     reached.wait();
 }
+
+MACHA_FAST_TEST("live_sessions", test_a_session_that_throws_gives_its_place_back) {
+    Rig rig(1);
+    rig.quay.close_fails = true;
+    REQUIRE(rig.watch("quay:a"));
+    bool thrown = false;
+    try {
+        rig.run_next();
+    } catch (const std::exception&) {
+        thrown = true;
+    }
+    CHECK(thrown);
+    CHECK(rig.watch("quay:b"));
+}

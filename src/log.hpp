@@ -110,4 +110,12 @@ class Log {
     }
 };
 
+// The process's logger, whichever that is at the time, for a part that is
+// handed a Logger.
+class ProcessLogger final : public Logger {
+  public:
+    bool enabled(LogLevel) const noexcept override;
+    void log(LogLevel, const std::string&) override;
+};
+
 } // namespace macha

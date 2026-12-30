@@ -104,6 +104,7 @@ class Service {
     // diagnostics there, before the pass exists and after it has gone.
     MaintenancePort maintenance_port_;
     MaintenanceStageHook maintenance_stage_hook_;
+    LiveIngest* const live_ingest_;
     // The node's composition root (see node_services.hpp), built once local
     // state has recovered. Set once by the startup thread; published by
     // services_ready_.
@@ -142,11 +143,12 @@ class Service {
   public:
     // The role a request needs, or empty when a valid session is enough.
     static std::string_view required_role(const HttpRequest&);
-    // `durability_batch_window`: see LocalState.
+    // `durability_batch_window`: see LocalState. `live_ingest`: see NodeServices.
     Service(const Config&, ClusterKeys, std::chrono::milliseconds durability_batch_window,
             NodeRuntime::StartupStageHook startup_stage_hook = {},
             MaintenanceStageHook maintenance_stage_hook = {},
-            StartupStallHandler startup_stall_handler = {}, ServiceInstruments instruments = {});
+            StartupStallHandler startup_stall_handler = {}, ServiceInstruments instruments = {},
+            LiveIngest* live_ingest = nullptr);
     ~Service();
     void start();
     void request_stop();

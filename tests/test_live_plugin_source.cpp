@@ -297,6 +297,7 @@ MACHA_FAST_TEST("live_plugin", test_a_stopped_source_ends_its_plugin_and_answers
     std::stop_source stop;
     stop.request_stop();
     rig.source.run(stop.get_token());
+    rig.source.finish();
     CHECK(!rig.plugin.running);
     CHECK(!rig.available());
     CHECK(rig.answers.size() == 1);

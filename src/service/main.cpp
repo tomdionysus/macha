@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config.hpp"
+#include "contract/time_source.hpp"
 #include "crypto.hpp"
 #include "errno_text.hpp"
 #include "fuse/fuse_mountpoint.hpp"
+#include "live/libav_ingest.hpp"
 #include "log.hpp"
 #include "media/ffmpeg_log.hpp"
 #include "process_allocator.hpp"
@@ -50,7 +52,9 @@ int main(int argc, char** argv) {
         // How long a DATA commit that asks for durability waits so that others
         // share its physical sync.
         constexpr std::chrono::milliseconds durability_batch_window{500};
-        macha::Service service(config, keys, durability_batch_window);
+        macha::ProcessLogger logger;
+        macha::LibavIngest live_ingest({}, macha::steady_time_source(), macha::unix_ms, logger);
+        macha::Service service(config, keys, durability_batch_window, {}, {}, {}, {}, &live_ingest);
         service.start();
 
         while (true) {

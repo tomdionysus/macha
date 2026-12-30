@@ -109,7 +109,12 @@ bool LiveSessions::run_next(const std::stop_token& stop) {
         waiting_.pop_front();
         ++running_;
     }
-    next.session->run(stop);
+    try {
+        next.session->run(stop);
+    } catch (...) {
+        ended(next);
+        throw;
+    }
     ended(next);
     return true;
 }

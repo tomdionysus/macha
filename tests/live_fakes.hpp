@@ -30,11 +30,14 @@ struct FakeSource final : LiveSource {
     }
     void close(uint64_t request) override {
         closed.push_back(request);
+        if (close_fails)
+            throw std::runtime_error("the source fell over");
     }
 
     std::optional<LiveOpenResult> next{
         LiveStream{"https://quay.example/a.m3u8", {{"Referer", "r"}}}};
     bool fails{};
+    bool close_fails{};
     std::vector<std::string> channels;
     std::vector<Opened> held;
     std::vector<uint64_t> closed;

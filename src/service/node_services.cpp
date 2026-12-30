@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <set>
+#include <stdexcept>
 
 namespace macha {
 
@@ -24,12 +25,40 @@ std::shared_ptr<MediaEngine> media_engine_for(const Config& config) {
     return make_libav_media_engine(config.streaming);
 }
 
+// One for each enabled source, in their order.
+std::vector<std::unique_ptr<SocketPluginProcess>> live_processes_for(const LiveConfig& config) {
+    std::vector<std::unique_ptr<SocketPluginProcess>> out;
+    for (const auto& source : config.sources)
+        if (source.enabled)
+            out.push_back(std::make_unique<SocketPluginProcess>(source.socket.string()));
+    return out;
+}
+
+std::unique_ptr<LiveInputs>
+live_inputs_for(const LiveConfig& config,
+                const std::vector<std::unique_ptr<SocketPluginProcess>>& processes,
+                LiveIngest* ingest, RetainedMemoryLedger& ledger, Logger& logger) {
+    if (processes.empty())
+        return {};
+    if (!ingest)
+        throw std::invalid_argument("live sources are configured on a node that cannot read them");
+    std::vector<LiveInput> inputs;
+    for (const auto& source : config.sources)
+        if (source.enabled)
+            inputs.push_back({source.name, source.settings, *processes[inputs.size()]});
+    LiveSessionsLimits limits;
+    limits.channels = config.channels;
+    return std::make_unique<LiveInputs>(inputs, limits, *ingest, ledger, steady_time_source(),
+                                        logger);
+}
+
 } // namespace
 
 NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalState& local,
                            dagda::Node& store, MetadataServer& metadata_server,
                            MessageRoutes& routes, SubsystemRegistry& registry,
-                           MaintenancePort& port, NodeServicesInstruments instruments)
+                           MaintenancePort& port, NodeServicesInstruments instruments,
+                           LiveIngest* live_ingest)
     : node_(node), resources_(resources), local_(local), store_node_(store),
       context_(store.context()), metadata_server_(metadata_server), routes_(routes),
       registry_(registry), port_(port), instruments_(std::move(instruments)),
@@ -125,6 +154,9 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
               put_media_availability(entry, availability_.snapshot().get(), media_id);
           },
           steady_time_source()),
+      live_processes_(live_processes_for(node_.config().live)),
+      live_inputs_(live_inputs_for(node_.config().live, live_processes_, live_ingest,
+                                   resources_.memory, live_logger_)),
       subsystems_(node_.config().plugin_path.value_or(std::filesystem::path{})),
       reachability_(filesystem_, catalogue_, metadata_, metadata_server_, context_),
       files_api_(filesystem_, availability_),
@@ -252,6 +284,10 @@ void NodeServices::start() {
     torrent_coordinator_.start();
     note("start streaming");
     streaming_.start();
+    if (live_inputs_) {
+        note("start live-inputs");
+        live_inputs_->start();
+    }
     // A plugin's context is a view of this graph: the services it may use.
     SubsystemContext context;
     context.config = &node_.config();
@@ -286,6 +322,10 @@ void NodeServices::request_stop() {
     maintenance_.request_stop();
     note("request_stop catalogue-installer");
     catalogue_installer_.request_stop();
+    if (live_inputs_) {
+        note("request_stop live-inputs");
+        live_inputs_->request_stop();
+    }
     note("request_stop streaming");
     streaming_.request_stop();
     note("request_stop manage-api");
@@ -338,6 +378,10 @@ void NodeServices::stop() {
     }
     note("stop catalogue-installer");
     catalogue_installer_.stop();
+    if (live_inputs_) {
+        note("stop live-inputs");
+        live_inputs_->stop();
+    }
     note("stop streaming");
     streaming_.stop();
     note("stop manage-api");

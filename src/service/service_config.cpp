@@ -5,7 +5,20 @@
 #include "log.hpp"
 #include "media/ffmpeg_log.hpp"
 
+#include <algorithm>
+
 namespace macha {
+namespace {
+
+bool same(const LiveConfig& a, const LiveConfig& b) {
+    return a.channels == b.channels &&
+           std::ranges::equal(a.sources, b.sources, [](const auto& x, const auto& y) {
+               return x.enabled == y.enabled && x.name == y.name && x.socket == y.socket &&
+                      Json(x.settings).dump() == Json(y.settings).dump();
+           });
+}
+
+} // namespace
 
 void Service::reload_config() {
     wait_services_ready();
@@ -41,6 +54,7 @@ void Service::reload_config() {
         updated.streaming.probe_bytes != current_streaming.probe_bytes ||
         updated.streaming.probe_analyze_duration != current_streaming.probe_analyze_duration ||
         updated.streaming.probe_timeout != current_streaming.probe_timeout;
+    const bool live_restart_required = !same(updated.live, node_.config().live);
     Log::set_logger(std::make_shared<ConsoleLogger>(updated.log_level));
     configure_ffmpeg_logging(updated.ffmpeg_log_level);
     if (!progress_.complete())
@@ -56,6 +70,8 @@ void Service::reload_config() {
     if (streaming_restart_required)
         Log::warn("streaming enable/buffer/probe/path/codec changes require restart; live limits "
                   "were reloaded");
+    if (live_restart_required)
+        Log::warn("changes under live require a restart");
     Log::info("reloaded storage backends, persistent cache, catalogue scanner, ingest, torrent, "
               "hydration and streaming limits");
 }

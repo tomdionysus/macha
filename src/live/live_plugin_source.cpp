@@ -56,7 +56,6 @@ void LivePluginSource::run(const std::stop_token& stop) {
     const std::stop_callback wake(stop, [this] { process_.wake(); });
     while (!stop.stop_requested())
         step();
-    finish();
 }
 
 void LivePluginSource::finish() {

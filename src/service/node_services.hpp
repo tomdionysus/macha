@@ -22,6 +22,10 @@
 #include "filesystem/filesystem.hpp"
 #include "filesystem/hydration.hpp"
 #include "ledger/macha_reachability.hpp"
+#include "live/live_ingest.hpp"
+#include "live/live_inputs.hpp"
+#include "live/socket_plugin_process.hpp"
+#include "log.hpp"
 #include "metadata/metadata_manager.hpp"
 #include "playback/playback.hpp"
 #include "service/availability_service.hpp"
@@ -36,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The node's services, built once local state has recovered: the composition
 // root. Members are declared in dependency order (each takes references to
@@ -67,6 +72,7 @@
 //   cluster jobs   -> torrent coordinator, acquisition API
 //   torrent coord  -> acquisition API
 //   subsystems     (plugins: torrent, FUSE) need ingest, filesystem, hydration
+//   resources, live ingest (outside) -> live inputs
 //   ledger, builder -> maintenance
 namespace macha {
 
@@ -87,8 +93,11 @@ class NodeServices {
     // `store`: the opened store node; its owner surface (the census's counts,
     // the reachability provider, the maintenance steps) is the root's, and
     // every other call goes through its Context.
+    // `live_ingest`: reads the streams of live channels. Throws
+    // std::invalid_argument when it is null and a live source is enabled.
     NodeServices(NodeRuntime&, NodeResources&, LocalState&, dagda::Node& store, MetadataServer&,
-                 MessageRoutes&, SubsystemRegistry&, MaintenancePort&, NodeServicesInstruments);
+                 MessageRoutes&, SubsystemRegistry&, MaintenancePort&, NodeServicesInstruments,
+                 LiveIngest* live_ingest);
     ~NodeServices();
     NodeServices(const NodeServices&) = delete;
     NodeServices& operator=(const NodeServices&) = delete;
@@ -156,6 +165,10 @@ class NodeServices {
     PlaybackManager& streaming() {
         return streaming_;
     }
+    // Null when no live source is enabled.
+    LiveInputs* live_inputs() {
+        return live_inputs_.get();
+    }
     SubsystemSupervisor& subsystems() {
         return subsystems_;
     }
@@ -209,6 +222,10 @@ class NodeServices {
     CatalogueApi catalogue_api_;
     ManageApi manage_api_;
     PlaybackManager streaming_;
+    ProcessLogger live_logger_;
+    std::vector<std::unique_ptr<SocketPluginProcess>> live_processes_;
+    // Present when a live source is enabled.
+    std::unique_ptr<LiveInputs> live_inputs_;
     SubsystemSupervisor subsystems_;
     // What Macha's state refers to, for the store node's collector:
     // registered for Macha's domain while this runs, when it reclaims.

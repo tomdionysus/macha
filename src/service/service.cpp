@@ -50,7 +50,8 @@ Service::Service(const Config& config, ClusterKeys keys,
                  std::chrono::milliseconds durability_batch_window,
                  NodeRuntime::StartupStageHook startup_stage_hook,
                  MaintenanceStageHook maintenance_stage_hook,
-                 StartupStallHandler startup_stall_handler, ServiceInstruments instruments)
+                 StartupStallHandler startup_stall_handler, ServiceInstruments instruments,
+                 LiveIngest* live_ingest)
     : clock_(instruments.clock ? std::move(instruments.clock)
                                : std::make_shared<SystemMaintenanceClock>()),
       maintenance_trace_(std::move(instruments.trace)),
@@ -66,7 +67,7 @@ Service::Service(const Config& config, ClusterKeys keys,
           node_, accounts_, [this] { return viewer_idle_for(); }, resources_.memory),
       session_api_(node_, accounts_), users_api_(node_, accounts_),
       web_(node_.config().web, node_.config().catalogue.api.compression),
-      maintenance_stage_hook_(std::move(maintenance_stage_hook)),
+      maintenance_stage_hook_(std::move(maintenance_stage_hook)), live_ingest_(live_ingest),
       startup_stall_handler_(std::move(startup_stall_handler)) {
     if (instruments.call_fault)
         node_.set_call_fault(std::move(instruments.call_fault));
@@ -579,7 +580,8 @@ void Service::initialise_services(const std::stop_token& stop) {
             node_, resources_, local_->state(), *store_node_, local_->metadata(), routes_,
             registry_, maintenance_port_,
             NodeServicesInstruments{clock_, maintenance_trace_, maintenance_stage_hook_, lifecycle_,
-                                    constructed_});
+                                    constructed_},
+            live_ingest_);
         if (stop.stop_requested())
             return;
         services->start();

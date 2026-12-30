@@ -42,13 +42,14 @@ class LivePluginSource final : public LiveSource {
     uint64_t open(std::string channel, Opened opened) override;
     void close(uint64_t request) override;
 
-    // Runs the plugin on the calling thread until asked to stop, then ends it.
-    // Called once.
+    // Runs the plugin on the calling thread until asked to stop. After a throw
+    // it may be called again and goes on from there.
     void run(const std::stop_token& stop);
     // One turn of run(): starts the plugin when that is due, or waits for the
     // next event and acts on it.
     void step();
-    // Ends the plugin; every request, then and after, is answered unavailable.
+    // Ends the plugin, once no thread is in run(); every request, then and
+    // after, is answered unavailable.
     void finish();
 
   private:

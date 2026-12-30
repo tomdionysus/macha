@@ -3,6 +3,7 @@
 // The node's services built alone, over a node with no Service around it:
 // what the composition root itself decides. The order it starts and stops
 // them in is recorded against real configurations in test_lifecycle_record.
+#include "live_fakes.hpp"
 #include "media/media_engine.hpp"
 #include "service/node_services.hpp"
 #include "test_backend_support.hpp"
@@ -27,7 +28,8 @@ class ServicesBench {
     std::unique_ptr<BareNode> node;
     std::unique_ptr<NodeServices> services;
 
-    explicit ServicesBench(const std::function<void(Config&)>& tune = {}) {
+    explicit ServicesBench(const std::function<void(Config&)>& tune = {},
+                           LiveIngest* live_ingest = nullptr) {
         config = cluster_.node_config("services");
         if (tune)
             tune(config);
@@ -41,9 +43,10 @@ class ServicesBench {
             events_.emplace_back(event);
         };
         instruments.constructed = Clock::now();
-        services = std::make_unique<NodeServices>(
-            *node, node->resources, node->local_state(), node->store_node(),
-            node->metadata_server(), node->routes, registry, port, std::move(instruments));
+        services = std::make_unique<NodeServices>(*node, node->resources, node->local_state(),
+                                                  node->store_node(), node->metadata_server(),
+                                                  node->routes, registry, port,
+                                                  std::move(instruments), live_ingest);
     }
     ~ServicesBench() {
         if (services)
@@ -146,6 +149,49 @@ MACHA_TEST("node_services", test_services_never_started_stop_nothing_and_answer_
         REQUIRE(gone);
         CHECK(gone->code == "not_implemented");
     }
+}
+
+// One whose plugin does not answer, and one that is off.
+void with_live_sources(Config& config) {
+    for (const auto* name : {"quay", "pier"}) {
+        LiveSourceConfig source;
+        source.name = name;
+        source.enabled = source.name == "quay";
+        source.socket = "/nonexistent/live.sock";
+        config.live.sources.push_back(source);
+    }
+}
+
+MACHA_TEST("node_services", test_live_sources_run_with_the_node_and_stop_with_it) {
+    FakeIngest ingest;
+    ServicesBench bench(with_live_sources, &ingest);
+    auto& services = *bench.services;
+    REQUIRE(services.live_inputs());
+    services.start();
+    CHECK(services.live_inputs()->channels().list().empty());
+    services.stop();
+    const auto events = bench.events();
+    const auto at = [&](std::string_view event) { return std::ranges::find(events, event); };
+    CHECK(at("start live-inputs") != events.end());
+    CHECK(at("stop live-inputs") < at("stop streaming"));
+}
+
+MACHA_TEST("node_services", test_a_node_has_live_parts_only_for_a_source_that_is_on) {
+    ServicesBench bench([](Config& config) {
+        with_live_sources(config);
+        config.live.sources.front().enabled = false;
+    });
+    CHECK(!bench.services->live_inputs());
+}
+
+MACHA_TEST("node_services", test_live_sources_are_refused_on_a_node_that_cannot_read_them) {
+    bool refused = false;
+    try {
+        ServicesBench bench(with_live_sources);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 // A reload hands each section of the configuration to the service it

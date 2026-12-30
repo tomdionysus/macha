@@ -105,4 +105,12 @@ bool Log::enabled(LogLevel level) {
     return (enabled_mask_.load(std::memory_order_acquire) & bit) != 0;
 }
 
+bool ProcessLogger::enabled(LogLevel level) const noexcept {
+    return Log::enabled(level);
+}
+
+void ProcessLogger::log(LogLevel level, const std::string& message) {
+    Log::emit(level, message);
+}
+
 } // namespace macha
