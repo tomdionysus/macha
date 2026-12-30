@@ -1982,6 +1982,7 @@ void MetadataManager::repair_once() {
             incomplete = true;
     }
     head_holders_.store(holders, std::memory_order_relaxed);
+    collection_held_.store(local_.replica().collection_held(), std::memory_order_relaxed);
     head_present_.store(active.size(), std::memory_order_relaxed);
     Lock mutation_lock(mutation_mutex_);
     if (incomplete)

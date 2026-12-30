@@ -9,6 +9,7 @@
 #include "dagda/context.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -109,6 +110,10 @@ uint64_t MachaReachability::generation() {
 }
 
 uint64_t MachaReachability::known_generation() {
+    // Asked before each delete, so a head that stops being counted during a
+    // sweep ends it: no inventory is current while one stands.
+    if (metadata_server_.collection_held())
+        return std::numeric_limits<uint64_t>::max();
     return metadata_server_.known_generation();
 }
 
@@ -120,7 +125,7 @@ dagda::contract::Reachability MachaReachability::inventory(const std::function<v
 
 std::optional<Hash256> MachaReachability::release_head() {
     const auto head = metadata_.release_head();
-    if (!head)
+    if (!head || metadata_server_.collection_held())
         return {};
     return head->hash;
 }
@@ -141,10 +146,16 @@ dagda::contract::Reachability MachaReachability::release(const Hash256& head) {
         Log::debug("retention release horizon walks the namespace: " + std::string(error.what()));
     }
     const auto nodes = ControlNamespaceNodeStore::for_reading(store_);
-    return reachability_release(
+    auto out = reachability_release(
         *view, nodes,
         [this](const ObjectId& root) { return catalogue_.retention_objects(std::nullopt, root); },
         counted ? &*counted : nullptr);
+    // Asked last: a head may have stopped being counted during the walk.
+    if (metadata_server_.collection_held()) {
+        out = {};
+        out.head = head;
+    }
+    return out;
 }
 
 std::optional<dagda::contract::ControlEpoch> MachaReachability::control_epoch() {
@@ -153,7 +164,8 @@ std::optional<dagda::contract::ControlEpoch> MachaReachability::control_epoch() 
 
 bool MachaReachability::within_control_epoch(uint64_t sequence,
                                              const std::function<void()>& removal) {
-    return catalogue_.within_control_epoch(sequence, removal);
+    return !metadata_server_.collection_held() &&
+           catalogue_.within_control_epoch(sequence, removal);
 }
 
 void MachaReachability::collect_garbage(const dagda::contract::GarbageCollection& decided) {

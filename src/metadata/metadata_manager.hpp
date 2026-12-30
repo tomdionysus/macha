@@ -100,6 +100,7 @@ class MetadataManager final : public MetadataView, public MetadataMaintenance {
     mutable std::atomic_uint64_t set_aside_stamp_{};
     mutable std::atomic_uint64_t set_aside_count_{};
     std::atomic_uint64_t head_holders_{};
+    std::atomic_bool collection_held_{};
     std::atomic_uint64_t head_present_{};
     uint64_t membership_stamp() const;
     // The accepted heads not set aside.
@@ -292,7 +293,8 @@ class MetadataManager final : public MetadataView, public MetadataMaintenance {
         return {head_holders_.load(std::memory_order_relaxed),
                 head_present_.load(std::memory_order_relaxed),
                 set_aside_count_.load(std::memory_order_relaxed),
-                local_.replica().set_aside_since_ms()};
+                local_.replica().set_aside_since_ms(),
+                collection_held_.load(std::memory_order_relaxed)};
     }
     uint64_t conflicts_superseded() const noexcept override {
         return conflicts_superseded_.load(std::memory_order_relaxed);

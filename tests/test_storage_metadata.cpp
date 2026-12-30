@@ -1080,6 +1080,7 @@ MACHA_FAST_TEST("storage_metadata",
     }
     CHECK(threw); // The first occurrence still surfaces.
     REQUIRE(replica.unreconstructable_heads() == std::vector<Hash256>{head_a.hash});
+    CHECK(replica.collection_held());
 
     // The frame is whole again: from here a reconstruction of head_a would
     // succeed, so only the cooldown keeps it excluded.
@@ -1562,6 +1563,53 @@ MACHA_FAST_TEST("storage_metadata", test_history_compacts_around_a_head_set_asid
     REQUIRE(read.has_value());
     CHECK(read->payload == theirs.payload);
     REQUIRE(reopened.historical(mine.hash).has_value());
+}
+
+MACHA_FAST_TEST("storage_metadata", test_collection_is_held_unless_one_head_is_accepted) {
+    TempDir t;
+    auto keyfile = t.path() / "key";
+    write_key(keyfile);
+    const auto keys = load_cluster_keys(keyfile);
+    const auto path = t.path() / "collection-held";
+    const auto a = author(1), b = author(2), c = author(3);
+
+    const auto genesis = genesis_metadata();
+    const auto mine = record_with_clock(genesis.generation + 1, genesis.hash, {{a, 1}}, {"/mine"});
+    const auto theirs =
+        record_with_clock(genesis.generation + 3, genesis.hash, {{b, 1}}, {"/theirs"});
+    const auto merged = record_with_clock(theirs.generation + 1, mine.hash,
+                                          {{a, 1}, {b, 1}, {c, 1}}, {"/mine", "/theirs"});
+    // Held unless exactly one head is accepted and readable.
+    {
+        // A joiner accepts no head of its own: none, so held.
+        TestReplica joiner(t.path() / "joiner", keys.storage, {}, false);
+        REQUIRE(joiner.accepted_heads().empty());
+        CHECK(joiner.collection_held());
+    }
+    {
+        TestReplica replica(path, keys.storage);
+        // A founder holds genesis as its one readable head: not held.
+        REQUIRE(replica.accepted_heads().size() == 1);
+        CHECK(!replica.collection_held());
+        REQUIRE(replica.store_commit(mine));
+        REQUIRE(replica.accept_commit(accepted_by_two(mine)));
+        CHECK(!replica.collection_held());
+
+        REQUIRE(replica.import_history(rootless_entry(theirs)));
+        REQUIRE(replica.accept_commit(accepted_by_two(theirs)));
+        CHECK(replica.collection_held());
+        REQUIRE(replica.set_aside(theirs.hash, 10'000));
+        CHECK(replica.collection_held());
+        // To be tried again, and not merged yet.
+        replica.clear_set_aside();
+        CHECK(replica.collection_held());
+    }
+    TestReplica reopened(path, keys.storage);
+    CHECK(reopened.collection_held());
+    REQUIRE(reopened.import_history(rootless_entry(merged)));
+    REQUIRE(reopened.accept_commit(accepted_by_two(merged)));
+    REQUIRE(hashes_of(reopened.accepted_heads()) == std::vector<Hash256>{merged.hash});
+    CHECK(!reopened.collection_held());
 }
 
 MACHA_FAST_TEST("storage_metadata", test_the_set_aside_time_of_a_head_no_longer_held_is_forgotten) {

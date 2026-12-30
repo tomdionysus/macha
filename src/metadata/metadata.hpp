@@ -576,6 +576,9 @@ class MetadataReplica {
     // across restarts and tries, so status can say how long one has waited.
     std::map<Hash256, uint64_t> set_aside_since_ MACHA_GUARDED_BY(m_);
     bool set_aside_since_loaded_ MACHA_GUARDED_BY(m_){};
+    // The heads collection_held() last found set aside or unreadable, with the
+    // reason: only so that each is logged once when it begins and ends.
+    mutable std::map<Hash256, std::string_view> heads_not_counted_ MACHA_GUARDED_BY(m_);
     void load_set_aside_since_locked() MACHA_REQUIRES(m_);
     void persist_set_aside_since_locked() MACHA_REQUIRES(m_);
     std::atomic_uint64_t set_aside_generation_{};
@@ -748,6 +751,11 @@ class MetadataReplica {
     uint64_t set_aside_generation() const noexcept {
         return set_aside_generation_.load(std::memory_order_acquire);
     }
+    // True unless exactly one head is accepted and it can be read. An inventory
+    // covers one head, so what any other names is unknown, and no object may
+    // be deleted and no claim released. Asked at each act, since a head can
+    // arrive during a sweep. Takes the lock.
+    bool collection_held() const;
     // accepted_heads() without those set aside.
     std::vector<MetadataRecord> usable_heads() const;
     // The same heads by generation and hash, copying no payload.

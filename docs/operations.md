@@ -51,6 +51,8 @@ The store's steps are [Dagda's](https://github.com/tomdionysus/dagda); Macha set
 
 ## Garbage collection
 
+**Nothing is collected unless the node has exactly one accepted head and can read it.** A second head, whether it is about to be merged or set aside, names objects that are in no inventory. While it stands the node deletes no DATA or CONTROL object and releases no claim, with no time limit: the space of deleted files stays used. The node asks before each deletion as well as at the start of a pass. For a head set aside or unreadable the log says `metadata head not counted`, with its hash and reason, once when it begins and `metadata head no longer holds collection` once when it ends. `diagnostics.metadata.collection_held` is the answer at the last repair pass.
+
 Nothing is reclaimed unless `maintenance.collect_garbage` is set (default false); repair and the availability survey run regardless.
 
 Reachability from committed metadata is authority. The three destructive gates (tombstones, CONTROL, DATA) read this node's own state only: collection is due, the inventory was not rebuilt in this pass, the catalogue's inventory is complete and, for CONTROL and DATA, the node has a sole usable accepted head and an inventory at or past the metadata generation it knows of. No gate waits for another node.
@@ -198,7 +200,8 @@ diagnostics under `diagnostics` (`GET /api/v1/status` names this route in
 - `metadata` reports historical reconstruction/cache totals and accepted-head
   persistence writes, encoded bytes, and failures; `head_holders` (how many of
   the nodes present held the current head at the last repair pass),
-  `head_holders_present` (how many nodes were present at it) and
+  `head_holders_present` (how many nodes were present at it),
+  `collection_held` (see [Garbage collection](#garbage-collection)) and
   `heads_set_aside` (accepted heads whose namespace no node present can
   supply, waiting for the membership to change), with
   `heads_set_aside_since_ms` (when the oldest was first set aside, unix ms)
