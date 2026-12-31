@@ -49,11 +49,18 @@ was refused by it and is queued again). In order:
      restored under the new promise, renamed test_a_remux_whose_sound_begins_late_puts_the_time_before_it_in_its_first_
      segment; red at 911 with pb-search).** Combo on 39896f98: build 0, macha-tests 759, runtime 52; runtime whole on
      bf9a905e 53 of 53 (`pbkeep-run.log`). Logs: `pb-run3.log`, `combo-playback.log`.
-   - **Next: places** (`places-tree`). First copy in the committed test_libav_ingest.cpp, test_live_api.cpp,
-     synthesized_media.hpp and test_transcode_timeline.cpp from playback-tree (merge where places changes them);
-     diff places-tree against playback-tree; reds from its CHANGELOG promises as one-mutation patches; a STEP in
-     `mend-run.sh`; results to LDC; commit with `layer-commit.sh playback-tree places-tree` (a changed one of the 18,
-     CHANGELOG.md included, is refused: merge it by hand into a separate commit).
+   - **Next: places** (`places-tree`). Against playback-tree it differs in docs/streaming.md, src/live (libav_ingest,
+     live_api, live_session, live_sessions and their headers), tests/live_fakes.hpp, test_libav_ingest.cpp,
+     test_live_api.cpp, test_live_sessions.cpp, and stale copies of test_transcode_timeline.cpp and
+     synthesized_media.hpp (byte-equal to the pre-ruling backups `pb-move-backup-*`: take playback-tree's). Its CHANGELOG
+     equals playback's, so it has no entry: write one, committed by hand apart from the layer. Its promises (from the
+     docs): (1) `GET /api/v1/live/sessions/{id}?wait_ms=` holds until `stream.ready` or the session ends, else answers as
+     things stand; above 20000 taken as 20000; a change of `state` alone does not end the wait; (2) the first three
+     segments of a connection may be 1 s, later ones at least half the target, at most 6 s (`quick_cuts`,
+     `libav_ingest.cpp`); (3) at the node's channel limit, a channel whose viewers have all gone gives up its place at
+     once; `503 live_try_later` when every channel read has a viewer. The three test files are on bases older than the
+     ts and api 12-30 changes: merge places' hunks onto playback-tree's copies, by reading each hunk. Then reds as
+     one-mutation patches, a STEP in `mend-run.sh`, results to LDC, `layer-commit.sh playback-tree places-tree`.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
