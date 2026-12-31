@@ -61,6 +61,11 @@ was refused by it and is queued again). In order:
      once; `503 live_try_later` when every channel read has a viewer. The three test files are on bases older than the
      ts and api 12-30 changes: merge places' hunks onto playback-tree's copies, by reading each hunk. Then reds as
      one-mutation patches, a STEP in `mend-run.sh`, results to LDC, `layer-commit.sh playback-tree places-tree`.
+     Progress 12-31: test_libav_ingest.cpp merged (places' hunks on playback's copy; the original is
+     `build/scratch/places-orig-test_libav_ingest.cpp`); timeline test and synthesized_media.hpp copied from
+     playback-tree. Next: test_live_api.cpp (places drops api's "one step below" checks: stale, keep them; adds
+     test_channels_may_be_changed_quickly, test_a_session_can_be_waited_for, test_waiting_ends_when_the_channel_is_refused),
+     then test_live_sessions.cpp, live_fakes.hpp, and the src files against ts/api-era bases.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
