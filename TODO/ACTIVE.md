@@ -51,8 +51,12 @@ was refused by it and is queued again). In order:
      bf9a905e 53 of 53 (`pbkeep-run.log`). Logs: `pb-run3.log`, `combo-playback.log`.
    - **Places committed 12-31 (LDC's yes): `4853b679`**, pushed. All 21 reds accounted for (pl-run 11, close-wake hung,
      pl2 6, pl3 3, pl4 2; logs `build/scratch/pl*-run.log`). Seams: `LiveSessionMoments`, `LiveApiMoments`; `AtScopeEnd`
-     in `tests/live_fakes.hpp`. No CHANGELOG entry, like the earlier live layers. Combo on `4853b679` running
-     (`combo-places.log`); results to LDC, then **next: channels** (`channels-tree`): copy the committed test files in,
+     in `tests/live_fakes.hpp`. No CHANGELOG entry, like the earlier live layers. Combo on `4853b679` (`combo-places.log`):
+     build 0, runtime 53 of 53, macha-tests 769 of 770: `dannan_host/test_status_reads_the_nodes_threads_and_canonical_routes`
+     failed at `test_dannan_host.cpp:391` (`REQUIRE(named("cluster-runtime"))`). Read, not yet proved: the name is
+     entered from its own thread (`supervised.cpp:102`) and the test waits only for the two Dannan names before it, a
+     start-order race in the test, not from places. Also seen: the supervised registry is a process-global (`registry()`),
+     against the IoC rule. Both reported to LDC 12-31; waiting on its ruling (P0, no known flakes). Then **next: channels** (`channels-tree`): copy the committed test files in,
      merge, reds as patches from its promises.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
