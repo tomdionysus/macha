@@ -82,7 +82,11 @@ was refused by it and is queued again). In order:
         mend-run.sh labels exit 124 TIMEOUT.
      Progress 12-31 (after ff08280b): seams added in places-tree (`LiveSessionMoments`, `LiveApiMoments`, root and
      every test construction), the dead CHECK removed, rulings 2 and 4 written, plus three forced-order tests
-     (segment-lock, stop-request, after-sweep). Pre-seam copy `build/scratch/places-pre-seams`. Next: patches, PAIRS, run.
+     (segment-lock, stop-request, after-sweep). Pre-seam copy `build/scratch/places-pre-seams`. Run pl2 (`pl2-run.log`): green whole (live_api 11, live_sessions 15,
+     live_session 27, live_inputs 3, live_window 13, node_services 9, media_playback 21; runtime 16, 10; server builds);
+     reds at lines: wait-cap :410, wait-parse :404, wait-deadline :428, left-session :239, left-zero :254/:255,
+     ended-place :293. wait-ended, segment-ended, lost-ended hang (session never ended, run never stopped); fixes (a)
+     to (c) proposed to LDC 12-31, awaiting its word.
      Then one run (green, then the new and changed reds only), all results to LDC before any mend, then commit.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
