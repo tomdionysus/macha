@@ -70,8 +70,8 @@ was refused by it and is queued again). In order:
      overlays `red/channels-a`, `-b` are not used. Compare against an extract of the committed head, never places-tree.
      LDC 12-31 accepted the `node_services.cpp` merge (diffs against both parents). The red plan so far is in
      `build/scratch/ch-red-plan.md` (all drafted). The green passed 12-31 after LDC's const mend (LiveChannelsApi took a non-const
-     TimeSource&: the layer never built; its build failure is the mend's red). Next: the API test changes listed there, then
-     make-ch-patches.py, STEP chred (green first), results to LDC; the test changes it lists go in before any red.
+     TimeSource&: the layer never built; its build failure is the mend's red). 215 one-mutation patches are written
+     (make-ch-patches.py, ch-m-*.py); a few test gaps remain (ch-red-plan.md). Next: STEP chred (green first), results to LDC; the test changes it lists go in before any red.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
