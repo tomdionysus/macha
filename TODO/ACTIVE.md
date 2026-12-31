@@ -49,8 +49,14 @@ was refused by it and is queued again). In order:
      commit dropped; LDC: a follow-up, never an amend of a pushed commit). Third run on build-3 (`pb-run3.log`): 7 of 7
      reds at their own lines, green all passed; guard red "SHORT RUN". Combo on 39896f98, build-3: build 0, macha-tests
      759 of 759, runtime 52 of 52 (`combo-playback.log`). The layer replaces runtime
-     test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward with the pb-search test; told to
-     LDC after the commit, its ruling awaited. Accepted once LDC rules on that.
+     test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward with the pb-search test. LDC
+     ACCEPTED api and the rest of playback; this one item open (LDC 12-31: a test is never deleted). In progress: the
+     old input restored (not H.264, Matroska, copied, 12 s, sound at 2.5 s, 1 s cuts; pb-search's copy case is H.264, so
+     different) as runtime test_a_remux_whose_sound_begins_late_puts_the_time_before_it_in_its_first_segment, written
+     in `playback-tree/tests/test_transcode_timeline.cpp` after test_a_fixed... (the B-frame test). Next: `mend-run.sh
+     STEP=pbkeep` (to write): the new test green, the whole runtime suite (want 53), pb-search red on the new test; then
+     a follow-up commit on 39896f98 of that file alone (blob via update-index --cacheinfo; the main working copy is the
+     later layers' work, never touch it), message naming the rename and why; push; report to LDC.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
@@ -393,6 +399,8 @@ Its files and history were checked first and four private names folded out; the 
 
 ## Decisions that govern work
 
+- **2026-12-31, LDC: a test is never deleted.** Reason: its input is a case someone found. When a promise changes, the
+  input stays and its assertions move to the new promise, under a name that says so, with its own red.
 - **2026-12-31, LDC: a pushed commit is never amended; a force push needs the maintainer's fresh yes.** Reason: others may
   have it; a fault in a pushed commit is put right by a commit of its own.
 - **2026-12-30, LDC: two mutations failing at the same line are not told apart by the test.** Reason: the test then
