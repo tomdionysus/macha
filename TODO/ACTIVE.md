@@ -61,11 +61,26 @@ was refused by it and is queued again). In order:
      once; `503 live_try_later` when every channel read has a viewer. The three test files are on bases older than the
      ts and api 12-30 changes: merge places' hunks onto playback-tree's copies, by reading each hunk. Then reds as
      one-mutation patches, a STEP in `mend-run.sh`, results to LDC, `layer-commit.sh playback-tree places-tree`.
-     Progress 12-31: all merged in places-tree (originals `places-orig-*`; api's "one step below" checks kept; sessions
-     test, fakes and src only add). No CHANGELOG entry, like the earlier live layers. Separating checks added in
-     stops_its_connection and cut_at_its_keyframes. 20 patches `red-patches/pl-*.patch` (`make-pl-patches.py`);
-     `STEP=pl` in mend-run.sh (each test under `timeout 300`); running to `pl-run.log`. Untested: left()'s
-     `viewers == 0` guard (told LDC). Next: read the log, results to LDC, then commit.
+     Progress 12-31: merged in places-tree (originals `places-orig-*`). First run `pl-run.log`: green all (live_api 10,
+     live_sessions 11, live_session 23, live_inputs 3, live_window 13, node_services 9, media_playback 21; runtime
+     libav_ingest 16, media_engine 10; server builds); 12 good reds; sent to LDC. LDC rulings 12-31, to do in order:
+     1. pl-wait-cap, pl-left-session: `(void)longest;` / `(void)session;` in the patches only.
+     2. waited_for: `REQUIRE(!answer.defer.has_value())` before each `code()` of the bad loop and before `!ready(late)`;
+        green, then only pl-wait-parse and pl-wait-deadline red, each at a named line.
+     3. pl-close-wake: accepted red, recorded "hung, the worker never freed" (framework's 30 s case limit).
+     4. New test test_an_ended_channel_holds_no_place (Rig(1); a's connection ends unusable; watch b not null); red
+        pl-ended-place.
+     5. Every race guard gets a forced-order red: one observation seam per window, a function handed in through the
+        constructor, no default, no static: LiveApi `after_sweep` (in one(), between sweep and ready/playlist;
+        guards `!awaited.ended`), LiveSession `before_segment_lock` (Sink::segment, after publish), and
+        `before_stop_request` (close(), between end() and closing_.request_stop(); guards lost()). Not by log
+        lines. Threaded through LiveSessions, LiveInputs, live_inputs_for (root passes no-ops) and every test
+        construction (test_live_session x2, test_live_sessions Rig, test_live_api Rig and :295, test_live_inputs).
+        Reds: pl-wait-ended, pl-segment-ended, pl-lost-ended must fail at a line. Remove the dead separating CHECK
+        in stops_its_connection (accepted).
+     6. Done in places-tree: test_a_session_left_twice_keeps_a_viewer_who_comes_back and its patch pl-left-zero;
+        mend-run.sh labels exit 124 TIMEOUT.
+     Then one run (green, then the new and changed reds only), all results to LDC before any mend, then commit.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
@@ -407,6 +422,9 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- LDC 12-31 (places): a race guard is never left without a red; force the order with an injected observation seam,
+  never a log line (a reword breaks it). A timeout by the framework's 30 s case limit is a red only when said to have
+  hung.
 
 - **2026-12-31, LDC: a test is never deleted.** Reason: its input is a case someone found. When a promise changes, the
   input stays and its assertions move to the new promise, under a name that says so, with its own red.
