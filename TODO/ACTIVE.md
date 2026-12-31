@@ -45,18 +45,15 @@ was refused by it and is queued again). In order:
      test_a_refused_container_leaves_the_channel_open_in_the_other (macha-tests).
    - **api committed: e1973a82**, ACCEPTED by LDC (combo on build-3: build 0, macha-tests 759 of 759, runtime 51 of
      51, `combo-api.log`).
-   - **playback committed: e054a49a** plus **39896f98** (restores the two small-rule CHANGELOG entries the layer
-     commit dropped; LDC: a follow-up, never an amend of a pushed commit). Third run on build-3 (`pb-run3.log`): 7 of 7
-     reds at their own lines, green all passed; guard red "SHORT RUN". Combo on 39896f98, build-3: build 0, macha-tests
-     759 of 759, runtime 52 of 52 (`combo-playback.log`). The layer replaces runtime
-     test_a_remux_boundary_before_every_stream_has_started_carries_its_length_forward with the pb-search test. LDC
-     ACCEPTED api and the rest of playback; this one item open (LDC 12-31: a test is never deleted). In progress: the
-     old input restored (not H.264, Matroska, copied, 12 s, sound at 2.5 s, 1 s cuts; pb-search's copy case is H.264, so
-     different) as runtime test_a_remux_whose_sound_begins_late_puts_the_time_before_it_in_its_first_segment, written
-     in `playback-tree/tests/test_transcode_timeline.cpp` after test_a_fixed... (the B-frame test). Next: `mend-run.sh
-     STEP=pbkeep` (to write): the new test green, the whole runtime suite (want 53), pb-search red on the new test; then
-     a follow-up commit on 39896f98 of that file alone (blob via update-index --cacheinfo; the main working copy is the
-     later layers' work, never touch it), message naming the rename and why; push; report to LDC.
+   - **playback ACCEPTED by LDC 12-31: e054a49a, 39896f98 (CHANGELOG restore), bf9a905e (the late-sound remux test
+     restored under the new promise, renamed test_a_remux_whose_sound_begins_late_puts_the_time_before_it_in_its_first_
+     segment; red at 911 with pb-search).** Combo on 39896f98: build 0, macha-tests 759, runtime 52; runtime whole on
+     bf9a905e 53 of 53 (`pbkeep-run.log`). Logs: `pb-run3.log`, `combo-playback.log`.
+   - **Next: places** (`places-tree`). First copy in the committed test_libav_ingest.cpp, test_live_api.cpp,
+     synthesized_media.hpp and test_transcode_timeline.cpp from playback-tree (merge where places changes them);
+     diff places-tree against playback-tree; reds from its CHANGELOG promises as one-mutation patches; a STEP in
+     `mend-run.sh`; results to LDC; commit with `layer-commit.sh playback-tree places-tree` (a changed one of the 18,
+     CHANGELOG.md included, is refused: merge it by hand into a separate commit).
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
