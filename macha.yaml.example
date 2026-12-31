@@ -446,6 +446,9 @@ catalogue:
     # Requests queued for a worker before the server answers 503.
     max_queued_requests: 256
     client_io_timeout_ms: 30000
+    # A response body waits this long from its last byte for a reader that
+    # has stopped reading (a player with enough buffered), then is closed.
+    client_stall_timeout_ms: 300000
     # Streaming bodies are sent in stream_chunk_bytes pieces, at most
     # staging_chunks ahead of a slow client.
     stream_chunk_bytes: 256K

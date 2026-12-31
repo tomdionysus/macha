@@ -254,6 +254,9 @@ struct CatalogueApiConfig {
     size_t max_queued_requests{256};
     // Checked by the reactor, not a socket option.
     std::chrono::milliseconds client_io_timeout{30000};
+    // A response body whose reader has stopped reading waits this long from the
+    // last byte sent; reading a request keeps client_io_timeout.
+    std::chrono::milliseconds client_stall_timeout{300000};
     size_t stream_chunk_bytes{size_t{256} * 1024};
     // Chunks a stream may hold ahead of the client; worst-case streaming memory
     // is connections x staging_chunks x stream_chunk_bytes.

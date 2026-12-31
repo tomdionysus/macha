@@ -294,6 +294,35 @@ MACHA_FAST_TEST("runtime_dependencies", test_yaml_refuses_a_repair_weight_of_zer
     CHECK(refused);
 }
 
+MACHA_FAST_TEST("runtime_dependencies", test_yaml_reads_and_bounds_the_client_stall_timeout) {
+    // How long a response body may wait on a reader that has stopped reading.
+    TempDir t;
+    const auto yaml = t.path() / "node.yaml";
+    const auto refusal = [&](const std::string& api) -> std::string {
+        std::ofstream(yaml) << "state_path: " << (t.path() / "state").string() << "\n"
+                            << "key_file: " << (t.path() / "key").string() << "\n"
+                            << "storage:\n  hosts_extents: false\n  metadata:\n    limit: 1G\n"
+                            << "bootstrap:\n  - seed1.example:7437\n"
+                            << "catalogue:\n  api:\n" << api;
+        try {
+            (void)load_yaml_config(yaml);
+        } catch (const std::runtime_error& error) {
+            return error.what();
+        }
+        return {};
+    };
+    CHECK(Config{}.catalogue.api.client_stall_timeout == std::chrono::minutes(5));
+    CHECK(refusal("    client_stall_timeout_ms: 600000\n").empty());
+    CHECK(load_yaml_config(yaml).catalogue.api.client_stall_timeout == std::chrono::minutes(10));
+    const std::string range = "catalogue.api.client_stall_timeout_ms must be 1000..600000";
+    CHECK(refusal("    client_stall_timeout_ms: 999\n").find(range) != std::string::npos);
+    CHECK(refusal("    client_stall_timeout_ms: 600001\n").find(range) != std::string::npos);
+    // Never shorter than the limit it lengthens.
+    CHECK(refusal("    client_io_timeout_ms: 60000\n    client_stall_timeout_ms: 59999\n")
+              .find("catalogue.api.client_stall_timeout_ms must be at least "
+                    "catalogue.api.client_io_timeout_ms") != std::string::npos);
+}
+
 MACHA_FAST_TEST("runtime_dependencies", test_books_enabled_is_the_one_switch_for_books) {
     // books.enabled turns on the books scan provider unless its own block
     // turns it off, and never runs it without books.enabled; conversion

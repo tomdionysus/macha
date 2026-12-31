@@ -21,6 +21,10 @@
   of the catalogue and read only what changed. See [API conventions](docs/api.md#catalogue-lists).
 - API: renaming a catalogue item with a `PATCH` of `title` alone now moves it in title order: `sort_title` follows when
   it was empty or equal to the old title. A `sort_title` someone chose is kept.
+- Playback: a direct stream no longer stops after its player pauses reading for 30 s, which it does once it has
+  enough buffered. A response body now waits for its reader for `catalogue.api.client_stall_timeout_ms` (5 minutes
+  by default) from the last byte sent; reading a request keeps `client_io_timeout_ms`. A stream closed this way is
+  logged as `HTTP stalled response closed`, with its peer, route and bytes.
 - Playback: a film in an MPEG-TS file whose AAC sound is copied into fragmented MP4 now plays. It failed before its first
   segment.
 - Playback: a transcoded film whose sound outlasts its picture no longer lists a last segment that is never made. The

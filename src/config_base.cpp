@@ -281,6 +281,12 @@ void validate(Config& config) {
     if (config.catalogue.api.client_io_timeout < std::chrono::seconds(1) ||
         config.catalogue.api.client_io_timeout > std::chrono::minutes(5))
         throw std::runtime_error("catalogue.api.client_io_timeout_ms must be 1000..300000");
+    if (config.catalogue.api.client_stall_timeout < std::chrono::seconds(1) ||
+        config.catalogue.api.client_stall_timeout > std::chrono::minutes(10))
+        throw std::runtime_error("catalogue.api.client_stall_timeout_ms must be 1000..600000");
+    if (config.catalogue.api.client_stall_timeout < config.catalogue.api.client_io_timeout)
+        throw std::runtime_error("catalogue.api.client_stall_timeout_ms must be at least "
+                                 "catalogue.api.client_io_timeout_ms");
     if (config.catalogue.api.stream_chunk_bytes < size_t{16} * 1024 ||
         config.catalogue.api.stream_chunk_bytes > 4ULL * 1024 * 1024)
         throw std::runtime_error("catalogue.api.stream_chunk_bytes must be 16K..4M");

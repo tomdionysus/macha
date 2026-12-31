@@ -3,10 +3,12 @@
 // stall another, control traffic never queues behind data traffic, a wait
 // costs no thread, and the rule that the reactor never sleeps is checked at
 // runtime.
+#include "at_scope_end.hpp"
 #include "test_backend_support.hpp"
 
 #include <array>
 #include <atomic>
+#include <regex>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <thread>
@@ -367,6 +369,126 @@ MACHA_TEST("http_server", test_a_client_that_stops_reading_does_not_delay_anothe
     ::close(stalled_pool);
     ::close(stalled_resident);
     server.stop();
+}
+
+// A body held up only by a reader that has stopped reading (a player with
+// enough buffered) waits client_stall_timeout from the last byte sent, not
+// client_io_timeout; past it the connection is closed and the cut is logged.
+// Reading a request keeps client_io_timeout.
+MACHA_TEST("http_server", test_a_stalled_body_waits_for_its_reader_then_is_cut_and_logged) {
+    auto logger = std::make_shared<ConcurrentCapturingLogger>(LogLevel::info);
+    Log::set_logger(logger);
+    const AtScopeEnd restore([] { Log::set_logger(std::make_shared<ConsoleLogger>()); });
+    const auto stall_lines = [&] {
+        std::vector<std::string> lines;
+        for (const auto& [level, line] : logger->records())
+            if (line.starts_with("HTTP stalled response closed"))
+                lines.push_back(line);
+        return lines;
+    };
+
+    auto config = loopback_config();
+    config.client_io_timeout = 100ms;
+    config.client_stall_timeout = scaled(1000ms);
+    constexpr uint64_t body_size = 16 * 1024 * 1024;
+    HttpServer server(config, [&](const HttpRequest& request) {
+        HttpResponse response;
+        response.content_type = "application/octet-stream";
+        if (request.path == "/api/v1/pool")
+            response.stream = std::make_shared<PoolBody>(body_size);
+        else if (request.path == "/api/v1/resident")
+            response.stream = std::make_shared<ResidentBody>(body_size);
+        else if (request.path == "/api/v1/inline")
+            response.body = pattern(body_size);
+        else
+            return http_json(200, "{\"ok\":true}");
+        return response;
+    });
+    server.start();
+    const AtScopeEnd stop([&] { server.stop(); });
+    REQUIRE(wait_until([&] { return server.bound_port() != 0; }, 1s));
+
+    // A reader with a small window, so the server's sends block as soon as it
+    // stops reading.
+    const auto open = [&] {
+        const int fd = socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(fd >= 0);
+        int window = 16 * 1024;
+        REQUIRE(setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &window, sizeof(window)) == 0);
+        timeval timeout{5, 0};
+        REQUIRE(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(server.bound_port());
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+        return fd;
+    };
+    // Body bytes received when the reader pauses after its first 64 KiB.
+    const auto body_after_pause = [&](std::string_view path, std::chrono::milliseconds pause) {
+        const int fd = open();
+        raw_http_send(fd, "GET " + std::string(path) +
+                              " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        std::string head;
+        uint64_t received = 0;
+        bool in_body = false;
+        bool paused = false;
+        std::array<char, 64 * 1024> buffer{};
+        while (true) {
+            const auto n = ::recv(fd, buffer.data(), buffer.size(), 0);
+            if (n <= 0)
+                break;
+            if (in_body) {
+                received += static_cast<uint64_t>(n);
+            } else {
+                head.append(buffer.data(), static_cast<size_t>(n));
+                if (const auto end = head.find("\r\n\r\n"); end != std::string::npos) {
+                    in_body = true;
+                    received = head.size() - end - 4;
+                }
+            }
+            if (!paused && received >= 64 * 1024) {
+                paused = true;
+                std::this_thread::sleep_for(pause);
+            }
+        }
+        ::close(fd);
+        return received;
+    };
+
+    size_t cuts = 0;
+    for (const std::string body : {"pool", "resident", "inline"}) {
+        const auto path = "/api/v1/" + body;
+        // Paused past client_io_timeout, within client_stall_timeout: all of it.
+        CHECK(body_after_pause(path, 400ms) == body_size);
+
+        // Paused past client_stall_timeout: cut, and logged once with the peer,
+        // the route and the bytes.
+        CHECK(body_after_pause(path, scaled(2000ms)) < body_size);
+        REQUIRE(wait_until([&] { return stall_lines().size() == cuts + 1; }, 2s));
+        ++cuts;
+        const auto line = stall_lines().back();
+        std::smatch field;
+        const std::regex shape("HTTP stalled response closed peer=127\\.0\\.0\\.1:[0-9]+ route=api GET " +
+                               path + " body_bytes=" + std::to_string(body_size) +
+                               " sent=([0-9]+) pending=([0-9]+) idle_ms=([0-9]+)");
+        REQUIRE(std::regex_match(line, field, shape));
+        const auto sent = std::stoull(field[1].str());
+        CHECK((sent >= 64 * 1024 && sent < body_size &&
+               std::stoull(field[2].str()) == body_size - sent &&
+               std::stoull(field[3].str()) >=
+                   static_cast<uint64_t>(config.client_stall_timeout.count())));
+    }
+
+    // Reading a request keeps client_io_timeout.
+    const int slow = open();
+    raw_http_send(slow, "GET /api/v1/ok HTTP/1.1\r\nHost: localhost\r\n");
+    const auto sent_at = Clock::now();
+    char probe = 0;
+    CHECK(::recv(slow, &probe, 1, 0) == 0);
+    CHECK(Clock::now() - sent_at < config.client_stall_timeout / 2);
+    ::close(slow);
+    CHECK(stall_lines().size() == cuts);
 }
 
 MACHA_TEST("http_server", test_a_body_draining_to_a_slow_client_keeps_its_class_present) {

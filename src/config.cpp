@@ -540,6 +540,9 @@ void parse_catalogue(const ConfigNode& root, Config& c) {
         if (api["client_io_timeout_ms"])
             c.catalogue.api.client_io_timeout =
                 milliseconds(api["client_io_timeout_ms"], "catalogue.api.client_io_timeout_ms");
+        if (api["client_stall_timeout_ms"])
+            c.catalogue.api.client_stall_timeout = milliseconds(
+                api["client_stall_timeout_ms"], "catalogue.api.client_stall_timeout_ms");
         if (api["stream_chunk_bytes"])
             c.catalogue.api.stream_chunk_bytes = yaml_size(api["stream_chunk_bytes"]);
         if (api["staging_chunks"])

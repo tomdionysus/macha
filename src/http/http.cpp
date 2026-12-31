@@ -10,6 +10,7 @@
 #include "supervised.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <array>
 #include <cctype>
 #include <cerrno>
@@ -376,6 +377,21 @@ constexpr int send_flags = MSG_NOSIGNAL;
 constexpr int send_flags = 0;
 #endif
 
+// An accepted peer as "ip:port"; "unknown" for a family other than IPv4 or IPv6.
+std::string peer_text(const sockaddr_storage& from) {
+    char text[INET6_ADDRSTRLEN] = {};
+    if (from.ss_family == AF_INET) {
+        const auto& v4 = reinterpret_cast<const sockaddr_in&>(from);
+        if (inet_ntop(AF_INET, &v4.sin_addr, text, sizeof(text)))
+            return std::string(text) + ":" + std::to_string(ntohs(v4.sin_port));
+    } else if (from.ss_family == AF_INET6) {
+        const auto& v6 = reinterpret_cast<const sockaddr_in6&>(from);
+        if (inet_ntop(AF_INET6, &v6.sin6_addr, text, sizeof(text)))
+            return "[" + std::string(text) + "]:" + std::to_string(ntohs(v6.sin6_port));
+    }
+    return "unknown";
+}
+
 int64_t ms_between(Clock::time_point from, Clock::time_point to) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
 }
@@ -611,6 +627,16 @@ struct Connection {
     bool head_only{};
     bool keep_alive{};
     std::optional<HttpDeferral> deferral;
+
+    // "ip:port", taken at accept, for the stall log line.
+    std::string peer;
+    // The response's route label and its status line and headers' length in out.
+    std::string route;
+    size_t head_size{};
+    // The reader has stopped reading the body: sends block, and the deadline
+    // runs from the last send plus client_stall_timeout.
+    bool body_stalled{};
+    Clock::time_point last_sent{};
 
     // Status line, headers and any inline body, in one buffer.
     std::string out;
@@ -956,6 +982,7 @@ struct HttpServer::Impl {
         connection.state = ConnectionState::dispatched;
         connection.deadline = Clock::time_point::max();
         connection.request = HttpRequest{}; // the job owns it until it answers
+        connection.route = observation_route_label(request.method, request.path);
         Lane& lane = control_route(request.path) ? control : data;
         const auto id = connection.id;
         const auto generation = connection.generation;
@@ -1205,7 +1232,9 @@ struct HttpServer::Impl {
 
     void accept_ready(int listen_fd) {
         while (true) {
-            const int fd = ::accept(listen_fd, nullptr, nullptr);
+            sockaddr_storage from{};
+            socklen_t from_size = sizeof(from);
+            const int fd = ::accept(listen_fd, reinterpret_cast<sockaddr*>(&from), &from_size);
             if (fd < 0) {
                 if (errno == EINTR)
                     continue;
@@ -1241,6 +1270,7 @@ struct HttpServer::Impl {
             auto connection = std::make_unique<Connection>();
             connection->id = next_connection_id++;
             connection->fd = fd;
+            connection->peer = peer_text(from);
             connection->deadline = Clock::now() + config.client_io_timeout;
             connections.emplace(connection->id, std::move(connection));
         }
@@ -1504,6 +1534,8 @@ struct HttpServer::Impl {
         out << "\r\n";
         connection.out = out.str();
         connection.out_sent = 0;
+        connection.head_size = connection.out.size();
+        connection.body_stalled = false;
         if (!connection.head_only && !pump && !response.body.empty())
             connection.out.append(response.body.begin(), response.body.end());
         connection.pump = connection.head_only ? nullptr : std::move(pump);
@@ -1514,7 +1546,8 @@ struct HttpServer::Impl {
         connection.staged.clear();
         connection.staged_sent = 0;
         connection.state = ConnectionState::writing;
-        connection.deadline = Clock::now() + config.client_io_timeout;
+        connection.last_sent = Clock::now();
+        connection.deadline = connection.last_sent + config.client_io_timeout;
         top_up(connection);
         flush(connection);
     }
@@ -1569,13 +1602,21 @@ struct HttpServer::Impl {
                     continue;
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
                     connection.want_write = true;
+                    // Past the head, a full socket is a reader that has stopped
+                    // reading (a player with enough buffered): it gets longer.
+                    if (connection.out_sent >= connection.head_size) {
+                        connection.body_stalled = true;
+                        connection.deadline = connection.last_sent + config.client_stall_timeout;
+                    }
                     return;
                 }
                 close_connection(connection.id);
                 return;
             }
             const auto sent = static_cast<size_t>(n);
-            connection.deadline = Clock::now() + config.client_io_timeout;
+            connection.body_stalled = false;
+            connection.last_sent = Clock::now();
+            connection.deadline = connection.last_sent + config.client_io_timeout;
             // Bytes on the wire are the served request's work while they flow.
             if (note_activity && connection.draining)
                 note_activity(*connection.draining, sent);
@@ -1628,6 +1669,17 @@ struct HttpServer::Impl {
         try_parse(connection);
     }
 
+    void log_stall(const Connection& connection, Clock::time_point now) const {
+        const uint64_t inline_bytes = connection.out.size() - connection.head_size;
+        const uint64_t body = connection.pump ? connection.body_total : inline_bytes;
+        const uint64_t sent =
+            connection.pump ? connection.body_sent : connection.out_sent - connection.head_size;
+        Log::info("HTTP stalled response closed peer=" + connection.peer +
+                  " route=" + connection.route + " body_bytes=" + std::to_string(body) +
+                  " sent=" + std::to_string(sent) + " pending=" + std::to_string(body - sent) +
+                  " idle_ms=" + std::to_string(ms_between(connection.last_sent, now)));
+    }
+
     void expire(Clock::time_point now) {
         std::vector<uint64_t> expired;
         std::vector<uint64_t> due;
@@ -1639,8 +1691,11 @@ struct HttpServer::Impl {
             else if (connection->state != ConnectionState::dispatched)
                 expired.push_back(id);
         }
-        for (const auto id : expired)
+        for (const auto id : expired) {
+            if (const auto& connection = *connections.at(id); connection.body_stalled)
+                log_stall(connection, now);
             close_connection(id);
+        }
         for (const auto id : due)
             if (auto found = connections.find(id); found != connections.end())
                 resume(*found->second);
