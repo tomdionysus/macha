@@ -69,8 +69,8 @@ was refused by it and is queued again). In order:
      one-mutation reds from its promises (29 new cases), results to LDC, `layer-commit.sh head-<prev> ch-tree`. The old
      overlays `red/channels-a`, `-b` are not used. Compare against an extract of the committed head, never places-tree.
      LDC 12-31 accepted the `node_services.cpp` merge (diffs against both parents). The red plan so far is in
-     `build/scratch/ch-red-plan.md` (protocol, XMLTV, HTTP source, LiveChannels drafted; order, API, node_services and the
-     route still to draft); the test changes it lists go in before any red.
+     `build/scratch/ch-red-plan.md` (protocol, XMLTV, HTTP source, LiveChannels and the order drafted; API, node_services and
+     the route still to draft); the test changes it lists go in before any red.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
