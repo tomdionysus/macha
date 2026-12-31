@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "at_scope_end.hpp"
 #include "live/live_ingest.hpp"
 #include "live/live_source.hpp"
 
@@ -15,19 +16,6 @@
 #include <vector>
 
 namespace macha::test_support {
-
-// Does `act` when the scope ends, however it ends: a failed REQUIRE included.
-struct AtScopeEnd {
-    explicit AtScopeEnd(std::function<void()> at_end) : act(std::move(at_end)) {}
-    AtScopeEnd(const AtScopeEnd&) = delete;
-    AtScopeEnd& operator=(const AtScopeEnd&) = delete;
-    ~AtScopeEnd() {
-        act();
-    }
-
-  private:
-    std::function<void()> act;
-};
 
 // Answers an open at once with `next`, or holds it for the test when unset.
 struct FakeSource final : LiveSource {

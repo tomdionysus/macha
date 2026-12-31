@@ -6,6 +6,7 @@
 #include "cluster/dannan_bridge.hpp"
 #include "cluster/dannan_host.hpp"
 #include "cluster/rpc_refusal.hpp"
+#include "at_scope_end.hpp"
 #include "cluster/telemetry_bridge.hpp"
 #include "stand_in_peer.hpp"
 #include "test_framework.hpp"
@@ -17,8 +18,10 @@
 #include <atomic>
 #include <condition_variable>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 using namespace macha;
 using namespace macha::test_support;
@@ -376,8 +379,25 @@ MACHA_TEST("dannan_host", test_status_reads_the_nodes_threads_and_canonical_rout
     auto config_b =
         config_for(cluster.path() / "b", cluster.keyfile(), port_b, {{"127.0.0.1", port_a}});
     config_a.telemetry_interval = 250ms;
-    BareNode a(config_a, cluster.keys());
+    // The runtime thread is held before its body until the test has seen the node's two
+    // threads without it, so that its name comes last. The 10 s is a hang guard only.
+    std::promise<void> release;
+    const auto released = release.get_future().share();
+    std::atomic_bool held{};
+    std::atomic_bool held_too_long{};
+    bool let_go = false;
+    const auto let_runtime_go = [&] {
+        if (!std::exchange(let_go, true))
+            release.set_value();
+    };
+    BareNode a(config_a, cluster.keys(), {}, test_durability_window, [&, released] {
+        held = true;
+        if (released.wait_for(10s) != std::future_status::ready)
+            held_too_long = true;
+    });
     BareNode b(config_b, cluster.keys());
+    // Let go before the nodes stop, however the test ends.
+    const AtScopeEnd let_go_at_end{let_runtime_go};
     a.start();
     b.start();
 
@@ -386,9 +406,16 @@ MACHA_TEST("dannan_host", test_status_reads_the_nodes_threads_and_canonical_rout
         return std::any_of(threads.begin(), threads.end(),
                            [&](const SupervisedThreadStatus& t) { return t.name == name; });
     };
-    REQUIRE(wait_until([&] { return named("cluster-telemetry") && named("cluster-maintenance"); },
-                       10s));
-    REQUIRE(named("cluster-runtime"));
+    REQUIRE(wait_until(
+        [&] {
+            const bool node = named("cluster-telemetry") && named("cluster-maintenance");
+            const bool runtime = named("cluster-runtime");
+            if (node && !runtime)
+                let_runtime_go();
+            return node && runtime;
+        },
+        10s));
+    REQUIRE(held);
     REQUIRE(!named("cluster-roster"));
 
     REQUIRE(wait_until(
@@ -397,6 +424,7 @@ MACHA_TEST("dannan_host", test_status_reads_the_nodes_threads_and_canonical_rout
             return local && local->rpc_connections_canonical > 0;
         },
         15s));
+    REQUIRE(!held_too_long);
 }
 
 // Job traffic keeps its class from Macha's caller to the peer's handler: polls travel

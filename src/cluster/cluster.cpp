@@ -95,9 +95,11 @@ PlaybackBudgets enforced_playback_budgets(const StreamingConfig& streaming) {
 
 NodeRuntime::NodeRuntime(Config config, ClusterKeys keys, RecoveryProgress& progress,
                          TranscodeRateBook& transcode_rates, MessageRoutes& routes,
-                         StartupStageHook startup_stage_hook)
+                         StartupStageHook startup_stage_hook,
+                         std::function<void()> before_runtime_body)
     : cfg_(normalize_config(std::move(config))), keys_(keys), progress_(progress),
       transcode_rates_(transcode_rates), startup_stage_hook_(std::move(startup_stage_hook)),
+      before_runtime_body_(std::move(before_runtime_body)),
       startup_unix_ms_(unix_ms()),
       host_(node_config(), routes, 2,
             [this](const NodeInfo&, const RpcMessage& notice) { on_metadata_notice(notice); }),
@@ -264,6 +266,7 @@ void NodeRuntime::start() {
               " state=recovering");
 
     runtime_ = std::jthread([this](const std::stop_token& stop) {
+        before_runtime_body_();
         run_supervised_loop("cluster-runtime", stop, [this, stop] { runtime_loop(stop); });
     });
 }

@@ -85,6 +85,7 @@ class NodeRuntime : public ClusterNode {
     TranscodeRateBook& transcode_rates_;
 
     StartupStageHook startup_stage_hook_;
+    const std::function<void()> before_runtime_body_;
     std::atomic_bool control_plane_online_{};
     uint64_t startup_unix_ms_{};
 
@@ -169,8 +170,11 @@ class NodeRuntime : public ClusterNode {
   public:
     // Its Dannan node takes state_path's lock first, before any state is read, for this node's
     // life.
+    // `before_runtime_body` runs on the runtime thread before its supervised loop: a moment
+    // for a test to put another thread's act there. The composition root passes a function
+    // that does nothing.
     NodeRuntime(Config, ClusterKeys, RecoveryProgress&, TranscodeRateBook&, MessageRoutes&,
-                StartupStageHook startup_stage_hook);
+                StartupStageHook startup_stage_hook, std::function<void()> before_runtime_body);
     ~NodeRuntime() override;
     // Before start().
     void set_call_fault(CallFault fault) {

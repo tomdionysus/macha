@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -483,10 +484,11 @@ class BareNode : public BareNodeResources, public NodeRuntime {
     NodeResources resources;
 
     BareNode(Config config, ClusterKeys keys, NodeRuntime::StartupStageHook hook = {},
-             std::chrono::milliseconds durability_batch_window = test_durability_window)
+             std::chrono::milliseconds durability_batch_window = test_durability_window,
+             std::function<void()> before_runtime_body = [] {})
         : BareNodeResources(config, hook),
           NodeRuntime(std::move(config), std::move(keys), progress, books.transcode_rates, routes,
-                      std::move(hook)),
+                      std::move(hook), std::move(before_runtime_body)),
           resources(books, node().memory(), events()),
           durability_batch_window_(durability_batch_window) {
         // The node holds the state path's lock from here.
