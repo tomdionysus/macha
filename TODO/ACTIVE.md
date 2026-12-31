@@ -56,7 +56,11 @@ was refused by it and is queued again). In order:
      failed at `test_dannan_host.cpp:391` (`REQUIRE(named("cluster-runtime"))`). Read, not yet proved: the name is
      entered from its own thread (`supervised.cpp:102`) and the test waits only for the two Dannan names before it, a
      start-order race in the test, not from places. Also seen: the supervised registry is a process-global (`registry()`),
-     against the IoC rule. Both reported to LDC 12-31; waiting on its ruling (P0, no known flakes). Then **next: channels** (`channels-tree`): copy the committed test files in,
+     against the IoC rule. LDC ruled 12-31: (1) the test waits for all three names; (2) a forced red through a
+     `before_runtime_body` moment handed to NodeRuntime by its ctor (no default; `[] {}` at the root), the test
+     holding the runtime thread until Dannan's two names are in; (3) a commit of its own before channels, then the
+     combo once on that head (770 of 770, runtime 53). The thread starter and the supervised registry are one IoC item
+     after 0.98.0. **In progress:** `build/scratch/runtime-tree` (from `4853b679`). Then **next: channels** (`channels-tree`): copy the committed test files in,
      merge, reds as patches from its promises.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
@@ -236,6 +240,10 @@ history. GitHub held every branch and tag on 2026-12-26. The maintainer had the 
 `build/2026-12-26-removed-branches.bundle`, on this Mac only. The four other older branches were scanned whole, nothing new private found, and pushed.
 
 ## After 0.98.0
+
+**Thread starter and supervised registry, one IoC item (LDC, 2026-12-31).** NodeRuntime starts its own jthread and
+`supervised.cpp`'s `registry()` is a process-global holder. Both go together: an injected thread starter (the real
+port) and a registry owned by the root; the `before_runtime_body` test moment then moves onto the starter's fake.
 
 **Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
 Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
