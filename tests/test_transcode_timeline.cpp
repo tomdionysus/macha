@@ -889,6 +889,44 @@ MACHA_TEST("media_engine", test_every_remux_fragment_opens_on_a_sync_sample) {
     }
 }
 
+MACHA_TEST("media_engine",
+           test_a_remux_whose_sound_begins_late_puts_the_time_before_it_in_its_first_segment) {
+    // Picture that is not H.264, copied; its sound begins 2.5 s in, after the
+    // keyframes at 1 s and 2 s. The plan has no boundary before the sound, so the
+    // first segment holds those seconds, and every planned segment is made. The
+    // generation publishes the plan's length exactly once.
+    StreamingConfig streaming;
+    auto engine = make_libav_media_engine(streaming);
+    REQUIRE(engine != nullptr);
+    TempDir temp;
+    SourceShape shape;
+    shape.seconds = 12.0;
+    shape.audio_start_seconds = 2.5;
+    const auto synthesized = synthesize_source(temp.path() / "source.mkv", "matroska", shape);
+
+    const auto run = remux(*engine, synthesized, temp.path() / "spill", std::chrono::seconds{1});
+    CHECK(run.exit_code == 0);
+    CHECK(run.state.error.empty());
+    REQUIRE(run.planned.size() >= 8);
+    CHECK(run.planned.front() > shape.audio_start_seconds - 0.1);
+    REQUIRE(run.fragments.size() == run.planned.size());
+
+    // The first segment runs from the start to its planned end, past the sound's beginning.
+    const auto first = measure(joined(run.init, run.fragments.front()));
+    REQUIRE(first.video.present);
+    CHECK(first.video.first_seconds < 0.002);
+    CHECK(std::fabs(first.video.end_seconds - run.planned.front()) <= 0.1);
+
+    const auto whole = measure(run.whole());
+    REQUIRE(whole.video.present);
+    REQUIRE(whole.audio.present);
+    CHECK(whole.video.span_seconds() > shape.seconds - 0.5);
+    // Late, less the AAC priming frame, but not shifted to zero.
+    CHECK(whole.audio.first_seconds > shape.audio_start_seconds - 0.1);
+    CHECK(std::llabs(static_cast<int64_t>(run.state.produced_media_ms) -
+                     std::llround(run.planned_seconds() * 1000.0)) <= 2);
+}
+
 MACHA_TEST("media_engine", test_a_plan_has_no_boundary_before_the_sound_begins) {
     // The sound begins 2.5 s in, after the keyframes at 1 s and 2 s. No fragment
     // can end before every stream has begun, so the plan does not say one does:
