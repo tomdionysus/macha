@@ -49,45 +49,11 @@ was refused by it and is queued again). In order:
      restored under the new promise, renamed test_a_remux_whose_sound_begins_late_puts_the_time_before_it_in_its_first_
      segment; red at 911 with pb-search).** Combo on 39896f98: build 0, macha-tests 759, runtime 52; runtime whole on
      bf9a905e 53 of 53 (`pbkeep-run.log`). Logs: `pb-run3.log`, `combo-playback.log`.
-   - **Next: places** (`places-tree`). Against playback-tree it differs in docs/streaming.md, src/live (libav_ingest,
-     live_api, live_session, live_sessions and their headers), tests/live_fakes.hpp, test_libav_ingest.cpp,
-     test_live_api.cpp, test_live_sessions.cpp, and stale copies of test_transcode_timeline.cpp and
-     synthesized_media.hpp (byte-equal to the pre-ruling backups `pb-move-backup-*`: take playback-tree's). Its CHANGELOG
-     equals playback's, so it has no entry: write one, committed by hand apart from the layer. Its promises (from the
-     docs): (1) `GET /api/v1/live/sessions/{id}?wait_ms=` holds until `stream.ready` or the session ends, else answers as
-     things stand; above 20000 taken as 20000; a change of `state` alone does not end the wait; (2) the first three
-     segments of a connection may be 1 s, later ones at least half the target, at most 6 s (`quick_cuts`,
-     `libav_ingest.cpp`); (3) at the node's channel limit, a channel whose viewers have all gone gives up its place at
-     once; `503 live_try_later` when every channel read has a viewer. The three test files are on bases older than the
-     ts and api 12-30 changes: merge places' hunks onto playback-tree's copies, by reading each hunk. Then reds as
-     one-mutation patches, a STEP in `mend-run.sh`, results to LDC, `layer-commit.sh playback-tree places-tree`.
-     Progress 12-31: merged in places-tree (originals `places-orig-*`). First run `pl-run.log`: green all (live_api 10,
-     live_sessions 11, live_session 23, live_inputs 3, live_window 13, node_services 9, media_playback 21; runtime
-     libav_ingest 16, media_engine 10; server builds); 12 good reds; sent to LDC. LDC rulings 12-31, to do in order:
-     1. pl-wait-cap, pl-left-session: `(void)longest;` / `(void)session;` in the patches only.
-     2. waited_for: `REQUIRE(!answer.defer.has_value())` before each `code()` of the bad loop and before `!ready(late)`;
-        green, then only pl-wait-parse and pl-wait-deadline red, each at a named line.
-     3. pl-close-wake: accepted red, recorded "hung, the worker never freed" (framework's 30 s case limit).
-     4. New test test_an_ended_channel_holds_no_place (Rig(1); a's connection ends unusable; watch b not null); red
-        pl-ended-place.
-     5. Every race guard gets a forced-order red: one observation seam per window, a function handed in through the
-        constructor, no default, no static: LiveApi `after_sweep` (in one(), between sweep and ready/playlist;
-        guards `!awaited.ended`), LiveSession `before_segment_lock` (Sink::segment, after publish), and
-        `before_stop_request` (close(), between end() and closing_.request_stop(); guards lost()). Not by log
-        lines. Threaded through LiveSessions, LiveInputs, live_inputs_for (root passes no-ops) and every test
-        construction (test_live_session x2, test_live_sessions Rig, test_live_api Rig and :295, test_live_inputs).
-        Reds: pl-wait-ended, pl-segment-ended, pl-lost-ended must fail at a line. Remove the dead separating CHECK
-        in stops_its_connection (accepted).
-     6. Done in places-tree: test_a_session_left_twice_keeps_a_viewer_who_comes_back and its patch pl-left-zero;
-        mend-run.sh labels exit 124 TIMEOUT.
-     Progress 12-31 (after ff08280b): seams added in places-tree (`LiveSessionMoments`, `LiveApiMoments`, root and
-     every test construction), the dead CHECK removed, rulings 2 and 4 written, plus three forced-order tests
-     (segment-lock, stop-request, after-sweep). Pre-seam copy `build/scratch/places-pre-seams`. Run pl2 (`pl2-run.log`): green whole (live_api 11, live_sessions 15,
-     live_session 27, live_inputs 3, live_window 13, node_services 9, media_playback 21; runtime 16, 10; server builds);
-     reds at lines: wait-cap :410, wait-parse :404, wait-deadline :428, left-session :239, left-zero :254/:255,
-     ended-place :293. wait-ended, segment-ended, lost-ended hang (session never ended, run never stopped); fixes (a)
-     to (c) proposed to LDC 12-31, awaiting its word.
-     Then one run (green, then the new and changed reds only), all results to LDC before any mend, then commit.
+   - **Places committed 12-31 (LDC's yes): `4853b679`**, pushed. All 21 reds accounted for (pl-run 11, close-wake hung,
+     pl2 6, pl3 3, pl4 2; logs `build/scratch/pl*-run.log`). Seams: `LiveSessionMoments`, `LiveApiMoments`; `AtScopeEnd`
+     in `tests/live_fakes.hpp`. No CHANGELOG entry, like the earlier live layers. Combo on `4853b679` running
+     (`combo-places.log`); results to LDC, then **next: channels** (`channels-tree`): copy the committed test files in,
+     merge, reds as patches from its promises.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
