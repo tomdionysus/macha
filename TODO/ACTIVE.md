@@ -60,8 +60,14 @@ was refused by it and is queued again). In order:
      `before_runtime_body` moment handed to NodeRuntime by its ctor (no default; `[] {}` at the root), the test
      holding the runtime thread until Dannan's two names are in; (3) a commit of its own before channels, then the
      combo once on that head (770 of 770, runtime 53). The thread starter and the supervised registry are one IoC item
-     after 0.98.0. **In progress:** `build/scratch/runtime-tree` (from `4853b679`). Then **next: channels** (`channels-tree`): copy the committed test files in,
-     merge, reds as patches from its promises.
+     after 0.98.0. **Committed `142553ba`** (pushed): the `before_runtime_body` moment, `tests/at_scope_end.hpp`; reds
+     rt-mend at :411, rt-seam at :418 (`rt-run.log`). Combo on `142553ba` (`combo-runtime.log`): build 0, macha-tests
+     770 of 770, runtime 53 of 53.
+   - **In progress: channels**, in `build/scratch/ch-tree`: `142553ba` plus `channels-tree`'s own changes (the 12-26 cut
+     predates places' seams; only `node_services.cpp`'s `live_channels_api_` was merged by hand; service.cpp's route and
+     the CHANGELOG entry applied as patches). `STEP=ch` in `mend-run.sh` runs it green first (`ch-run.log`); then
+     one-mutation reds from its promises (29 new cases), results to LDC, `layer-commit.sh head-<prev> ch-tree`. The old
+     overlays `red/channels-a`, `-b` are not used. Compare against an extract of the committed head, never places-tree.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
