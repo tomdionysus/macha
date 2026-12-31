@@ -161,12 +161,18 @@ MACHA_FAST_TEST("libav_ingest", test_a_stream_is_cut_at_its_keyframes) {
     CHECK(end.why == Why::lost);
     CHECK(end.reason == "it ended");
     REQUIRE(rig.sink.mp4.inits.size() == 1);
-    // A keyframe a second and a target of four: cut at the first from half of it on.
-    REQUIRE(rig.sink.mp4.segments.size() == 5);
+    // A keyframe a second and a target of four: three short ones, so that a viewer sees
+    // a picture soon, then cut at the first keyframe from half the target on.
+    const std::vector<double> lengths{1, 1, 1, 2, 2, 2, 1};
+    // The first is short, and the fourth is not.
+    REQUIRE(rig.sink.mp4.segments.size() >= 4);
+    CHECK(near(rig.sink.mp4.segments[0].duration.count() / 1000.0, 1.0, 0.05));
+    CHECK(near(rig.sink.mp4.segments[3].duration.count() / 1000.0, 2.0, 0.05));
+    REQUIRE(rig.sink.mp4.segments.size() == lengths.size());
     double from = 0;
     for (size_t i = 0; i < rig.sink.mp4.segments.size(); ++i) {
         const auto& segment = rig.sink.mp4.segments[i];
-        CHECK(near(segment.duration.count() / 1000.0, 2.0, 0.05));
+        CHECK(near(segment.duration.count() / 1000.0, lengths[i], 0.05));
         CHECK(segment.start_unix_ms == started_at + std::llround(from * 1000));
         const auto read = rig.sink.mp4.alone(i);
         CHECK(read.video.present && read.audio.present);
@@ -191,8 +197,9 @@ MACHA_FAST_TEST("libav_ingest", test_both_containers_come_from_one_connection) {
     const auto& ts = rig.sink.ts;
     REQUIRE(ts.inits.size() == 1);
     CHECK(ts.inits[0].empty());
-    REQUIRE(ts.segments.size() == 5);
-    REQUIRE(mp4.segments.size() == 5);
+    const std::vector<double> starts{0, 1, 2, 3, 5, 7, 9};
+    REQUIRE(ts.segments.size() == starts.size());
+    REQUIRE(mp4.segments.size() == starts.size());
     for (size_t i = 0; i < ts.segments.size(); ++i) {
         CHECK(ts.segments[i].duration == mp4.segments[i].duration);
         CHECK(ts.segments[i].start_unix_ms == mp4.segments[i].start_unix_ms);
@@ -202,8 +209,8 @@ MACHA_FAST_TEST("libav_ingest", test_both_containers_come_from_one_connection) {
         const auto read = ts.alone(i);
         CHECK(read.video.present && read.audio.present);
         CHECK(read.video.first_key);
-        CHECK(near(read.video.first_seconds, 2.0 * static_cast<double>(i)));
-        CHECK(near(read.audio.first_seconds, 2.0 * static_cast<double>(i)));
+        CHECK(near(read.video.first_seconds, starts[i]));
+        CHECK(near(read.audio.first_seconds, starts[i]));
     }
     // Each opens with its tables, so a player may begin at any of them.
     each_opens_with_tables(ts);
@@ -231,15 +238,15 @@ MACHA_FAST_TEST("libav_ingest", test_a_container_wanted_later_starts_at_a_keyfra
         REQUIRE(before.segments.size() > after.segments.size());
         const auto skipped = before.segments.size() - after.segments.size();
         CHECK(
-            near(static_cast<double>(after.segments[0].start_unix_ms - started_at) / 1000.0, 8.0));
+            near(static_cast<double>(after.segments[0].start_unix_ms - started_at) / 1000.0, 5.0));
         for (size_t i = 0; i < after.segments.size(); ++i) {
             CHECK(after.segments[i].start_unix_ms == before.segments[i + skipped].start_unix_ms);
             CHECK(after.segments[i].duration == before.segments[i + skipped].duration);
         }
         const auto read = after.whole();
         CHECK(read.video.first_key);
-        CHECK(near(read.video.first_seconds, 8.0));
-        CHECK(near(read.audio.first_seconds, 8.0));
+        CHECK(near(read.video.first_seconds, 5.0));
+        CHECK(near(read.audio.first_seconds, 5.0));
         CHECK(near(read.video.end_seconds, 12.0));
         CHECK(before.whole().video.packets == 300);
     }
@@ -389,8 +396,10 @@ MACHA_FAST_TEST("libav_ingest", test_it_stops_when_told) {
 
 MACHA_FAST_TEST("libav_ingest", test_a_segment_too_large_is_unusable) {
     Rig rig;
-    rig.limits.max_segment_bytes = 20'000;
-    CHECK(rig.serve(rig.transport_stream(camera(5))).why == Why::unusable);
+    rig.limits.max_segment_bytes = 10'000;
+    auto shape = camera(5);
+    shape.keyframe_seconds = {0.0};
+    CHECK(rig.serve(rig.transport_stream(shape)).why == Why::unusable);
     CHECK(rig.sink.mp4.segments.empty());
 }
 

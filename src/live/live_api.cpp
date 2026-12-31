@@ -7,8 +7,10 @@
 #include "media/media_containers.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <span>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -100,6 +102,20 @@ HttpResponse session_ended(const std::string& reason) {
                       {FailureScope::request, true, true});
 }
 
+// Unset when it is no number; 0 when it is not there.
+std::optional<std::chrono::milliseconds> wait_asked(const HttpRequest& request,
+                                                    std::chrono::milliseconds longest) {
+    const auto found = request.query.find("wait_ms");
+    if (found == request.query.end())
+        return std::chrono::milliseconds{0};
+    const auto& text = found->second;
+    uint32_t value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size())
+        return std::nullopt;
+    return std::min(std::chrono::milliseconds{value}, longest);
+}
+
 // Where the scope is the node, the alternative is another node.
 HttpResponse not_watched(const LiveNotWatched& why) {
     switch (why.why) {
@@ -121,8 +137,9 @@ HttpResponse not_watched(const LiveNotWatched& why) {
 } // namespace
 
 LiveApi::LiveApi(LiveSessions* sessions, LiveApiLimits limits, Entropy entropy,
-                 const TimeSource& time)
-    : sessions_(sessions), entropy_(std::move(entropy)), time_(time), limits_(limits) {}
+                 const TimeSource& time, LiveApiMoments moments)
+    : sessions_(sessions), entropy_(std::move(entropy)), time_(time), moments_(std::move(moments)),
+      limits_(limits) {}
 
 bool LiveApi::capability_request(const HttpRequest& request) {
     return stream_route(request.path).has_value();
@@ -244,19 +261,36 @@ HttpResponse LiveApi::one(const HttpRequest& request, std::string_view id) {
         return http_error(405, "method", "GET or DELETE required");
     Lock lock(mutex_);
     sweep();
+    moments_.after_sweep();
     // Another account's is not found rather than forbidden: that it exists is
     // not told either.
     const auto found = viewers_.find(id);
     if (found == viewers_.end() || found->second.account != session_account(*request.session))
         return no_session();
     if (request.method == "DELETE") {
+        leave(found->second);
         viewers_.erase(found);
         return no_content();
     }
+    const auto wait = wait_asked(request, limits_.longest_wait);
+    if (!wait)
+        return bad_request("wait_ms must be a whole number of milliseconds");
     auto& viewer = found->second;
     if (!viewer.ended) {
-        viewer.asked = time_.now();
+        const auto now = time_.now();
+        viewer.asked = now;
         viewer.session->join(viewer.container);
+        const auto deadline = request.resumed ? request.resume_deadline : now + *wait;
+        if (now < deadline && !viewer.session->ready(viewer.container)) {
+            auto waker = std::make_shared<HttpWaker>();
+            const auto awaited =
+                viewer.session->playlist(viewer.container, [waker] { waker->fire(); });
+            if (!awaited.object && !awaited.ended) {
+                HttpResponse held;
+                held.defer = HttpDeferral{std::move(waker), deadline, nullptr};
+                return held;
+            }
+        }
     }
     return http_json(200, session_json(found->first, viewer).dump());
 }
@@ -270,6 +304,7 @@ HttpResponse LiveApi::close(std::string_view id, std::string_view capability) {
         return no_content();
     if (!same_capability(found->second.capability, capability))
         return no_session();
+    leave(found->second);
     viewers_.erase(found);
     return no_content();
 }
@@ -346,10 +381,15 @@ void LiveApi::sweep() {
             else if (now - viewer.asked >= limits_.idle)
                 viewer.ended = Ended{viewer.asked + limits_.idle, "nothing was asked for"};
             if (viewer.ended)
-                viewer.session.reset();
+                leave(viewer);
         }
         return viewer.ended && now - viewer.ended->at >= limits_.remembered;
     });
+}
+
+void LiveApi::leave(Viewer& viewer) {
+    if (const auto session = std::exchange(viewer.session, nullptr))
+        sessions_->left(viewer.channel, session);
 }
 
 size_t LiveApi::watching(std::optional<std::string_view> account) const {

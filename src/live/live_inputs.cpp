@@ -41,10 +41,11 @@ LiveSessions::Sources by_name(const std::vector<LiveInput>& inputs,
 
 LiveInputs::LiveInputs(const std::vector<LiveInput>& inputs, LiveSessionsLimits limits,
                        LiveIngest& ingest, RetainedMemoryLedger& ledger, const TimeSource& time,
-                       Logger& logger)
+                       Logger& logger, LiveSessionMoments moments)
     : watched_at_once_(limits.channels), channels_(names(inputs), detail_max_bytes),
       sources_(make_sources(inputs, channels_, time, logger)),
-      sessions_(limits, channels_, by_name(inputs, sources_), ingest, ledger, time, logger) {}
+      sessions_(limits, channels_, by_name(inputs, sources_), ingest, ledger, time, logger,
+                std::move(moments)) {}
 
 LiveInputs::~LiveInputs() {
     stop();

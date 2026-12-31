@@ -34,7 +34,8 @@ class LiveInputs {
     // reference outlives it and every session it gives out.
     // Throws std::invalid_argument for no channels, or for two inputs of a name.
     LiveInputs(const std::vector<LiveInput>& inputs, LiveSessionsLimits limits, LiveIngest& ingest,
-               RetainedMemoryLedger& ledger, const TimeSource& time, Logger& logger);
+               RetainedMemoryLedger& ledger, const TimeSource& time, Logger& logger,
+               LiveSessionMoments moments);
     ~LiveInputs();
 
     // Called once.

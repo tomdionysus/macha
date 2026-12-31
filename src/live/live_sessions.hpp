@@ -61,11 +61,16 @@ class LiveSessions {
     // Throws std::invalid_argument for no channels.
     LiveSessions(LiveSessionsLimits limits, const LiveChannels& channels, Sources sources,
                  LiveIngest& ingest, RetainedMemoryLedger& ledger, const TimeSource& time,
-                 Logger& logger);
+                 Logger& logger, LiveSessionMoments moments);
 
     // The session of the channel with this global id, started if there is none,
-    // joined in this container. Never waits for the source.
+    // joined in this container. Never waits for the source. A session given out
+    // has one viewer more, until left() is told of it. With every place taken,
+    // the channel longest without a viewer is ended for the new one; one that
+    // has a viewer never is.
     LiveWatch watch(std::string_view id, MediaContainer container);
+    // A viewer of this session of the channel has gone.
+    void left(std::string_view id, const std::shared_ptr<LiveSession>& session);
 
     // Runs sessions, one after another, on the calling thread. When asked to
     // stop it ends the one it runs and any still waiting, then returns.
@@ -78,6 +83,8 @@ class LiveSessions {
     struct Watched {
         std::shared_ptr<LiveSession> session;
         std::optional<Clock::time_point> refused_until; // set once it has ended refused
+        size_t viewers{};
+        Clock::time_point unwatched_since; // when the last of them left
     };
     struct Waiting {
         std::string id;
@@ -87,6 +94,8 @@ class LiveSessions {
     // What there is to say of a channel without starting a session for it.
     std::optional<LiveWatch> known(std::string_view id, MediaContainer container)
         MACHA_REQUIRES(mutex_);
+    // Whether there is a place, once `displaced` is closed if it was set.
+    bool place(std::shared_ptr<LiveSession>& displaced) MACHA_REQUIRES(mutex_);
     bool room() const;
     void ended(const Waiting& done);
 
@@ -97,12 +106,12 @@ class LiveSessions {
     RetainedMemoryLedger& ledger_;
     const TimeSource& time_;
     Logger& logger_;
+    const LiveSessionMoments moments_; // handed to each session
 
     Mutex mutex_;
     std::condition_variable_any changed_;
     std::map<std::string, Watched, std::less<>> watched_ MACHA_GUARDED_BY(mutex_);
     std::deque<Waiting> waiting_ MACHA_GUARDED_BY(mutex_);
-    size_t running_ MACHA_GUARDED_BY(mutex_){};
 };
 
 } // namespace macha

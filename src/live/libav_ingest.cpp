@@ -30,6 +30,10 @@ constexpr const char* protocols = "http,https,tls,tcp,crypto,srt,rtmp,rtmps";
 constexpr const char* containers = "hls,mpegts,mov,flv,aac,mp3";
 constexpr const char* decoders = "h264,hevc,av1,libdav1d,aac,ac3,eac3,opus,libopus";
 
+// The first segments of a connection may be this short, so that a viewer sees a picture soon.
+constexpr int quick_cuts = 3;
+constexpr int64_t quick_us = 1'000'000;
+
 // A clock may step back this far, as badly made streams do, and be mended.
 constexpr int64_t mendable_us = 1'000'000;
 
@@ -515,8 +519,10 @@ class Connection {
     void follow(int64_t at_us, int64_t duration_us, bool key) {
         const auto into = at_us - segment_us_;
         const bool full = into + duration_us > target_us_;
-        if (into > 0 && (full || (key && into >= target_us_ / 2))) {
+        const auto least = cuts_ < quick_cuts ? std::min(quick_us, target_us_ / 2) : target_us_ / 2;
+        if (into > 0 && (full || (key && into >= least))) {
             cut(at_us);
+            ++cuts_;
             if (key)
                 open_wanted();
         }
@@ -567,6 +573,7 @@ class Connection {
     int64_t start_unix_ms_{};           // and the wall clock's
     int64_t segment_us_{};              // where the open segment begins, from the origin
     int64_t end_us_{};                  // where what was read ends
+    int cuts_{};                        // segments ended so far
     uint64_t held_{};                   // bytes in the open segment
 };
 

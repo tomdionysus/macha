@@ -40,8 +40,11 @@ class LiveSession::Sink final : public LiveIngestSink {
         session_.window(container).publish(std::move(segment), duration, start_unix_ms);
         if (!std::exchange(live_, true)) {
             session_.retry_.succeeded();
+            session_.moments_.before_segment_lock();
             {
                 Lock lock(session_.mutex_);
+                if (session_.status_.state == State::ended)
+                    return;
                 session_.status_ = {State::live, false, {}};
             }
             session_.logger_.info("live channel " + session_.name_ + " is live");
@@ -58,9 +61,10 @@ class LiveSession::Sink final : public LiveIngestSink {
 
 LiveSession::LiveSession(std::string name, std::string channel, LiveSource& source,
                          LiveIngest& ingest, LiveWindowLimits limits, RetainedMemoryLedger& ledger,
-                         const TimeSource& time, Logger& logger, LiveSessionTimes times)
+                         const TimeSource& time, Logger& logger, LiveSessionTimes times,
+                         LiveSessionMoments moments)
     : name_(std::move(name)), channel_(std::move(channel)), source_(source), ingest_(ingest),
-      time_(time), logger_(logger), times_(times),
+      time_(time), logger_(logger), times_(times), moments_(std::move(moments)),
       fmp4_(name_, MediaContainer::fmp4, limits, ledger, logger),
       mpegts_(name_, MediaContainer::mpegts, limits, ledger, logger),
       mailbox_(std::make_shared<Mailbox>()), watched_(time.now()) {}
@@ -123,12 +127,24 @@ uint64_t LiveSession::held_bytes() const {
     return fmp4_.held_bytes() + mpegts_.held_bytes();
 }
 
+void LiveSession::close(const std::string& reason) {
+    end(false, reason);
+    moments_.before_stop_request();
+    closing_.request_stop();
+    {
+        // run() is either before its check or already waiting.
+        const Lock lock(mailbox_->mutex);
+    }
+    mailbox_->changed.notify_all();
+}
+
 void LiveSession::run(const std::stop_token& stop) {
     while (const auto wait = step(stop)) {
         Lock lock(mailbox_->mutex);
         mailbox_->changed.wait_for(
-            lock.native(), stop, *wait,
-            [this]() MACHA_REQUIRES(mailbox_->mutex) { return mailbox_->answer.has_value(); });
+            lock.native(), stop, *wait, [this]() MACHA_REQUIRES(mailbox_->mutex) {
+                return mailbox_->answer.has_value() || closing_.stop_requested();
+            });
     }
 }
 
@@ -192,11 +208,14 @@ void LiveSession::ask() {
 void LiveSession::connect(const LiveStream& stream, const std::stop_token& stop) {
     std::stop_source connection;
     const std::stop_callback pass_on(stop, [&connection] { connection.request_stop(); });
+    const std::stop_callback closed(closing_.get_token(),
+                                    [&connection] { connection.request_stop(); });
     Sink sink(*this, connection);
     LiveIngestEnd ended;
     try {
         ended = ingest_.read(stream, sink, connection.get_token());
     } catch (const std::exception& error) {
+        // A segment on its way when close() finished the windows ends here too.
         ended = {LiveIngestEnd::Why::lost, error.what()};
     }
     if (connection.stop_requested())
@@ -213,6 +232,8 @@ void LiveSession::lost(const std::string& why) {
     due_ = now + wait;
     {
         Lock lock(mutex_);
+        if (status_.state == State::ended)
+            return;
         status_ = {State::connecting, false, why};
     }
     logger_.warn("live channel " + name_ + " is not live: " + why + "; it is tried again in " +

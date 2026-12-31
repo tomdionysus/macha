@@ -37,6 +37,16 @@ struct LiveSessionTimes {
                           .max_failing_duration = std::chrono::milliseconds{0}};
 };
 
+// Moments a test observes, to put another thread's act there. The composition root
+// hands in functions that do nothing.
+struct LiveSessionMoments {
+    // In the first segment of a connection, once it is published and before the
+    // session's lock is taken.
+    std::function<void()> before_segment_lock;
+    // In close(), once the session has ended and before its connection is told to stop.
+    std::function<void()> before_stop_request;
+};
+
 struct LiveSessionStatus {
     enum class State {
         connecting, // for the first time or again; what the window holds still plays
@@ -62,7 +72,7 @@ class LiveSession {
     // All it is handed by reference outlives it.
     LiveSession(std::string name, std::string channel, LiveSource& source, LiveIngest& ingest,
                 LiveWindowLimits limits, RetainedMemoryLedger& ledger, const TimeSource& time,
-                Logger& logger, LiveSessionTimes times);
+                Logger& logger, LiveSessionTimes times, LiveSessionMoments moments);
 
     // Viewer side, from any thread. HLS viewers hold no connection, so each of
     // these counts as a sign of one.
@@ -84,6 +94,8 @@ class LiveSession {
     // What the stream is, once it has been read; none before.
     std::vector<LiveTrack> tracks() const;
     uint64_t held_bytes() const;
+    // Ends it whoever watches, and its connection soon after.
+    void close(const std::string& reason);
 
     // Runs the session on the calling thread until it ends or is asked to stop.
     // Called once.
@@ -120,9 +132,11 @@ class LiveSession {
     const TimeSource& time_;
     Logger& logger_;
     const LiveSessionTimes times_;
+    const LiveSessionMoments moments_;
     LiveWindow fmp4_;
     LiveWindow mpegts_;
     const std::shared_ptr<Mailbox> mailbox_;
+    std::stop_source closing_; // by close()
 
     mutable Mutex mutex_;
     LiveSessionStatus status_ MACHA_GUARDED_BY(mutex_);

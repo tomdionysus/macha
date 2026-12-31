@@ -49,7 +49,7 @@ live_inputs_for(const LiveConfig& config,
     LiveSessionsLimits limits;
     limits.channels = config.channels;
     return std::make_unique<LiveInputs>(inputs, limits, *ingest, ledger, steady_time_source(),
-                                        logger);
+                                        logger, LiveSessionMoments{[] {}, [] {}});
 }
 
 LiveApiLimits live_api_limits(const StreamingConfig& config) {
@@ -166,7 +166,8 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
       live_inputs_(live_inputs_for(node_.config().live, live_processes_, live_ingest,
                                    resources_.memory, live_logger_)),
       live_api_(live_inputs_ ? &live_inputs_->sessions() : nullptr,
-                live_api_limits(node_.config().streaming), random_bytes, steady_time_source()),
+                live_api_limits(node_.config().streaming), random_bytes, steady_time_source(),
+                LiveApiMoments{[] {}}),
       subsystems_(node_.config().plugin_path.value_or(std::filesystem::path{})),
       reachability_(filesystem_, catalogue_, metadata_, metadata_server_, context_),
       files_api_(filesystem_, availability_),

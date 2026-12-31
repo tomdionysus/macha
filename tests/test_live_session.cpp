@@ -43,7 +43,8 @@ struct Rig {
     FakeIngest ingest;
     LiveSessionTimes times;
     std::stop_source stop;
-    LiveSession session{"Quay", "a", source, ingest, {2s, 6s, 1000}, ledger, time, logger, times};
+    LiveSession session{"Quay", "a", source, ingest, {2s, 6s, 1000}, ledger, time, logger, times,
+                        LiveSessionMoments{[] {}, [] {}}};
 
     Rig() {
         session.join(MediaContainer::fmp4);
@@ -214,7 +215,7 @@ MACHA_FAST_TEST("live_session", test_an_answer_may_come_after_the_session) {
     {
         Rig rig;
         LiveSession session("Quay", "a", source, rig.ingest, {2s, 6s, 1000}, rig.ledger, rig.time,
-                            rig.logger, rig.times);
+                            rig.logger, rig.times, LiveSessionMoments{[] {}, [] {}});
         session.step(rig.stop.get_token());
     }
     REQUIRE(source.held.size() == 1);

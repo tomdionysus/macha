@@ -22,9 +22,9 @@ LiveSessionsLimits checked(LiveSessionsLimits limits) {
 
 LiveSessions::LiveSessions(LiveSessionsLimits limits, const LiveChannels& channels, Sources sources,
                            LiveIngest& ingest, RetainedMemoryLedger& ledger, const TimeSource& time,
-                           Logger& logger)
+                           Logger& logger, LiveSessionMoments moments)
     : limits_(checked(limits)), channels_(channels), sources_(std::move(sources)), ingest_(ingest),
-      ledger_(ledger), time_(time), logger_(logger) {}
+      ledger_(ledger), time_(time), logger_(logger), moments_(std::move(moments)) {}
 
 LiveWatch LiveSessions::watch(std::string_view id, MediaContainer container) {
     {
@@ -43,21 +43,55 @@ LiveWatch LiveSessions::watch(std::string_view id, MediaContainer container) {
         return LiveNotWatched{Why::later, "the node's retained memory is full"};
     auto session = std::make_shared<LiveSession>(
         entry->channel.name, entry->channel.id, sources_.at(entry->source).get(), ingest_,
-        limits_.window, ledger_, time_, logger_, limits_.times);
+        limits_.window, ledger_, time_, logger_, limits_.times, moments_);
     session->join(container);
+    std::shared_ptr<LiveSession> displaced;
     {
         Lock lock(mutex_);
         // Another viewer may have come first.
         if (auto answer = known(id, container))
             return std::move(*answer);
-        if (running_ + waiting_.size() >= limits_.channels)
+        if (!place(displaced))
             return LiveNotWatched{Why::later, "the node has " + std::to_string(limits_.channels) +
                                                   " channels open already"};
         waiting_.push_back({std::string(id), session});
-        watched_.insert_or_assign(std::string(id), Watched{session, std::nullopt});
+        watched_.insert_or_assign(std::string(id), Watched{session, std::nullopt, 1, {}});
     }
+    if (displaced)
+        displaced->close("another channel took its place");
     changed_.notify_one();
     return session;
+}
+
+void LiveSessions::left(std::string_view id, const std::shared_ptr<LiveSession>& session) {
+    Lock lock(mutex_);
+    const auto found = watched_.find(id);
+    if (found == watched_.end() || found->second.session != session || found->second.viewers == 0)
+        return;
+    if (--found->second.viewers == 0)
+        found->second.unwatched_since = time_.now();
+}
+
+bool LiveSessions::place(std::shared_ptr<LiveSession>& displaced) {
+    size_t taken = 0;
+    auto longest = watched_.end();
+    for (auto item = watched_.begin(); item != watched_.end(); ++item) {
+        const auto& watched = item->second;
+        if (watched.session->status().state == LiveSessionStatus::State::ended)
+            continue;
+        ++taken;
+        if (watched.viewers == 0 && (longest == watched_.end() ||
+                                     watched.unwatched_since < longest->second.unwatched_since))
+            longest = item;
+    }
+    if (taken < limits_.channels)
+        return true;
+    if (longest == watched_.end())
+        return false;
+    displaced = longest->second.session;
+    std::erase_if(waiting_, [&](const Waiting& item) { return item.session == displaced; });
+    watched_.erase(longest);
+    return true;
 }
 
 std::optional<LiveWatch> LiveSessions::known(std::string_view id, MediaContainer container) {
@@ -70,8 +104,10 @@ std::optional<LiveWatch> LiveSessions::known(std::string_view id, MediaContainer
     if (found == watched_.end())
         return std::nullopt;
     const auto& session = found->second.session;
-    if (session->join(container))
+    if (session->join(container)) {
+        ++found->second.viewers;
         return session;
+    }
     if (const auto status = session->status(container); status.refused)
         return LiveNotWatched{Why::refused, status.reason,
                               session->status().state != LiveSessionStatus::State::ended};
@@ -109,7 +145,6 @@ bool LiveSessions::run_next(const std::stop_token& stop) {
             return false;
         next = std::move(waiting_.front());
         waiting_.pop_front();
-        ++running_;
     }
     try {
         next.session->run(stop);
@@ -124,7 +159,6 @@ bool LiveSessions::run_next(const std::stop_token& stop) {
 void LiveSessions::ended(const Waiting& done) {
     const bool refused = done.session->status().refused;
     Lock lock(mutex_);
-    --running_;
     const auto found = watched_.find(done.id);
     // A viewer may have started another since this one ended.
     if (found == watched_.end() || found->second.session != done.session)

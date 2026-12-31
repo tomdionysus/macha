@@ -6,6 +6,8 @@
 #include "test_framework.hpp"
 
 #include <chrono>
+#include <functional>
+#include <future>
 #include <latch>
 #include <memory>
 #include <optional>
@@ -40,11 +42,15 @@ struct Rig {
     FakeSource quay;
     FakeIngest ingest;
     std::stop_source stop;
+    // The sessions' moments, for a test to put an act there.
+    std::function<void()> before_segment_lock = [] {};
+    std::function<void()> before_stop_request = [] {};
     LiveSessions sessions;
 
     explicit Rig(size_t most = 4)
         : sessions({{2s, 6s, 3000}, {}, most, 30s}, channels, {{"pier", pier}, {"quay", quay}},
-                   ingest, ledger, time, logger) {
+                   ingest, ledger, time, logger,
+                   {[this] { before_segment_lock(); }, [this] { before_stop_request(); }}) {
         channels.set_available("quay", true);
         channels.set_channels("quay", {channel("a"), channel("b")});
         channels.set_channels("pier", {channel("a")});
@@ -202,4 +208,189 @@ MACHA_FAST_TEST("live_sessions", test_a_refused_container_leaves_the_channel_ope
     };
     CHECK(rig.run_next());
     CHECK(rig.quay.channels == std::vector<std::string>{"a"});
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_channel_nobody_watches_gives_up_its_place) {
+    Rig rig(2);
+    rig.channels.set_channels("quay", {channel("a"), channel("b"), channel("c")});
+    const auto a = rig.watch("quay:a");
+    const auto b = rig.watch("quay:b");
+    REQUIRE(a && b);
+    CHECK(rig.watch("quay:a") == a);
+    rig.sessions.left("quay:a", a);
+    // Two watched it, and one still does.
+    CHECK(rig.why_not("quay:c") == Why::later);
+    rig.sessions.left("quay:b", b);
+    rig.time.advance(1s);
+    rig.sessions.left("quay:a", a);
+    // While there is no need of its place, it is kept.
+    CHECK(b->status().state == State::connecting);
+    const auto c = rig.watch("quay:c");
+    REQUIRE(c != nullptr);
+    CHECK(b->status().state == State::ended);
+    CHECK(!b->status().refused);
+    CHECK(!b->status().reason.empty());
+    CHECK(b->playlist(MediaContainer::fmp4, [] {}).ended);
+    CHECK(a->status().state == State::connecting);
+    // A viewer who comes back has the place again, and an old session's viewer
+    // who leaves takes nothing from the new.
+    CHECK(rig.watch("quay:a") == a);
+    rig.sessions.left("quay:a", b);
+    CHECK(rig.why_not("quay:b") == Why::later);
+    CHECK(rig.run_next());
+    CHECK(rig.run_next());
+    CHECK(!rig.run_next());
+    CHECK(b->status().state == State::ended);
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_session_left_twice_keeps_a_viewer_who_comes_back) {
+    Rig rig(1);
+    const auto a = rig.watch("quay:a");
+    REQUIRE(a != nullptr);
+    rig.sessions.left("quay:a", a);
+    rig.sessions.left("quay:a", a);
+    CHECK(rig.watch("quay:a") == a);
+    // It has one viewer again, so it keeps its place.
+    CHECK(rig.why_not("quay:b") == Why::later);
+    CHECK(a->status().state == State::connecting);
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_place_given_up_stops_its_connection) {
+    Rig rig(1);
+    const auto a = rig.watch("quay:a");
+    REQUIRE(a != nullptr);
+    std::shared_ptr<LiveSession> b;
+    rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token& stop) {
+        sink.init(MediaContainer::fmp4, bytes("init"));
+        rig.sessions.left("quay:a", a);
+        CHECK(!stop.stop_requested());
+        b = rig.watch("quay:b");
+        CHECK(stop.stop_requested());
+        // One that was on its way.
+        sink.segment(MediaContainer::fmp4, bytes("abc"), 2s, 0);
+        return LiveIngestEnd{};
+    };
+    CHECK(rig.run_next());
+    REQUIRE(b != nullptr);
+    CHECK(a->status().state == State::ended);
+    CHECK(!a->ready(MediaContainer::fmp4));
+    CHECK(rig.quay.closed == std::vector<uint64_t>{1});
+    CHECK(b->status().state == State::connecting);
+    CHECK(rig.watch("quay:b") == b);
+}
+
+MACHA_FAST_TEST("live_sessions", test_an_ended_channel_holds_no_place) {
+    Rig rig(1);
+    rig.ingest.connection = [](LiveIngestSink&, const std::stop_token&) {
+        return LiveIngestEnd{LiveIngestEnd::Why::unusable, "it is mpeg2video"};
+    };
+    const auto a = rig.watch("quay:a");
+    REQUIRE(a != nullptr);
+    CHECK(rig.run_next());
+    REQUIRE(a->status().state == State::ended);
+    // It is kept, with its viewer, to answer that it is refused; its place is free.
+    CHECK(rig.why_not("quay:a") == Why::refused);
+    CHECK(rig.watch("quay:b") != nullptr);
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_session_closed_as_its_first_segment_comes_stays_ended) {
+    Rig rig(1);
+    const auto a = rig.watch("quay:a");
+    REQUIRE(a != nullptr);
+    std::shared_ptr<LiveSession> b;
+    std::optional<State> after_segment;
+    rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token&) {
+        // One connection only, however it ends.
+        const AtScopeEnd stop_run{[&] { rig.stop.request_stop(); }};
+        sink.init(MediaContainer::fmp4, bytes("init"));
+        sink.segment(MediaContainer::fmp4, bytes("abc"), 2s, 0);
+        after_segment = a->status().state;
+        return LiveIngestEnd{};
+    };
+    // Another channel takes its place once the segment is published and before
+    // the session's lock is taken.
+    bool armed = true;
+    rig.before_segment_lock = [&] {
+        if (!std::exchange(armed, false))
+            return;
+        rig.sessions.left("quay:a", a);
+        b = rig.watch("quay:b");
+    };
+    CHECK(rig.run_next());
+    rig.before_segment_lock = [] {};
+    CHECK(!armed);
+    REQUIRE(b != nullptr);
+    CHECK(after_segment == State::ended);
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_connection_that_ends_as_its_session_closes_leaves_it_ended) {
+    Rig rig(1);
+    const auto a = rig.watch("quay:a");
+    REQUIRE(a != nullptr);
+    std::promise<void> connected;
+    std::promise<void> may_end;
+    std::promise<void> done;
+    auto may_end_now = may_end.get_future();
+    auto done_now = done.get_future();
+    bool may_end_set = false;
+    int connections = 0;
+    rig.ingest.connection = [&](LiveIngestSink& sink, const std::stop_token&) {
+        // Only the first connection is held; one made again ends at once.
+        if (++connections > 1)
+            return LiveIngestEnd{LiveIngestEnd::Why::lost, "it ended"};
+        sink.init(MediaContainer::fmp4, bytes("init"));
+        connected.set_value();
+        // Bounded, so that a failure never hangs the run.
+        may_end_now.wait_for(10s);
+        return LiveIngestEnd{LiveIngestEnd::Why::lost, "it ended"};
+    };
+    std::thread worker([&] {
+        rig.run_next();
+        done.set_value();
+    });
+    // However the test ends: the connection is let go, the run stopped and the worker joined.
+    const AtScopeEnd end_run{[&] {
+        if (!std::exchange(may_end_set, true))
+            may_end.set_value();
+        rig.stop.request_stop();
+        worker.join();
+    }};
+    REQUIRE(connected.get_future().wait_for(10s) == std::future_status::ready);
+    // The connection ends, and its end is dealt with, between the session's end
+    // and its connection's stop request.
+    bool dealt_with = false;
+    rig.before_stop_request = [&] {
+        may_end_set = true;
+        may_end.set_value();
+        dealt_with = done_now.wait_for(10s) == std::future_status::ready;
+    };
+    a->close("another channel took its place");
+    rig.before_stop_request = [] {};
+    CHECK(dealt_with);
+    CHECK(a->status().state == State::ended);
+}
+
+MACHA_FAST_TEST("live_sessions", test_a_place_given_up_frees_a_worker_waiting_for_its_source) {
+    Rig rig(1);
+    rig.channels.set_available("pier", true);
+    rig.quay.next.reset();
+    std::latch asked{1};
+    rig.quay.on_open = [&] { asked.count_down(); };
+    std::latch reached{1};
+    rig.ingest.connection = [&](LiveIngestSink&, const std::stop_token&) {
+        reached.count_down();
+        rig.stop.request_stop();
+        return LiveIngestEnd{};
+    };
+    const std::jthread worker([&] { rig.sessions.run(rig.stop.get_token()); });
+    const auto a = rig.watch("quay:a");
+    REQUIRE(a != nullptr);
+    asked.wait();
+    rig.sessions.left("quay:a", a);
+    const bool given = rig.watch("pier:a") != nullptr;
+    CHECK(given);
+    if (given)
+        reached.wait();
+    else
+        rig.stop.request_stop();
 }

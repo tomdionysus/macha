@@ -16,6 +16,19 @@
 
 namespace macha::test_support {
 
+// Does `act` when the scope ends, however it ends: a failed REQUIRE included.
+struct AtScopeEnd {
+    explicit AtScopeEnd(std::function<void()> at_end) : act(std::move(at_end)) {}
+    AtScopeEnd(const AtScopeEnd&) = delete;
+    AtScopeEnd& operator=(const AtScopeEnd&) = delete;
+    ~AtScopeEnd() {
+        act();
+    }
+
+  private:
+    std::function<void()> act;
+};
+
 // Answers an open at once with `next`, or holds it for the test when unset.
 struct FakeSource final : LiveSource {
     uint64_t open(std::string channel, Opened opened) override {
@@ -26,6 +39,8 @@ struct FakeSource final : LiveSource {
             opened(*next);
         else
             held.push_back(std::move(opened));
+        if (on_open)
+            on_open();
         return channels.size();
     }
     void close(uint64_t request) override {
@@ -36,6 +51,7 @@ struct FakeSource final : LiveSource {
 
     std::optional<LiveOpenResult> next{
         LiveStream{"https://quay.example/a.m3u8", {{"Referer", "r"}}}};
+    std::function<void()> on_open;
     bool fails{};
     bool close_fails{};
     std::vector<std::string> channels;

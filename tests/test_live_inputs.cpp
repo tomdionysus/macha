@@ -92,7 +92,8 @@ struct Rig {
     ReadyPlugin quay;
     FakeIngest ingest;
     LiveInputs inputs{
-        {{"quay", {}, quay}}, {{2s, 6s, 3000}, {}, 1, 30s}, ingest, ledger, time, logger};
+        {{"quay", {}, quay}}, {{2s, 6s, 3000}, {}, 1, 30s}, ingest, ledger, time, logger,
+        LiveSessionMoments{[] {}, [] {}}};
 };
 
 } // namespace

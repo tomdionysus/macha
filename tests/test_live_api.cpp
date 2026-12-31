@@ -8,10 +8,12 @@
 #include "test_framework.hpp"
 
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace macha;
@@ -58,7 +60,8 @@ struct Rig {
     explicit Rig(LiveApiLimits limits = {.sessions = 3, .sessions_per_account = 2})
         : api(
               &sessions, limits,
-              [this](size_t size) { return Bytes(size, static_cast<uint8_t>(++drawn)); }, time) {
+              [this](size_t size) { return Bytes(size, static_cast<uint8_t>(++drawn)); }, time,
+              {[this] { after_sweep(); }}) {
         channels.set_available("quay", true);
         channels.set_channels("quay", {channel("a"), channel("b")});
         channels.set_channels("pier", {channel("a")});
@@ -102,13 +105,16 @@ struct Rig {
     FakeSource quay;
     FakeIngest ingest;
     std::stop_source stop;
+    // The api's moment, for a test to put an act there.
+    std::function<void()> after_sweep = [] {};
     LiveSessions sessions{{{2s, 6s, 3000}, {}, 4, 30s},
                           channels,
                           {{"pier", pier}, {"quay", quay}},
                           ingest,
                           ledger,
                           time,
-                          logger};
+                          logger,
+                          LiveSessionMoments{[] {}, [] {}}};
     LiveApi api;
 };
 
@@ -292,7 +298,7 @@ MACHA_FAST_TEST("live_api", test_each_reason_not_to_watch_has_its_code) {
         CHECK(sink.wants(MediaContainer::mpegts));
     });
 
-    LiveApi none(nullptr, {}, random_bytes, rig.time);
+    LiveApi none(nullptr, {}, random_bytes, rig.time, LiveApiMoments{[] {}});
     HttpRequest request;
     request.method = "GET";
     request.path = collection;
@@ -362,4 +368,131 @@ MACHA_FAST_TEST("live_api", test_an_ended_session_says_why_for_five_minutes) {
     CHECK(rig.ask("GET", made.path).status == 200);
     rig.time.advance(1s);
     CHECK(rig.ask("GET", made.path).status == 404);
+}
+
+MACHA_FAST_TEST("live_api", test_channels_may_be_changed_quickly) {
+    Rig rig({.sessions = 10, .sessions_per_account = 0});
+    const std::vector<std::string> ids{"a", "b", "c", "d", "e", "f"};
+    std::vector<LiveChannel> channels;
+    for (const auto& id : ids)
+        channels.push_back(channel(id));
+    rig.channels.set_channels("quay", std::move(channels));
+    // More than the node reads at once, each left as the next is wanted.
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const Made made(rig.create("quay:" + ids[i]));
+        CHECK((i % 2 ? rig.ask("DELETE", made.path) : rig.ask("POST", made.close_url, {}, ""))
+                  .status == 204);
+    }
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(rig.create("quay:" + ids[i]).status == 201);
+    CHECK(code(rig.create("quay:e")) == "live_try_later");
+    // Those who have gone quiet have left too.
+    rig.time.advance(120s);
+    CHECK(rig.create("quay:e").status == 201);
+}
+
+MACHA_FAST_TEST("live_api", test_a_session_can_be_waited_for) {
+    Rig rig;
+    const Made made(rig.create("quay:a"));
+    HttpRequest request;
+    request.method = "GET";
+    request.path = made.path;
+    request.session = SessionIdentity{.id = "s", .roles = {}, .user_id = "one"};
+    for (const auto* bad : {"", "x", "-1", "1.5", "5 "}) {
+        request.query["wait_ms"] = bad;
+        const auto answer = rig.api.handle(request);
+        REQUIRE(!answer.defer.has_value());
+        CHECK(code(answer) == "bad_live_request");
+    }
+    request.query["wait_ms"] = "0";
+    CHECK(rig.api.handle(request).status == 200);
+    request.query["wait_ms"] = "60000";
+    CHECK(rig.api.handle(request).defer->deadline == rig.time.now() + 20s);
+    request.query["wait_ms"] = "10000";
+    auto held = rig.api.handle(request);
+    REQUIRE(held.defer.has_value());
+    CHECK(held.defer->deadline == rig.time.now() + 10s);
+    // Others are answered meanwhile.
+    CHECK(rig.create("quay:b", "two").status == 201);
+
+    auto again = request;
+    again.resumed = true;
+    again.resume_deadline = held.defer->deadline;
+    rig.time.advance(4s);
+    held = rig.api.handle(again);
+    REQUIRE(held.defer.has_value());
+    CHECK(held.defer->deadline == again.resume_deadline);
+    rig.time.advance(6s);
+    const auto late = rig.api.handle(again);
+    CHECK(late.status == 200);
+    REQUIRE(!late.defer.has_value());
+    CHECK(!ready(late));
+
+    rig.connected([&](LiveIngestSink& sink) {
+        held = rig.api.handle(request);
+        REQUIRE(held.defer.has_value());
+        size_t woken = 0;
+        held.defer->waker->arm([&] { ++woken; });
+        sink.init(MediaContainer::fmp4, bytes("init"));
+        CHECK(woken == 0);
+        sink.segment(MediaContainer::fmp4, bytes("abc"), 2s, 0);
+        CHECK(woken == 1);
+        const auto now = rig.api.handle(request);
+        CHECK(now.status == 200);
+        CHECK(ready(now));
+    });
+}
+
+MACHA_FAST_TEST("live_api", test_waiting_ends_when_the_channel_is_refused) {
+    Rig rig;
+    const Made made(rig.create("quay:a"));
+    HttpRequest request;
+    request.method = "GET";
+    request.path = made.path;
+    request.query["wait_ms"] = "10000";
+    request.session = SessionIdentity{.id = "s", .roles = {}, .user_id = "one"};
+    rig.connected([&](LiveIngestSink& sink) {
+        const auto held = rig.api.handle(request);
+        REQUIRE(held.defer.has_value());
+        size_t woken = 0;
+        held.defer->waker->arm([&] { ++woken; });
+        sink.cannot(MediaContainer::fmp4, "it is mpeg2video");
+        CHECK(woken == 1);
+        const auto now = rig.api.handle(request);
+        CHECK(text(json(now), "state") == "ended");
+        CHECK(text(json(now), "reason") == "it is mpeg2video");
+    });
+}
+
+MACHA_FAST_TEST("live_api", test_a_session_refused_as_it_is_asked_for_is_not_waited_for) {
+    Rig rig;
+    const Made made(rig.create("quay:a"));
+    HttpRequest request;
+    request.method = "GET";
+    request.path = made.path;
+    request.query["wait_ms"] = "10000";
+    request.session = SessionIdentity{.id = "s", .roles = {}, .user_id = "one"};
+    bool armed = true;
+    bool held = true;
+    int status = 0;
+    std::string state;
+    rig.connected([&](LiveIngestSink& sink) {
+        // The run stops however this ends.
+        const AtScopeEnd stop_run{[&] { rig.stop.request_stop(); }};
+        // Refused once the viewers are swept and before its stream is looked at.
+        rig.after_sweep = [&] {
+            if (std::exchange(armed, false))
+                sink.cannot(MediaContainer::fmp4, "it is mpeg2video");
+        };
+        const auto now = rig.api.handle(request);
+        rig.after_sweep = [] {};
+        held = now.defer.has_value();
+        status = now.status;
+        if (!held)
+            state = text(json(now), "state");
+    });
+    CHECK(!armed);
+    CHECK(!held);
+    CHECK(status == 200);
+    CHECK(state == "ended");
 }

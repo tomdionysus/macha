@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,6 +25,9 @@ struct LiveApiLimits {
     size_t sessions_per_account{32};
     // How long a request for what is not there yet is held; 0 is for ever.
     std::chrono::milliseconds hold{6000};
+    // The longest a request for a session waits for its stream. Under the time a
+    // channel is kept without being asked for, so that waiting never ends it.
+    std::chrono::milliseconds longest_wait{std::chrono::seconds(20)};
     // A viewer who asks for nothing for this long has gone.
     std::chrono::milliseconds idle{std::chrono::seconds(120)};
     // How long an ended session still says why it ended.
@@ -33,11 +37,20 @@ struct LiveApiLimits {
 // /api/v1/live/sessions: one session for each viewer of a channel, pinned to
 // this node, and the channel's stream under it. Thread-safe. It has no thread:
 // what has ended is found when the next request comes.
+// A moment a test observes, to put another thread's act there. The composition root
+// hands in a function that does nothing.
+struct LiveApiMoments {
+    // In a request for one session, once the viewers are swept and before its
+    // stream is looked at.
+    std::function<void()> after_sweep;
+};
+
 class LiveApi {
   public:
     // `sessions` is null on a node with no live source; it and `time` outlive
     // this. Session ids and stream capabilities are drawn from `entropy`.
-    LiveApi(LiveSessions* sessions, LiveApiLimits limits, Entropy entropy, const TimeSource& time);
+    LiveApi(LiveSessions* sessions, LiveApiLimits limits, Entropy entropy, const TimeSource& time,
+            LiveApiMoments moments);
 
     HttpResponse handle(const HttpRequest& request);
     // For the requests that come after; nobody watching is ended by a lower limit.
@@ -70,6 +83,8 @@ class LiveApi {
                         std::string_view capability, std::string_view name);
 
     void sweep() MACHA_REQUIRES(mutex_);
+    // The viewer watches its session no longer.
+    void leave(Viewer& viewer) MACHA_REQUIRES(mutex_);
     // How many are watching: of everybody without an account.
     size_t watching(std::optional<std::string_view> account) const MACHA_REQUIRES(mutex_);
     Json session_json(const std::string& id, const Viewer& viewer) const MACHA_REQUIRES(mutex_);
@@ -79,6 +94,7 @@ class LiveApi {
     LiveSessions* const sessions_;
     const Entropy entropy_;
     const TimeSource& time_;
+    const LiveApiMoments moments_;
 
     Mutex mutex_; // taken before a session's own
     LiveApiLimits limits_ MACHA_GUARDED_BY(mutex_);

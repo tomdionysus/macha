@@ -753,7 +753,7 @@ Subtitles are off by default. Select one by stream index or language. `stream.su
 ```text
 POST   /api/v1/live/sessions              {"channel_id": "news:one", "container": "fmp4"}
 GET    /api/v1/live/sessions              the caller's own, on this node
-GET    /api/v1/live/sessions/{id}
+GET    /api/v1/live/sessions/{id}         ?wait_ms=10000 to wait for the stream
 DELETE /api/v1/live/sessions/{id}
 POST   /api/v1/live/sessions/{id}/stream/{token}/close
 ```
@@ -794,6 +794,11 @@ viewers of a channel share one connection to its source, in either container.
 - `stream.ready` is true once the playlist lists a segment, and stays true while
   the source reconnects. Give the address to a player only then: some take the
   `500` below as final.
+- With `wait_ms`, a `GET` of the session is held until `stream.ready` is true or the
+  session has ended, and otherwise answers as things stand when the time is up.
+  More than 20000 is taken as 20000. A change of `state` alone does not end the wait.
+- A segment is 6 seconds at most. The first three of a connection may be as short as
+  1 second, so that a picture comes soon.
 - The playlist is a sliding window with no end. A reconnection is marked as a
   discontinuity.
 - What is not there yet is held for `stream.hold_ms`, then answered
@@ -805,7 +810,9 @@ viewers of a channel share one connection to its source, in either container.
 **Keep a session by asking for it.** Any request on the session or its stream
 counts, a `GET` of the session included; listing does not. A viewer who asks for nothing
 for 120 seconds is ended, and a channel that nobody has asked for in 30 seconds
-is left. An ended session answers its owner's `GET` with `state: ended` and the
+is left. When the node reads as many channels as it may, one whose viewers have all
+gone, by `DELETE`, `close` or their 120 seconds, gives up its place at once to a new one, so
+delete a session when its viewer changes channel. An ended session answers its owner's `GET` with `state: ended` and the
 reason for 5 minutes, then `404`; one that was deleted or closed is `404` at once.
 
 `POST` takes no `Idempotency-Key`. Asked again after a lost answer, it makes a
@@ -820,7 +827,7 @@ list and deletes it.
 | `422 live_channel_refused` | the channel cannot be watched, with the `reason`. With `alternative_may_succeed: true`, only not in this container: ask for the other |
 | `429 account_session_limit` | the account's sessions on this node, with `kind: live` and the counts |
 | `429 resource_limit` | the node's sessions |
-| `503 live_try_later` | the source is away or the node reads as many channels as it may; `Retry-After: 5` |
+| `503 live_try_later` | the source is away, or every channel the node may read has a viewer; `Retry-After: 5` |
 | `503 live_disabled` | no live source is on at this node |
 
 ## Browser player
