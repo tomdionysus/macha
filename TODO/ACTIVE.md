@@ -80,6 +80,9 @@ was refused by it and is queued again). In order:
         in stops_its_connection (accepted).
      6. Done in places-tree: test_a_session_left_twice_keeps_a_viewer_who_comes_back and its patch pl-left-zero;
         mend-run.sh labels exit 124 TIMEOUT.
+     Progress 12-31 (after ff08280b): seams added in places-tree (`LiveSessionMoments`, `LiveApiMoments`, root and
+     every test construction), the dead CHECK removed, rulings 2 and 4 written, plus three forced-order tests
+     (segment-lock, stop-request, after-sweep). Pre-seam copy `build/scratch/places-pre-seams`. Next: patches, PAIRS, run.
      Then one run (green, then the new and changed reds only), all results to LDC before any mend, then commit.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
