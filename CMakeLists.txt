@@ -370,7 +370,9 @@ set(MACHA_CORE_SOURCES
     src/catalogue/cluster_unmatched.cpp
     src/catalogue/media_catalogue.cpp
     src/catalogue/skip_segments.cpp
+    src/live/live_channel_order.cpp
     src/live/live_channels.cpp
+    src/live/live_channels_api.cpp
     src/live/live_api.cpp
     src/live/live_inputs.cpp
     src/live/live_plugin_source.cpp
@@ -684,7 +686,9 @@ if(MACHA_BUILD_TESTS)
         tests/test_catalogue_maintenance.cpp
         tests/test_catalogue_order.cpp
         tests/test_catalogue_search.cpp
+        tests/test_live_channel_order.cpp
         tests/test_live_channels.cpp
+        tests/test_live_channels_api.cpp
         tests/test_live_api.cpp
         tests/test_live_inputs.cpp
         tests/test_live_plugin_source.cpp

@@ -31,6 +31,7 @@ twice. Cursors are opaque.
 | `GET /api/v1/users` | `username` |
 | `GET /api/v1/playback/sessions` | `session_id` |
 | `GET /api/v1/live/sessions` | `session_id` |
+| `GET /api/v1/live/channels`, `GET /api/v1/live/guide` | the sort asked for: [Find a live channel](streaming.md#find-a-live-channel) |
 | `GET /api/v1/status/nodes` | node `id` |
 
 ## Catalogue lists

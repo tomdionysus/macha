@@ -134,9 +134,26 @@ struct XmltvReader::Parse {
             take(programme->description, live_text_max_bytes);
         else if (name == "category")
             take(programme->category, live_name_max_bytes);
+        else if (name == "sub-title")
+            take(programme->subtitle, live_name_max_bytes);
+        else if (name == "episode-num")
+            start_episode(attribute(attributes, "system"));
+        else if (name == "live")
+            programme->live = true;
+        else if (name == "previously-shown")
+            programme->repeat = true;
+        else if (name == "new" || name == "premiere")
+            programme->repeat = false;
         else if (const auto url = attribute(attributes, "src");
                  name == "icon" && programme->artwork_url.empty() && live_image_url(url))
             programme->artwork_url = url;
+    }
+    // Only the number written to be shown: the others are for programs to read.
+    void start_episode(std::string_view system) {
+        if (programme->episode.empty() && (system.empty() || system == "onscreen")) {
+            field = &programme->episode;
+            field_max = live_id_max_bytes * 2;
+        }
     }
     void ended() {
         if (depth == 3)
@@ -147,6 +164,9 @@ struct XmltvReader::Parse {
                 live_fitting_text(trimmed(programme->description), live_text_max_bytes);
             programme->category =
                 live_fitting_text(trimmed(programme->category), live_name_max_bytes);
+            programme->subtitle =
+                live_fitting_text(trimmed(programme->subtitle), live_name_max_bytes);
+            programme->episode = live_fitting_text(trimmed(programme->episode), live_id_max_bytes);
             if (auto& kept = guide[channel];
                 !programme->title.empty() && kept.size() < live_programmes_max)
                 kept.push_back(std::move(*programme));

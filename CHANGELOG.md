@@ -37,6 +37,11 @@
   The playlist could list a last segment that was never made.
 - Playback: a film whose sound begins after its picture no longer lists segments that are never made. Its first segment
   runs until the sound has begun.
+- Live channels: a node lists and plays the channels of its live sources, each a plugin of its own, set under
+  `live.sources`. The packaged plugin reads HTTP sources with a channel list and an XMLTV guide. Clients list, sort and search
+  channels, read guides, follow changes, and watch over HLS in fragmented MP4 or MPEG-TS. See
+  [Live channels](docs/configuration.md#live-channels), [Find a live channel](docs/streaming.md#find-a-live-channel) and
+  [Watch a live channel](docs/streaming.md#watch-a-live-channel).
 - JSON: a text nested more than 64 arrays and objects deep is refused as malformed.
 - Management: `GET` and `PUT /api/v1/manage/catalogue/articles` read and set the articles, for the whole cluster.
 - Upgrade: catalogue shards are written in a new format (`MCAT0024`), and the manifest in another (`MCROOT19`) once

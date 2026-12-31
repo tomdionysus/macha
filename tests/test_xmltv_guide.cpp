@@ -74,6 +74,32 @@ MACHA_FAST_TEST("live_xmltv", test_a_guide_is_read_whatever_its_pieces) {
     }
 }
 
+MACHA_FAST_TEST("live_xmltv", test_what_a_guide_says_of_an_episode_is_read) {
+    const auto one = [](std::string_view inside) {
+        return read("<tv>" +
+                    programme("20261224120000", "20261224130000",
+                              "<title>T</title>" + std::string(inside)) +
+                    "</tv>")
+            .at("tide.quay")
+            .at(0);
+    };
+    const auto full = one("<sub-title> Low Water </sub-title>"
+                          "<episode-num system=\"xmltv_ns\">1.4.</episode-num>"
+                          "<episode-num system=\"onscreen\">S2 E5</episode-num>"
+                          "<episode-num>6</episode-num><live/>");
+    CHECK(!full.subtitle.empty());
+    CHECK(full.subtitle == "Low Water");
+    CHECK(full.episode == "S2 E5");
+    CHECK(full.live == true);
+    CHECK(!full.repeat.has_value());
+    CHECK(one("<episode-num system=\"xmltv_ns\">1.4.</episode-num>").episode.empty());
+    CHECK(one("<episode-num>6</episode-num>").episode == "6");
+    CHECK(one("<previously-shown start=\"20250101\"/>").repeat == true);
+    CHECK(one("<new/>").repeat == false);
+    CHECK(one("<premiere>First</premiere>").repeat == false);
+    CHECK(!one("").live.has_value());
+}
+
 MACHA_FAST_TEST("live_xmltv", test_only_wanted_programmes_are_kept) {
     const auto title = "<title>T</title>";
     const auto guide =

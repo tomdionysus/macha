@@ -143,6 +143,24 @@ MACHA_FAST_TEST("live_http_source", test_says_hello_channels_then_their_guide) {
     CHECK(rig.notes.empty());
 }
 
+MACHA_FAST_TEST("live_http_source", test_says_what_the_guide_knows_of_a_programme) {
+    Rig rig;
+    rig.fetcher.held[list_url] = "#EXTM3U\n" + channel("one", "Pier One");
+    rig.fetcher.held[guide_url] =
+        guide("<programme channel=\"one\" start=\"20261224130000\" stop=\"20261224140000\">"
+              "<title>Tides</title><sub-title>Low Water</sub-title><episode-num>6</episode-num>"
+              "<live/><new/></programme>");
+    (void)rig.after(0s);
+    const auto guides = rig.all<LiveGuideUpdate>();
+    REQUIRE(guides.size() == 1);
+    REQUIRE(guides[0].programmes.size() == 1);
+    const auto& said = guides[0].programmes[0];
+    CHECK(said.subtitle == "Low Water");
+    CHECK(said.episode == "6");
+    CHECK(said.live == true);
+    CHECK(said.repeat == false);
+}
+
 MACHA_FAST_TEST("live_http_source", test_says_again_only_what_changed) {
     Rig rig;
     rig.fetcher.held[list_url] =

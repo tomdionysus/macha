@@ -10,7 +10,8 @@ namespace {
 
 size_t bytes_of(const LiveProgramme& programme) {
     return sizeof(programme) + programme.title.size() + programme.description.size() +
-           programme.category.size() + programme.artwork_url.size();
+           programme.category.size() + programme.artwork_url.size() + programme.id.size() +
+           programme.subtitle.size() + programme.episode.size();
 }
 
 size_t bytes_of(const LiveGraphic& graphic) {
@@ -60,45 +61,105 @@ LiveChannels::Source& LiveChannels::source_named(std::string_view name) {
     return *it;
 }
 
-void LiveChannels::set_available(std::string_view source, bool available) {
+LiveChannels::Woken LiveChannels::move_on() {
+    ++revision_;
+    Woken woken;
+    for (const auto& waiting : waiting_)
+        if (auto one = waiting.lock())
+            woken.push_back(std::move(one));
+    waiting_.clear();
+    return woken;
+}
+
+void LiveChannels::wake_all(const Woken& woken) {
+    for (const auto& one : woken)
+        (*one)();
+}
+
+std::shared_ptr<const LiveChannels::Wake> LiveChannels::wake_after(uint64_t revision,
+                                                                   Wake wake) const {
+    auto waiting = std::make_shared<const Wake>(std::move(wake));
     const Lock lock(mutex_);
-    source_named(source).available = available;
+    if (revision_ > revision)
+        return nullptr;
+    // Those that gave up go here, or they would gather while nothing changes.
+    std::erase_if(waiting_, [](const auto& one) { return one.expired(); });
+    waiting_.push_back(waiting);
+    return waiting;
+}
+
+void LiveChannels::set_available(std::string_view source, bool available) {
+    Woken woken;
+    {
+        const Lock lock(mutex_);
+        auto& target = source_named(source);
+        if (target.available == available)
+            return;
+        target.available = available;
+        woken = move_on();
+        list_changed_ = revision_;
+    }
+    wake_all(woken);
 }
 
 void LiveChannels::set_channels(std::string_view source, std::vector<LiveChannel> channels) {
-    std::map<std::string, size_t, std::less<>> position;
+    std::map<std::string, Place, std::less<>> places;
     for (size_t i = 0; i < channels.size(); ++i)
-        position.emplace(channels[i].id, i);
+        places.emplace(channels[i].id, Place{i, 0, 0});
     auto kept = std::make_shared<const std::vector<LiveChannel>>(std::move(channels));
 
-    const Lock lock(mutex_);
-    auto& target = source_named(source);
-    std::erase_if(target.detail, [&](const auto& entry) {
-        if (position.contains(entry.first))
-            return false;
-        target.detail_bytes -= entry.second.guide_bytes + entry.second.graphics_bytes;
-        return true;
-    });
-    target.channels = std::move(kept);
-    target.position = std::move(position);
+    Woken woken;
+    {
+        const Lock lock(mutex_);
+        auto& target = source_named(source);
+        if (*target.channels == *kept)
+            return;
+        woken = move_on();
+        list_changed_ = revision_;
+        for (auto& [id, place] : places) {
+            const auto before = target.places.find(id);
+            const bool known = before != target.places.end();
+            place.guide_changed = known ? before->second.guide_changed : revision_;
+            place.graphics_changed = known ? before->second.graphics_changed : revision_;
+        }
+        std::erase_if(target.detail, [&](const auto& entry) {
+            if (places.contains(entry.first))
+                return false;
+            target.detail_bytes -= entry.second.guide_bytes + entry.second.graphics_bytes;
+            return true;
+        });
+        target.channels = std::move(kept);
+        target.places = std::move(places);
+    }
+    wake_all(woken);
 }
 
 bool LiveChannels::set_guide(std::string_view source, LiveGuideUpdate update) {
     const auto bytes = bytes_of(update.programmes);
     auto guide = std::make_shared<const Guide>(std::move(update.programmes));
 
-    const Lock lock(mutex_);
-    auto& target = source_named(source);
-    if (!target.position.contains(update.channel))
-        return false;
-    const auto it = target.detail.find(update.channel);
-    const size_t before = it == target.detail.end() ? 0 : it->second.guide_bytes;
-    if (target.detail_bytes - before + bytes > detail_max_bytes_)
-        return false;
-    auto& detail = target.detail[update.channel];
-    detail.guide = std::move(guide);
-    detail.guide_bytes = bytes;
-    target.detail_bytes = target.detail_bytes - before + bytes;
+    Woken woken;
+    {
+        const Lock lock(mutex_);
+        auto& target = source_named(source);
+        const auto place = target.places.find(update.channel);
+        if (place == target.places.end())
+            return false;
+        const auto it = target.detail.find(update.channel);
+        const size_t before = it == target.detail.end() ? 0 : it->second.guide_bytes;
+        if (target.detail_bytes - before + bytes > detail_max_bytes_)
+            return false;
+        auto& detail = target.detail[update.channel];
+        const bool same = detail.guide ? *detail.guide == *guide : guide->empty();
+        if (!same) {
+            woken = move_on();
+            place->second.guide_changed = revision_;
+        }
+        detail.guide = std::move(guide);
+        detail.guide_bytes = bytes;
+        target.detail_bytes = target.detail_bytes - before + bytes;
+    }
+    wake_all(woken);
     return true;
 }
 
@@ -106,37 +167,100 @@ bool LiveChannels::set_graphics(std::string_view source, LiveGraphicsUpdate upda
     const auto bytes = bytes_of(update.graphics);
     auto graphics = std::make_shared<const Graphics>(std::move(update.graphics));
 
-    const Lock lock(mutex_);
-    auto& target = source_named(source);
-    if (!target.position.contains(update.channel))
-        return false;
-    const auto it = target.detail.find(update.channel);
-    const size_t before = it == target.detail.end() ? 0 : it->second.graphics_bytes;
-    if (target.detail_bytes - before + bytes > detail_max_bytes_)
-        return false;
-    auto& detail = target.detail[update.channel];
-    detail.graphics = std::move(graphics);
-    detail.graphics_bytes = bytes;
-    target.detail_bytes = target.detail_bytes - before + bytes;
+    Woken woken;
+    {
+        const Lock lock(mutex_);
+        auto& target = source_named(source);
+        const auto place = target.places.find(update.channel);
+        if (place == target.places.end())
+            return false;
+        const auto it = target.detail.find(update.channel);
+        const size_t before = it == target.detail.end() ? 0 : it->second.graphics_bytes;
+        if (target.detail_bytes - before + bytes > detail_max_bytes_)
+            return false;
+        auto& detail = target.detail[update.channel];
+        const bool same = detail.graphics ? *detail.graphics == *graphics : graphics->empty();
+        if (!same) {
+            woken = move_on();
+            place->second.graphics_changed = revision_;
+        }
+        detail.graphics = std::move(graphics);
+        detail.graphics_bytes = bytes;
+        target.detail_bytes = target.detail_bytes - before + bytes;
+    }
+    wake_all(woken);
     return true;
 }
 
 std::vector<LiveChannelEntry> LiveChannels::list() const {
+    return listing().channels;
+}
+
+uint64_t LiveChannels::revision() const {
+    const Lock lock(mutex_);
+    return revision_;
+}
+
+uint64_t LiveChannels::listing_changed() const {
+    const Lock lock(mutex_);
+    return list_changed_;
+}
+
+LiveListing LiveChannels::listing() const {
     struct Part {
         std::string source;
         bool available;
         std::shared_ptr<const std::vector<LiveChannel>> channels;
     };
     std::vector<Part> parts;
+    LiveListing out;
     {
         const Lock lock(mutex_);
+        out.revision = revision_;
+        out.changed = list_changed_;
         for (const auto& source : sources_)
             parts.push_back({source.name, source.available, source.channels});
     }
-    std::vector<LiveChannelEntry> out;
-    for (const auto& part : parts)
+    for (const auto& part : parts) {
+        out.sources.push_back({part.source, part.available});
         for (const auto& channel : *part.channels)
-            out.push_back(entry_of(part.source, part.available, channel));
+            out.channels.push_back(entry_of(part.source, part.available, channel));
+    }
+    return out;
+}
+
+uint64_t LiveChannels::guide_changed(std::string_view id) const {
+    const Lock lock(mutex_);
+    const auto at = found(id);
+    return at ? at->place.guide_changed : 0;
+}
+
+LiveChanges LiveChannels::changes_since(uint64_t revision,
+                                        std::optional<std::span<const std::string>> ids) const {
+    const Lock lock(mutex_);
+    LiveChanges out;
+    out.revision = revision_;
+    out.channels = list_changed_ > revision;
+    if (revision_ <= revision)
+        return out;
+    const auto tell = [&](const std::string& id, const Place& place) {
+        if (place.guide_changed > revision)
+            out.guides.push_back(id);
+        if (place.graphics_changed > revision)
+            out.graphics.push_back(id);
+    };
+    if (ids) {
+        for (const auto& id : *ids)
+            if (const auto at = found(id))
+                tell(id, at->place);
+        return out;
+    }
+    for (const auto& source : sources_)
+        for (const auto& channel : *source.channels) {
+            const auto& place = source.places.find(channel.id)->second;
+            if (place.guide_changed > revision || place.graphics_changed > revision)
+                tell(source.name + ":" + channel.id, place);
+        }
     return out;
 }
 
@@ -149,10 +273,10 @@ std::optional<LiveChannels::Found> LiveChannels::found(std::string_view id) cons
     const auto source = std::ranges::find(sources_, id.substr(0, colon), &Source::name);
     if (source == sources_.end())
         return std::nullopt;
-    const auto position = source->position.find(id.substr(colon + 1));
-    if (position == source->position.end())
+    const auto place = source->places.find(id.substr(colon + 1));
+    if (place == source->places.end())
         return std::nullopt;
-    return Found{*source, (*source->channels)[position->second]};
+    return Found{*source, (*source->channels)[place->second.index], place->second};
 }
 
 const LiveChannels::Detail* LiveChannels::detail_of(const Found& found) const {

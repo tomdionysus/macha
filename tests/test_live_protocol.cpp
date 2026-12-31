@@ -90,6 +90,29 @@ MACHA_FAST_TEST("live_protocol", test_a_guide_is_put_in_order_of_start) {
               {2000, 3000, "Evening Tide", "", "", ""}}));
 }
 
+MACHA_FAST_TEST("live_protocol", test_a_programme_says_what_the_plugin_knows_of_it) {
+    const auto with = [](const std::string& rest) {
+        return R"({"type":"guide","channel":"a","programmes":[{"start_unix_ms":1,"end_unix_ms":2,)"
+               R"("title":"T")" +
+               rest + "}]}";
+    };
+    const auto full = read<LiveGuideUpdate>(
+        with(R"(,"id":"p1","subtitle":"Low Water","episode":"S2 E5","live":true,"repeat":false)"));
+    CHECK(full.programmes == (std::vector<LiveProgramme>{{1, 2, "T", "", "", "", "p1", "Low Water",
+                                                          "S2 E5", true, false}}));
+    const auto& read_in = full.programmes.at(0);
+    CHECK(read_in.id == "p1");
+    CHECK(read_in.subtitle == "Low Water");
+    CHECK(read_in.episode == "S2 E5");
+    CHECK(read_in.live == true);
+    CHECK(read_in.repeat == false);
+    const auto bare = read<LiveGuideUpdate>(with(R"(,"live":null)"));
+    CHECK(!bare.programmes.at(0).live.has_value());
+    CHECK(!bare.programmes.at(0).repeat.has_value());
+    CHECK(refused(with(R"(,"live":1)")));
+    CHECK(refused(with(R"(,"repeat":"yes")")));
+}
+
 MACHA_FAST_TEST("live_protocol", test_a_programme_must_end_after_it_starts) {
     const auto with = [](const std::string& times) {
         return R"({"type":"guide","channel":"a","programmes":[{"title":"T",)" + times + "}]}";

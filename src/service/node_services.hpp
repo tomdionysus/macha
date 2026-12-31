@@ -23,6 +23,7 @@
 #include "filesystem/hydration.hpp"
 #include "ledger/macha_reachability.hpp"
 #include "live/live_api.hpp"
+#include "live/live_channels_api.hpp"
 #include "live/live_ingest.hpp"
 #include "live/live_inputs.hpp"
 #include "live/socket_plugin_process.hpp"
@@ -174,6 +175,10 @@ class NodeServices {
     LiveApi& live_api() {
         return live_api_;
     }
+    // As live_api() does.
+    LiveChannelsApi& live_channels_api() {
+        return live_channels_api_;
+    }
     SubsystemSupervisor& subsystems() {
         return subsystems_;
     }
@@ -232,6 +237,7 @@ class NodeServices {
     // Present when a live source is enabled.
     std::unique_ptr<LiveInputs> live_inputs_;
     LiveApi live_api_;
+    LiveChannelsApi live_channels_api_;
     SubsystemSupervisor subsystems_;
     // What Macha's state refers to, for the store node's collector:
     // registered for Macha's domain while this runs, when it reclaims.

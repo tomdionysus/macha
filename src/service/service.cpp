@@ -260,6 +260,8 @@ HttpResponse Service::handle_http(const HttpRequest& request) {
 
     if (request.path.starts_with("/api/v1/playback/"))
         return services_->streaming().handle(request);
+    if (LiveChannelsApi::routes(request.path))
+        return services_->live_channels_api().handle(request);
     if (request.path.starts_with("/api/v1/live/"))
         return services_->live_api().handle(request);
     if (request.path.starts_with("/api/v1/ingest/") ||

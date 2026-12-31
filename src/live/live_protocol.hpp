@@ -45,6 +45,12 @@ struct LiveProgramme {
     std::string description;
     std::string category;
     std::string artwork_url;
+    std::string id{}; // the plugin's own, or empty
+    std::string subtitle{};
+    std::string episode{}; // as shown
+    // Unset where the plugin does not say.
+    std::optional<bool> live{};
+    std::optional<bool> repeat{};
     bool operator==(const LiveProgramme&) const = default;
 };
 

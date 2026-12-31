@@ -168,6 +168,10 @@ NodeServices::NodeServices(NodeRuntime& node, NodeResources& resources, LocalSta
       live_api_(live_inputs_ ? &live_inputs_->sessions() : nullptr,
                 live_api_limits(node_.config().streaming), random_bytes, steady_time_source(),
                 LiveApiMoments{[] {}}),
+      // Revisions count from this start, so each start names its own.
+      live_channels_api_(live_inputs_ ? &live_inputs_->channels() : nullptr, title_collator_,
+                         unix_ms, steady_time_source(), to_string(node_.node_id()),
+                         hex(random_bytes(8))),
       subsystems_(node_.config().plugin_path.value_or(std::filesystem::path{})),
       reachability_(filesystem_, catalogue_, metadata_, metadata_server_, context_),
       files_api_(filesystem_, availability_),

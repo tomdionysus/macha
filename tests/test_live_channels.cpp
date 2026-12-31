@@ -2,8 +2,10 @@
 #include "live/live_channels.hpp"
 #include "test_framework.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace macha;
@@ -70,6 +72,132 @@ MACHA_FAST_TEST("live_channels", test_a_source_that_goes_down_keeps_its_channels
     CHECK(!channels.find("quay:a")->available);
     CHECK(channels.find("harbour:a")->available);
     CHECK(channels.guide("quay:a")->size() == 1);
+}
+
+MACHA_FAST_TEST("live_channels", test_only_a_change_moves_the_revision) {
+    LiveChannels channels({"quay"}, plenty);
+    CHECK(channels.revision() == 0);
+    // Runs `say`, and gives whether it moved the revision.
+    const auto moves = [&](const auto& say) {
+        const auto before = channels.revision();
+        say();
+        return channels.revision() != before;
+    };
+    const auto list = [&] { channels.set_channels("quay", {channel("a"), channel("b")}); };
+    const auto up = [&] { channels.set_available("quay", true); };
+    const auto guide = [&] { CHECK(channels.set_guide("quay", guide_of("a", "Tide"))); };
+    const auto graphics = [&] { CHECK(channels.set_graphics("quay", graphics_of("a", "1-0"))); };
+    CHECK(moves(list));
+    CHECK(moves(up));
+    CHECK(moves(guide));
+    CHECK(moves(graphics));
+    CHECK(!moves(list));
+    CHECK(!moves(up));
+    CHECK(!moves(guide));
+    CHECK(!moves(graphics));
+    CHECK(!moves([&] { CHECK(channels.set_guide("quay", {"b", {}})); }));
+    CHECK(!moves([&] { CHECK(channels.set_graphics("quay", {"b", {}})); }));
+    CHECK(!moves([&] { CHECK(!channels.set_guide("quay", guide_of("z", "Tide"))); }));
+    CHECK(moves([&] { CHECK(channels.set_guide("quay", {"a", {}})); }));
+
+    const auto listing = channels.listing();
+    CHECK(listing.revision == channels.revision());
+    CHECK(listing.changed == channels.listing_changed());
+    CHECK(listing.changed < listing.revision); // the guide came after
+    CHECK(listing.channels.size() == 2);
+    REQUIRE(listing.sources.size() == 1);
+    CHECK(listing.sources[0].name == "quay");
+    CHECK(listing.sources[0].available);
+}
+
+MACHA_FAST_TEST("live_channels", test_what_changed_since_a_revision_is_told) {
+    LiveChannels channels({"quay"}, plenty);
+    channels.set_channels("quay", {channel("a"), channel("b")});
+    auto at = channels.revision();
+    CHECK(channels.set_guide("quay", guide_of("b", "Tide")));
+    CHECK(channels.set_graphics("quay", graphics_of("a", "1-0")));
+    auto changes = channels.changes_since(at);
+    CHECK(changes.revision == channels.revision());
+    CHECK(!changes.channels);
+    CHECK(changes.guides == (Ids{"quay:b"}));
+    CHECK(changes.graphics == (Ids{"quay:a"}));
+
+    at = changes.revision;
+    changes = channels.changes_since(at);
+    CHECK(!changes.channels);
+    CHECK(changes.guides.empty());
+    CHECK(changes.graphics.empty());
+
+    channels.set_available("quay", true);
+    CHECK(channels.changes_since(at).channels);
+
+    // One that went and came back lost its guide; one that stayed did not.
+    at = channels.revision();
+    channels.set_channels("quay", {channel("a")});
+    channels.set_channels("quay", {channel("a"), channel("b")});
+    changes = channels.changes_since(at);
+    CHECK(changes.channels);
+    const auto has = [](const Ids& ids, std::string_view id) {
+        return std::ranges::find(ids, id) != ids.end();
+    };
+    CHECK(has(changes.guides, "quay:b"));
+    CHECK(!has(changes.guides, "quay:a"));
+    CHECK(has(changes.graphics, "quay:b"));
+    CHECK(!has(changes.graphics, "quay:a"));
+}
+
+MACHA_FAST_TEST("live_channels", test_what_changed_is_told_of_the_channels_asked_about) {
+    LiveChannels channels({"quay"}, plenty);
+    channels.set_channels("quay", {channel("a"), channel("b"), channel("c")});
+    const auto at = channels.revision();
+    CHECK(channels.set_guide("quay", guide_of("a", "Tide")));
+    CHECK(channels.set_guide("quay", guide_of("b", "Tide")));
+    const Ids asked{"quay:gone", "quay:c", "quay:b"};
+    const auto changes = channels.changes_since(at, asked);
+    CHECK(changes.revision == channels.revision());
+    CHECK(changes.guides == (Ids{"quay:b"}));
+    CHECK(changes.graphics.empty());
+}
+
+MACHA_FAST_TEST("live_channels", test_each_change_wakes_who_waits_once) {
+    LiveChannels channels({"quay"}, plenty);
+    // Runs `say` with one waiting, and gives how often it was woken.
+    const auto woken = [&](const auto& say) {
+        int times = 0;
+        const auto waiting = channels.wake_after(channels.revision(), [&] {
+            // Nothing is locked: the change can be read from here.
+            CHECK(channels.revision() > 0);
+            ++times;
+        });
+        CHECK(waiting != nullptr);
+        say();
+        return times;
+    };
+    const auto list = [&] { channels.set_channels("quay", {channel("a")}); };
+    const auto guide = [&] { CHECK(channels.set_guide("quay", guide_of("a", "Tide"))); };
+    CHECK(woken(list) == 1);
+    CHECK(woken(list) == 0);
+    CHECK(woken([&] { channels.set_available("quay", true); }) == 1);
+    CHECK(woken(guide) == 1);
+    CHECK(woken(guide) == 0);
+    CHECK(woken([&] { CHECK(channels.set_graphics("quay", graphics_of("a", "1-0"))); }) == 1);
+    CHECK(woken([&] {
+              CHECK(channels.set_guide("quay", guide_of("a", "Ebb")));
+              CHECK(channels.set_guide("quay", guide_of("a", "Flow")));
+          }) == 1);
+}
+
+MACHA_FAST_TEST("live_channels", test_who_need_not_wait_or_gave_up_is_not_woken) {
+    LiveChannels channels({"quay"}, plenty);
+    int times = 0;
+    const auto count = [&] { ++times; };
+    auto given_up = channels.wake_after(0, count);
+    CHECK(given_up != nullptr);
+    given_up.reset();
+    channels.set_available("quay", true);
+    CHECK(channels.wake_after(0, count) == nullptr);
+    channels.set_available("quay", false);
+    CHECK(times == 0);
 }
 
 MACHA_FAST_TEST("live_channels", test_a_channel_is_found_by_its_global_id) {
@@ -143,6 +271,21 @@ MACHA_FAST_TEST("live_channels", test_what_a_source_may_keep_is_bounded) {
     channels.set_channels("quay", {channel("b")});
     CHECK(channels.set_guide("quay", guide_of("b", text)));
     CHECK(channels.set_graphics("quay", graphics_of("b", text)));
+}
+
+MACHA_FAST_TEST("live_channels", test_what_a_programme_says_of_itself_takes_room) {
+    // Room for one programme with 100 bytes of text, whichever field holds them.
+    LiveChannels channels({"quay"}, sizeof(LiveProgramme) + 100);
+    channels.set_channels("quay", {channel("a")});
+    const auto with = [](auto field) {
+        LiveProgramme programme{1000, 2000, "", "", "", ""};
+        field(programme, std::string(101, 't'));
+        return LiveGuideUpdate{"a", {programme}};
+    };
+    CHECK(!channels.set_guide("quay", with([](auto& p, auto t) { p.id = t; })));
+    CHECK(!channels.set_guide("quay", with([](auto& p, auto t) { p.subtitle = t; })));
+    CHECK(!channels.set_guide("quay", with([](auto& p, auto t) { p.episode = t; })));
+    CHECK(channels.set_guide("quay", with([](auto& p, auto t) { p.subtitle = t.substr(1); })));
 }
 
 MACHA_FAST_TEST("live_channels", test_a_source_has_a_plain_name_of_its_own) {

@@ -472,6 +472,7 @@ MACHA_TEST("service_root", test_each_route_reaches_the_api_that_owns_it) {
     };
     const std::vector<Route> routes{
         {"/api/v1/playback/nothing", 404, "\"message\":\"endpoint not found\"},\"status\""},
+        {"/api/v1/live/channels", 503, "\"live_disabled\""},
         {"/api/v1/ingest/jobs", 200, "\"jobs\":[]"},
         {"/api/v1/torrents/nothing", 404, "acquisition endpoint not found"},
         {"/api/v1/manage/nothing", 404, "management route not found"},

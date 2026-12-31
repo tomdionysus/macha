@@ -184,6 +184,14 @@ MACHA_TEST("node_services", test_live_sources_run_with_the_node_and_stop_with_it
     updated.streaming.max_sessions_per_account = 3;
     services.reconfigure(updated);
     CHECK(account_limit() == 3);
+    // The list names the node and has the source, whose plugin is not up.
+    const auto channels =
+        services.live_channels_api().handle(request("GET", "/api/v1/live/channels"));
+    REQUIRE(channels.status == 200);
+    const auto list = Json::parse(text_of(channels));
+    CHECK(list.find("node_id")->asString() == to_string(bench.node->node_id()));
+    REQUIRE(list.find("sources")->asArray().size() == 1);
+    CHECK(list.find("sources")->asArray()[0].find("source")->asString() == "quay");
     services.stop();
     const auto events = bench.events();
     const auto at = [&](std::string_view event) { return std::ranges::find(events, event); };
@@ -200,6 +208,9 @@ MACHA_TEST("node_services", test_a_node_has_live_parts_only_for_a_source_that_is
     const auto off = bench.services->live_api().handle(request("GET", "/api/v1/live/sessions"));
     CHECK(off.status == 503);
     CHECK(text_of(off).find("live_disabled") != std::string::npos);
+    const auto channels =
+        bench.services->live_channels_api().handle(request("GET", "/api/v1/live/channels"));
+    CHECK(channels.status == 503);
 }
 
 MACHA_TEST("node_services", test_live_sources_are_refused_on_a_node_that_cannot_read_them) {

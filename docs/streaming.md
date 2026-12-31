@@ -748,6 +748,93 @@ A seek or quality/track/media change creates a new internal generation. Old gene
 
 Subtitles are off by default. Select one by stream index or language. `stream.subtitle_url` points to a small Macha subtitle manifest (`format: macha-webvtt-segments`) whose `segment_durations_ms` follows the active playback timeline. Individual `segment-N.vtt` resources are extracted lazily and cached only when requested, so selecting subtitles never requires scanning the complete media file before the first cue can appear. For transformed playback the subtitle segment plan follows the active HLS VOD segment durations; direct playback uses the configured streaming segment duration. `options.subtitle_streams` contains only WebVTT-convertible text tracks; bitmap formats such as PGS are not advertised through this mechanism.
 
+## Find a live channel
+
+```text
+GET /api/v1/live/channels                 the list, with what is on now and next
+GET /api/v1/live/channels/{id}            one channel
+GET /api/v1/live/channels/{id}/guide      its programmes
+GET /api/v1/live/channels/{id}/graphics   its texts and pictures: a score, a notice
+GET /api/v1/live/groups                   the groups, for a filter
+GET /api/v1/live/guide                    the guides of many channels
+GET /api/v1/live/changes                  what changed, or a wait for it
+```
+
+The channels are those of the node asked. The answer names it in `node_id`, and its
+sources with whether each is up in `sources`. Give a source the same name on two nodes only
+when it is the same source: a `channel_id` then holds on either. Percent-encode the id in a path.
+What a source did not say is `null`. The routes need the `media_viewer` role.
+
+```json
+{
+  "channel_id": "news:one", "source": "news", "name": "One", "number": "5.1",
+  "group": "News", "logo": {"source_url": "http://..."}, "available": true,
+  "now": {
+    "programme_id": "news:one/p81", "start_ms": 1798300800000, "end_ms": 1798304400000,
+    "title": "The Harbour", "subtitle": null, "episode": null, "description": null,
+    "category": null, "artwork": null, "live": true, "repeat": null
+  },
+  "next": null
+}
+```
+
+The channels of a source that is down stay in the list with `available: false`. Read the page
+again when its first `now` ends or its first `next` begins: these move with the clock (`time_ms`),
+which is no change. `programme_id` is made from the start time when the source gives no id, so it
+then changes if the start does.
+
+| parameter of the list | meaning |
+|---|---|
+| `source`, `group` | only these |
+| `available` | `true` or `false` |
+| `name_prefix` | names that begin with this, at most 512 bytes |
+| `number` | channels with this number first (`exact: true`), then those under it: `5` finds `5.1` |
+| `sort` | `listed` (the default: as the sources gave them), `number`, `name`, each reversed by a leading `-` |
+| `limit` | up to 1000; every channel without it |
+| `cursor`, `offset`, `around` | where the page starts: one of them at most. `around` is a channel's id, and gives the page that holds it |
+| `ids` | up to 100 channels, repeated, in this order; only `limit` may stand beside it, and it is no less than their number. Those not listed are left out |
+
+`GET /api/v1/live/guide` takes the same, with 50 channels to a page and 100 at most, and answers
+`{channel_id, revision, known_until_ms, programmes}` for each. A guide runs from `from_ms`
+(now, unless given) to `until_ms` (the end of what is known), and holds every programme that
+starts before `until_ms` and ends after `from_ms`. `known_until_ms` is the end of the last programme the source has given, `null`
+when it gave none.
+
+**Following changes.** Every answer carries a `revision`. Give it back as `since`:
+
+```text
+GET /api/v1/live/changes?since=<revision>&wait_ms=30000
+```
+
+```json
+{
+  "node_id": "...", "revision": "...", "reset": false,
+  "channels": false,
+  "guides": ["news:one"], "guides_all": false,
+  "graphics": [], "graphics_all": false
+}
+```
+
+- `channels` is true when the list or a source's `available` changed. `guides` and `graphics`
+  name the channels to read again. Past 100 of them the list is empty and `guides_all` or
+  `graphics_all` is true.
+- The request is held until something changes, for `wait_ms` at most. More than 30000 is
+  taken as 30000; without it the answer comes at once. Changes are gathered for a second first,
+  or until the wait is over.
+- `ids`, up to 100, repeated, narrows `guides` and `graphics` to those channels, and only they and a change
+  of the list end the wait.
+- `reset: true` means read everything again: `since` was missing, or was not given by this node since
+  it started.
+- Follow with the `revision` of this answer. When reading several things, follow with the revision of the first one
+  read, so that a change in between is told again and not missed.
+
+| Refusal | Meaning |
+|---|---|
+| `400 bad_query`, `bad_sort`, `bad_limit`, `bad_offset`, `bad_cursor` | the parameter is not as above |
+| `400 stale_cursor` | the cursor is of an earlier version of the server's sorting: start again |
+| `404 live_channel_not_found` | this node does not list the channel; another may |
+| `503 live_disabled` | no live source is on at this node |
+
 ## Watch a live channel
 
 ```text

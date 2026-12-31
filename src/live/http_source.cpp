@@ -122,6 +122,12 @@ std::string guide_line(const std::string& channel, const std::vector<LiveProgram
                             {"end_unix_ms", programme.end_unix_ms},
                             {"title", programme.title}};
         put(object, "category", programme.category);
+        put(object, "subtitle", programme.subtitle);
+        put(object, "episode", programme.episode);
+        if (programme.live)
+            object.emplace("live", *programme.live);
+        if (programme.repeat)
+            object.emplace("repeat", *programme.repeat);
         if (details) {
             put(object, "description", programme.description);
             put(object, "artwork", programme.artwork_url);

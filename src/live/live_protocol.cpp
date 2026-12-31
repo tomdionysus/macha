@@ -102,6 +102,16 @@ std::optional<int64_t> time_of(const Json& object, std::string_view field) {
     return value->asInt64();
 }
 
+// Absent and null are not known.
+std::optional<bool> flag_of(const Json& object, std::string_view field) {
+    const auto* value = object.find(field);
+    if (!value || value->isNull())
+        return std::nullopt;
+    if (!value->isBool())
+        refuse(field, "is not true or false");
+    return value->asBool();
+}
+
 const Json::Array& list_of(const Json& object, std::string_view field, size_t max) {
     const auto* value = object.find(field);
     if (!value || !value->isArray())
@@ -145,7 +155,11 @@ LiveMessage guide(const Json& root) {
         out.programmes.push_back({*start, *end, required_text(entry, "title", live_name_max_bytes),
                                   text_of(entry, "description", live_text_max_bytes),
                                   text_of(entry, "category", live_name_max_bytes),
-                                  image_url(entry, "artwork")});
+                                  image_url(entry, "artwork"),
+                                  text_of(entry, "id", live_id_max_bytes),
+                                  text_of(entry, "subtitle", live_name_max_bytes),
+                                  text_of(entry, "episode", live_id_max_bytes),
+                                  flag_of(entry, "live"), flag_of(entry, "repeat")});
     }
     std::ranges::stable_sort(out.programmes, {}, &LiveProgramme::start_unix_ms);
     return out;
