@@ -45,11 +45,14 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   in `/mnt/diskB/import`, bind-mounted at `/mnt/import` (a source root; the bind does not persist across a reboot).
   Trial done: Idiocracy (2006), rsync 1.05 GB in 62 s (about 17 MB/s), ingest job completed to
   `/Movies/Idiocracy (2006)/`, SHA-256 equal to the source, catalogued as `tmdb:movie:7512`, its profile probes, and
-  live-b reads it. Scripts: `build/scratch/ingest-one.py`, `api-get.py` (run on live-a over ssh stdin). Next: a
-  driver on live-a (45 folder jobs where a whole folder is wanted, 831 single-file jobs otherwise, so already-held
-  episodes are not imported twice; stage a batch, ingest it, delete the staged copy, two at a time, logged), under a
-  1-core claim on build-3 named import with an honest until. Check: a file job's subtitles (sidecars come only with
-  folder jobs?); the second replica reaching another site; `catalogue/hints?state=` seemed to ignore its filter.
+  live-b reads it. Running since 01-01 14:33Z as unit `macha-import` on live-a: `build/scratch/import-driver.py`
+  with `import-jobs.tsv` (875 jobs, films first: 45 folder jobs where a whole folder is wanted, 830 single-file jobs
+  otherwise, so already-held episodes are not imported twice). It stages the next job by rsync (40 MiB/s cap) while
+  the current one ingests (Tom 01-01: about 10 MB/s one after the other), deletes a staged copy once its job
+  completes, waits under 300 GiB free, and resumes from `done.tsv`; log `/mnt/diskB/import/driver.log`. Claim import
+  (1 core) on build-3 until 01-02 23:04Z; move it if long. At the end: restore build-3's authorized_keys, release the
+  claim, rerun `compare.py`, check failures. Check: a file job's subtitles (sidecars come only with folder jobs?);
+  the second replica reaching another site; `catalogue/hints?state=` seemed to ignore its filter (report, not fix).
 - **Dannan 0.16.0 (information, Dannan 01-01, Tom's ruling):** a node refuses to join or restart unless its UTC clock
   is within the cluster's drift (2 s default) of a majority of the roster. When Macha repins to 0.16.0: every live
   node runs a synced chrony or systemd-timesyncd, and the deploy steps check sync before a start or restart. The
