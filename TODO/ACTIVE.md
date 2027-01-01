@@ -50,11 +50,23 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   otherwise). It stages the next job while the current one ingests, retries a failed copy of the same job every
   5 min (rsync `--timeout=120`; never skips on), deletes a staged copy once its job completes, waits under 300 GiB
   free, resumes from `done.tsv`; log `/mnt/diskB/import/driver.log`. 48 done, none failed, at 18:52Z 01-01
-  (restarted then at job 48). Rate about 12 MB/s (ingest is the slower step). build-3's wifi dropped 18:01-18:12Z;
-  live-a reaches build-3 only at its wlan0 address. Claim import on build-3 is 0 cores (Tom's order, below) until
+  (restarted then at job 48). Rate about 12 MB/s (ingest is the slower step). build-3's wifi dropped 18:01-18:12Z and
+  19:11-19:31Z (the scheduler cleared the claim then; retaken 19:32Z, the driver's retry resumed job 48); live-a reaches build-3 only at its wlan0 address. Claim import on build-3 is 0 cores (Tom's order, below) until
   01-02 23:04Z. At the end: restore build-3's `authorized_keys.before-macha-import`, release the claim, rerun
   `compare.py`, check failures. Check: a file job's subtitles; the second replica reaching another site;
   `catalogue/hints?state=` seemed to ignore its filter (report, not fix).
+- **Skip intro/credits "completely failed" (Tom 01-01), open, no cause found yet:** the server's `/segments` route
+  comes only from chapters whose titles name a part (`skip_segments.cpp`); fingerprint intros
+  (`feature/skip-segments-fingerprints` `6b5084fe`) and the container-clock fix (`feature/segment-clock` `add94cb1`)
+  were never merged or tagged. Live: Black Doves answers credits; Cowboy Bebop, Andor, Ahsoka, Breaking Bad,
+  3 Body Problem and BoJack answer none (no named chapters). live-b's haproxy shows clients calling the route
+  every day since 12-02, and answers with segments on 12-30 (7), 12-31 (7) and 01-01 (1): the server answers
+  as it did. Tom: web or phone, Chernobyl, "should skip by now". Chernobyl answers none (no named chapters);
+  only the unmerged fingerprint work would find its intro. Neither the web client (source, dist, and live-a's
+  /etc/macha/web) nor the phone client's source has any segments or skip code. Reported to Tom 01-01.
+  Tom 01-01: fingerprint intros go into 0.98.0 (after the recording layer: rebase 6b5084fe, with
+  `feature/segment-clock` `add94cb1` weighed alongside, red then green, a run on one node to scan the library);
+  web and phone client sessions told to add a skip button on the same route.
 - **Video corruption (Tom 01-01 ~18:48Z, first ever), open:** the one playback then was on live-a, media
   `macha:122be241...`, an existing library file (not imported), HEVC Main 10 1920x960, 2421711002 bytes, direct copy
   from 17:55Z, switched to transcode 18:47Z. No integrity, I/O or USB errors logged anywhere. live-a under-voltage
@@ -446,8 +458,7 @@ Its files and history were checked first and four private names folded out; the 
   `media_time` = `seek_offset_ms`, behind a per-session switch. The probe (`build/exact-start/elst_probe.py`) showed
   ffmpeg starting at the request. Waits on Tizen playing the probe on the Samsung; the probe server has stopped, so
   serve it again on Tizen's word. Build into Macha only on a pass.
-- **Later, in order:** skip segments phase 2 (`feature/skip-segments-fingerprints` `6b5084fe`, ships after a run
-  on a node); the classifier and matcher (`BACKLOG.md`, "Import"); the catalogue error envelope
+- **Later, in order:** the classifier and matcher (`BACKLOG.md`, "Import"); the catalogue error envelope
   (`../macha-envelope`, uncommitted, ships after web, Android TV and phone are told); Dagda's caught-up signal (read `peers_compared`); GoogleTest on its own
   branch; the stack audits and deferred API intents (on the maintainer's word); found-issues in order (22 is taken up by the outbound-only
   ruling of 2026-12-19 above; 26 left to Ath).
@@ -466,6 +477,8 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- **Fingerprint skip intros ship in 0.98.0 (Tom 01-01).** Chernobyl "should skip by now"; the chapter-only route cannot
+  find its intro. He chose "Into 0.98.0" over after it. Web and phone clients are to add a skip button.
 - **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
   cluster rules just have to deal." The import runs under a 0-core claim and does not yield or queue for cores.
 - **Docs commits get no tests (Tom 01-01):** a docs-only commit gets no build or test run; unrelated work never
