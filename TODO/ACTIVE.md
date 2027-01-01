@@ -12,6 +12,13 @@ Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, M
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 **In progress, 2027-01-01 (0.98.0 layers; the maintainer via LDC: "Resume, fixes first"):**
+- **Now first: the intro scanner as 0.97.4** (Tom 01-01 "Now, and live early"). Worktree `build/wt-scanner`, branch
+  `feature/intro-scanner` off tag 0.97.3, local only: 9110413c, f04c9eb3 and 6b5084fe cherry-picked cleanly (slices A-C,
+  fingerprint alignment, Chromaprint window, stored/swept/served). Next, in order: read the three diffs against 0.97.3's
+  store-port code (the sweep's scheduling, IoC, memory ledger); Chromaprint -dev on the build Pi; release build + suite
+  on the cluster (patch rule); weigh `add94cb1` (segment clock) in; bump 0.97.4, CHANGELOG, docs/catalogue.md; a run on
+  one node on Tom's yes; Chernobyl answers an intro; then the deb and the rest on his yes; carry into 0.98.0. Web client
+  skip button: commit, push and live deploy on Tom's yes, done by that session; phone client building press-only.
 - Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
 - **Dropouts: fixed in `30257890`, pushed; combo 804/804, runtime 54/54; closed.** **Stopgap live** (Tom's yes,
   12-31 22:02-22:05Z): all four nodes `client_io_timeout_ms: 300000` in `/etc/macha/config.yaml` (old copy
@@ -477,7 +484,8 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
-- **Fingerprint skip intros ship in 0.98.0 (Tom 01-01).** Chernobyl "should skip by now"; the chapter-only route cannot
+- **Fingerprint skip intros go live early (Tom 01-01, "Now, and live early"), superseding "Into 0.98.0".** Ported now onto
+  0.97.3 as a patch release (branch `feature/intro-scanner`), then carried into 0.98.0; each deploy on his yes. Earlier: Chernobyl "should skip by now"; the chapter-only route cannot
   find its intro. He chose "Into 0.98.0" over after it. Web and phone clients are to add a skip button.
 - **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
   cluster rules just have to deal." The import runs under a 0-core claim and does not yield or queue for cores.
