@@ -45,18 +45,30 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   in `/mnt/diskB/import`, bind-mounted at `/mnt/import` (a source root; the bind does not persist across a reboot).
   Trial done: Idiocracy (2006), rsync 1.05 GB in 62 s (about 17 MB/s), ingest job completed to
   `/Movies/Idiocracy (2006)/`, SHA-256 equal to the source, catalogued as `tmdb:movie:7512`, its profile probes, and
-  live-b reads it. Running since 01-01 14:33Z as unit `macha-import` on live-a: `build/scratch/import-driver.py`
-  with `import-jobs.tsv` (875 jobs, films first: 45 folder jobs where a whole folder is wanted, 830 single-file jobs
-  otherwise, so already-held episodes are not imported twice). It stages the next job by rsync (40 MiB/s cap) while
-  the current one ingests (Tom 01-01: about 10 MB/s one after the other), deletes a staged copy once its job
-  completes, waits under 300 GiB free, and resumes from `done.tsv`; log `/mnt/diskB/import/driver.log`. Claim import
-  (1 core) on build-3 until 01-02 23:04Z; move it if long. At the end: restore build-3's authorized_keys, release the
-  claim, rerun `compare.py`, check failures. Check: a file job's subtitles (sidecars come only with folder jobs?);
-  the second replica reaching another site; `catalogue/hints?state=` seemed to ignore its filter (report, not fix).
+  live-b reads it. Running as unit `macha-import` on live-a: `build/scratch/import-driver.py` with
+  `import-jobs.tsv` (875 jobs, films first: 45 folder jobs where a whole folder is wanted, 830 single-file jobs
+  otherwise). It stages the next job while the current one ingests, retries a failed copy of the same job every
+  5 min (rsync `--timeout=120`; never skips on), deletes a staged copy once its job completes, waits under 300 GiB
+  free, resumes from `done.tsv`; log `/mnt/diskB/import/driver.log`. 48 done, none failed, at 18:52Z 01-01
+  (restarted then at job 48). Rate about 12 MB/s (ingest is the slower step). build-3's wifi dropped 18:01-18:12Z;
+  live-a reaches build-3 only at its wlan0 address. Claim import on build-3 is 0 cores (Tom's order, below) until
+  01-02 23:04Z. At the end: restore build-3's `authorized_keys.before-macha-import`, release the claim, rerun
+  `compare.py`, check failures. Check: a file job's subtitles; the second replica reaching another site;
+  `catalogue/hints?state=` seemed to ignore its filter (report, not fix).
+- **Video corruption (Tom 01-01 ~18:48Z, first ever), open:** the one playback then was on live-a, media
+  `macha:122be241...`, an existing library file (not imported), HEVC Main 10 1920x960, 2421711002 bytes, direct copy
+  from 17:55Z, switched to transcode 18:47Z. No integrity, I/O or USB errors logged anywhere. live-a under-voltage
+  warnings rose from about 3-8/h to about 200/h while the import ran (14:30Z on); `get_throttled` 0x50005 at
+  18:50Z. Hypothesis (unproved): load-driven under-voltage on live-a. Waiting on Tom: title, client, moment; then
+  verify live-a's stored copy and replay with live-a idle. Tom then ordered the import restarted; it runs.
 - **Dannan 0.16.0 (information, Dannan 01-01, Tom's ruling):** a node refuses to join or restart unless its UTC clock
   is within the cluster's drift (2 s default) of a majority of the roster. When Macha repins to 0.16.0: every live
   node runs a synced chrony or systemd-timesyncd, and the deploy steps check sync before a start or restart. The
-  refusal's evidence and the setting's key come with Dannan's design.
+  refusal's evidence and the setting's key come with Dannan's design (`TODO/clock-at-join.md` in Dannan). The wait
+  ends (the maintainer, Dannan `403f7fb7`): with no majority measured within `cluster.clock_join_wait_ms` (30 s), a
+  node judges against those that answered, itself counted, or runs unchecked if none did. At the repin: Macha's
+  tests of a node whose peers are away wait up to that bound for readiness, past their 10 s waits, so the test
+  rigs set `NodeConfig::clock_join_wait` (or the key) to a few hundred ms.
 - Docs commit `e423401b` pushed (docs, TODO, LLMS.yaml). Tom 01-01: a docs-only commit gets no build or tests.
 - The dump tool's lock fix (`fix/metadata-dump-locks`, `2e214c4c`, `964563b2`; in `COMPLETED.md`) is held for 0.98.0
   (the maintainer, 2026-12-29): bring the two commits into 0.98.0; develop gets nothing now.
@@ -454,6 +466,12 @@ Its files and history were checked first and four private names folded out; the 
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
+  cluster rules just have to deal." The import runs under a 0-core claim and does not yield or queue for cores.
+- **Docs commits get no tests (Tom 01-01):** a docs-only commit gets no build or test run; unrelated work never
+  waits on a job.
+- **Import route (Tom 01-01):** Macha ingest from a staged copy, not a raw copy into the mount; extras,
+  featurettes and Last of Us S00 stay out; one film first, then the rest without asking again.
 - **Recording mends (LDC 01-01):** mends to weak cases are proved by reading, one sentence each in the commit naming
   the wrong code caught; no break runs. New cases that guard existing code (decider turns, cover) get one hand break
   each, run once. Timing cases use the design's bounds, never sleeps or retries; order is forced with a gate. Where
