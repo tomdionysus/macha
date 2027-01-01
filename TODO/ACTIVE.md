@@ -23,17 +23,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     Not yet reported to LDC. (2) The 137 new cases read (`build/scratch/rec-review-{A,B,C}.md`); list sent to LDC; LDC ruled.
   - Next: make the mends in `build/scratch/rec-mends.md` (the ruling, case by case), then the whole green once,
     layer-commit.sh (CHANGELOG by hand), push, combo once.
-- **Docs to the current system first (Tom 01-01, before the import):** "clear out all old docs. Changelog and history is
-  fine, but it seems the docs don't describe the current system." Done in `build/scratch/docs-tree` (from `30257890`):
-  27 files rewritten against the code, findings in `build/scratch/docs-audit.md`. The recording layer's doc edits
-  (rec2-tree) merge onto them with no conflict (`build/scratch/docs-merge`); the main working copy is behind 30257890
-  in places and is never a merge source. Tom chose: `ath-map.md` to `TODO/2026-12-06-ath-map.md`, ROADMAP.md and
-  install-macos.md deleted (ROADMAP's open items are the "From the old roadmap" entry below), durability.md's metadata
-  half folded into metadata.md, HA.md merged into cluster.md as "Recommended policy". LLMS.yaml brought from main and
-  updated for 0.98.0 (Dannan 0.13.1, Dagda 0.6.1, amd64, live channels, ICU and libxml2, no removed docs); the LLMS.yaml
-  checker passes it. Next: one docs commit on 30257890 with the combo (macha.yaml.example is loaded by a test), push,
-  then recording rebases its five doc files onto docs-merge. At release LLMS.yaml gets version and checked_against
-  0.98.0.
+- **Docs: done, `e423401b` (pushed 01-01).** The recording layer takes its five doc files from
+  `build/scratch/docs-merge`; LLMS.yaml gets version and checked_against 0.98.0 at release.
   Code findings from the audit, for Tom (report, not fixed): `debian/control` asks libdagda-dev 0.5.1..0.5.2 while
   CMake needs 0.6.1; profile API answers schema 3, stored 4; a recovery-key path used only by tests
   (`users.hpp:52-78`); a function-static in `macha_registrations()` (`dannan_bridge.cpp:394`, IoC); `network.*_no_progress`
@@ -44,17 +35,26 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   predicted delivery time from locality, bandwidth, latency and load; cache-only nodes as non-owning participants); a relay between two nodes that both accept no inbound connections, and local UDP
   server discovery for media clients; skip segments (intro, credits) from content; checkpoint-rooted journal-range
   catch-up for a replica far behind. None is scheduled.
-- **Import from build-3's drive (Tom 01-01):** `/mnt/sda` on build-3 (9.1 TB ext4, rw; Movies, TV) compared with the
-  live catalogue: 47 films, 18 whole shows and 11 shows' episodes missing (`build/scratch/lib-compare/missing.txt`,
-  `missing-movies.txt`, `compare.py`). Tom asked for an import job of the missing ones; the route is
-  `POST /api/v1/ingest/jobs` with a path on the running node inside its `ingest.source_roots`, so the drive must be
-  reachable from a live node first. Remounting it read-only (LDC's suggestion) is put to Tom, not done.
+- **Import from build-3's drive (Tom 01-01), in progress:** 1721 files, 1.16 TB, on build-3's `/mnt/sda` (ext4, rw),
+  missing from the library (`build/scratch/lib-compare/`: `missing.txt`, `import-files.txt`, `drive.tsv`). Decisions
+  (Tom 01-01): Macha ingest, not a raw copy into the mount (a copy would add release-name show folders beside the
+  library's `TV/<Show>/Season NN/` and a case twin of `The Last of Us`); keys copied; extras, featurettes and Last of
+  Us S00 stay out; one film first. Setup: live-a's new Ed25519 key is on build-3, restricted to `from=` live-a's four
+  addresses (it sends from 192.0.2.5) and `nice 19 ionice -c3 rrsync -ro /mnt/sda`; the old file is
+  `authorized_keys.before-macha-import`, restored at the end (LDC's scope: one direction only). live-a stages files
+  in `/mnt/diskB/import`, bind-mounted at `/mnt/import` (a source root; the bind does not persist across a reboot).
+  Trial done: Idiocracy (2006), rsync 1.05 GB in 62 s (about 17 MB/s), ingest job completed to
+  `/Movies/Idiocracy (2006)/`, SHA-256 equal to the source, catalogued as `tmdb:movie:7512`, its profile probes, and
+  live-b reads it. Scripts: `build/scratch/ingest-one.py`, `api-get.py` (run on live-a over ssh stdin). Next: a
+  driver on live-a (45 folder jobs where a whole folder is wanted, 831 single-file jobs otherwise, so already-held
+  episodes are not imported twice; stage a batch, ingest it, delete the staged copy, two at a time, logged), under a
+  1-core claim on build-3 named import with an honest until. Check: a file job's subtitles (sidecars come only with
+  folder jobs?); the second replica reaching another site; `catalogue/hints?state=` seemed to ignore its filter.
 - **Dannan 0.16.0 (information, Dannan 01-01, Tom's ruling):** a node refuses to join or restart unless its UTC clock
   is within the cluster's drift (2 s default) of a majority of the roster. When Macha repins to 0.16.0: every live
   node runs a synced chrony or systemd-timesyncd, and the deploy steps check sync before a start or restart. The
   refusal's evidence and the setting's key come with Dannan's design.
-- Uncommitted: this file since `77d59992`. The TODO commit and push wait on the maintainer's yes (auto mode once
-  blocked it as sensitive); do not retry without it.
+- Docs commit `e423401b` pushed (docs, TODO, LLMS.yaml). Tom 01-01: a docs-only commit gets no build or tests.
 - The dump tool's lock fix (`fix/metadata-dump-locks`, `2e214c4c`, `964563b2`; in `COMPLETED.md`) is held for 0.98.0
   (the maintainer, 2026-12-29): bring the two commits into 0.98.0; develop gets nothing now.
 - Backups wait on Dagda (the maintainer chose "Ask Dagda for a live snapshot" over a daily rolling stop). Dagda took the request: an async `snapshot(target, deadline, executor, done)` on the running node, not in 0.9.0, placed by LDC and the maintainer. No live backups until it ships; then the backup step on it, and a restore drill on a build Pi copy.

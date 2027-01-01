@@ -4202,3 +4202,7 @@ macOS/clang and passes on the nodes.
 **Commit messages carry no attribution trailers**, by standing instruction. All
 refs were scanned on 2026-09-13 and are clean. `CLAUDE.md` in the repo root is
 the operator's and is deliberately untracked.
+- Docs to the current system (Tom 2027-01-01), `e423401b`: every document outside CHANGELOG and TODO read against
+  the code and rewritten; ath-map to `TODO/2026-12-06-ath-map.md`; ROADMAP.md and install-macos.md deleted;
+  durability.md's metadata half folded into metadata.md; HA.md merged into cluster.md (Recommended policy); LLMS.yaml
+  on the branch for 0.98.0, the LLMS.yaml checker passes it. No build or tests (docs only, Tom's ruling).
