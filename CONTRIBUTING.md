@@ -60,24 +60,30 @@ cmake --build --preset default --parallel
 ./run-tests.sh build
 ```
 
-The presets are `default` (release with debug info, warnings as errors), `asan` (ASan and
-UBSan, in `build-asan`) and `coverage` (in `build-coverage`, with a `coverage`
-target that writes an lcov report). `-DMACHA_SANITIZE=thread` builds the tree
+The presets are `default` (release with debug info, warnings as errors, in
+`build`), `asan` (a Debug build under ASan and UBSan, in `build-asan`) and
+`coverage` (a Debug build in `build-coverage`, with a `coverage` target that
+needs GCC and lcov and writes `coverage/coverage.info`). `-DMACHA_SANITIZE=thread` builds the tree
 under TSan; see `tests/TESTING.md`. Changes to threading, lock ordering or
 ownership should be run under ASan and TSan before submitting.
 
 `-DMACHA_BUILD_FUZZ=ON` (Clang only, with `-DMACHA_SANITIZE=address,undefined`)
 builds libFuzzer targets in `fuzz/` for the parsers that read what a peer, a
 client or an imported file sends: JSON, URL decoding and Range headers, the
-session and user records, catalogue snapshots, EPUB and MOBI. Run each with
+session and user records, catalogue snapshots, and EPUB and MOBI when books
+are built. Run each with
 `build/fuzz_<name> -max_total_time=600 corpus/<name>`; a change to one of those
 parsers should run its target before submitting.
 
 `tools/ci.sh` is the merge gate GitHub Actions runs: the format and SPDX
 checks, the default build with every test binary, clang-tidy 19 over `src` and
-`tools` with every warning an error, the ASan and UBSan suites, and coverage.
-Run it before pushing; `--remote HOST` runs it on a Linux host over SSH. The
-CI image is Debian trixie with Dannan built from its release tag.
+`tools` with every warning an error (skipped when `run-clang-tidy-19` is not
+installed), the ASan and UBSan suites, and coverage. The sanitizer step rebuilds
+Dannan and Dagda instrumented from the source trees named by `MACHA_DANNAN_SRC`
+and `MACHA_DAGDA_SRC`, which it requires. Run it before pushing; `--remote HOST`
+(or `MACHA_CI_HOST`) runs it on a Linux host over SSH. GitHub CI runs it with
+`--local` on `main` and `develop`, in a Debian trixie container with Dannan
+0.13.1 and Dagda 0.6.1 built from their tags, and sends coverage to Codecov.
 
 Changes to cluster, metadata, storage, crypto, transport or MachaDFS semantics need a regression or fault-injection test. Do not weaken the metadata write floor, object integrity, crash durability or foreground I/O behaviour to simplify an error path.
 
@@ -87,6 +93,10 @@ Changes to cluster, metadata, storage, crypto, transport or MachaDFS semantics n
 - Prefer clear standard/POSIX interfaces.
 - Keep ownership and thread boundaries explicit.
 - Avoid frameworks, DI containers and new dependencies without a concrete reason.
+- A class receives what it depends on through its constructor and creates none
+  of it: no singletons, service locators or static mutable state. The node's
+  composition root (`src/service/node_services.hpp`) builds and wires the
+  concrete objects by hand, and whoever constructs a thing stops it.
 - Build with `MACHA_WARNINGS_AS_ERRORS=ON` before submitting changes.
 - Format with clang-format 19 and `.clang-format`; `tools/check-format.sh` checks the tree.
 - Every source file starts with an SPDX licence line; `tools/check-spdx.sh` checks it.
@@ -96,7 +106,7 @@ Changes to cluster, metadata, storage, crypto, transport or MachaDFS semantics n
 
 ## Dependencies
 
-The dependency-light core/test set (`macha_core`, `macha-tests`) is C++20, OpenSSL, libcurl, zlib, Dannan 0.12.4 (the cluster transport, with its Boost Asio headers) and Dagda 0.5.0 (the store, built on Dannan). Building the server and runtime-adapter tests additionally requires yaml-cpp and the FFmpeg 6 or later libavformat, libavcodec, libavutil, libswscale and libswresample development libraries. FUSE3/macFUSE builds the mount plugin. libtorrent-rasterbar >= 2.0 builds the optional BitTorrent acquisition plugin and `macha-tests-torrent`; generic filesystem ingest remains available without it. UPnP port mapping is Dannan's. The FFmpeg command-line tools are not invoked by Macha. Boost beyond Dannan's Asio headers is not otherwise required by Macha.
+The core and test set (`macha_core`, `macha-tests`) needs a C++20 compiler, OpenSSL, libcurl, zlib, ICU (i18n and uc, for catalogue collation), libxml2 (for the live HTTP plugin), the Boost Asio headers, Dannan 0.13.1 (the cluster transport; a later 0.13 patch is accepted) and Dagda 0.6.1 (the store, built on Dannan; exactly this release). The server and the runtime-adapter tests also need yaml-cpp and the FFmpeg 6 or later libavformat, libavcodec, libavutil, libswscale and libswresample development libraries; configure fails without them unless `-DMACHA_BUILD_SERVER=OFF`. FUSE3 or macFUSE builds the mount plugin. libtorrent-rasterbar 2.0 or later builds the optional BitTorrent acquisition plugin and `macha-tests-torrent`; filesystem ingest works without it. `MACHA_ENABLE_BOOKS` (on by default) builds EPUB and MOBI reading, Open Library lookups and MOBI to EPUB conversion, with their tests and fuzz targets. UPnP port mapping is Dannan's. Macha never runs the FFmpeg command-line tools.
 
 ## Security
 

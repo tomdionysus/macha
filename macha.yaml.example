@@ -180,9 +180,9 @@ fuse:
   hint_lifetime_ms: 5000
   write_through_cache: true
 
-  # Remove a stale Macha mount at mount_path before starting. Any other
-  # filesystem there is refused.
-  unmount_if_mounted: true
+  # true: remove a stale Macha mount at mount_path before starting; any other
+  # filesystem there is refused. false (default): any mount there is refused.
+  unmount_if_mounted: false
   # Make the mount point directory immutable (chattr +i) so nothing can write
   # into it while the mount is down. Stray entries are logged and reported as
   # filesystem.mountpoint_stray_entries.
@@ -196,7 +196,7 @@ fuse:
 network:
   # listen is the bind address; advertise is what peers connect to.
   listen: 0.0.0.0
-  advertise: media-node-2.example.net
+  advertise: node-b.example.net
   port: 7437
 
   # Whether peers can connect to this node. false (behind CGNAT, say): it
@@ -235,7 +235,7 @@ network:
     discovery_timeout_ms: 2000
     lease_seconds: 0
 
-  # When UPnP gives no address, learn it from https://checkip.amazonaws.com.
+  # When UPnP gives no address, learn it from https://icanhazip.com/.
   # Port forwarding must already be in place.
   external_ip:
     enabled: false
@@ -318,7 +318,7 @@ hydration:
 # Peers to join through. A node with bootstrap peers waits for one to answer
 # rather than founding a namespace of its own.
 bootstrap:
-  - media-node-1.example.net:7437
+  - node-a.example.net:7437
 
 # Background work: repair, rebalance, scrub and garbage collection.
 maintenance:
@@ -343,7 +343,8 @@ maintenance:
   # scrub_fraction of the bandwidth; its due time survives restarts.
   scrub_fraction: 0.02
   scrub_interval_ms: 2592000000  # 30 days
-  # A pass that finds nothing to do waits this long before scanning again.
+  # How often garbage collection runs, and the longest a failed metadata
+  # convergence run waits before retrying (500..3600000).
   no_progress_backoff_ms: 300000
   # The absence horizon. A node removes an object's bytes only after seeing it
   # unreferenced for this long itself, so a node away for less still finds
@@ -431,14 +432,14 @@ catalogue:
     # TLS-terminating proxy, listen and port are the plain-HTTP bind and this
     # is the https address. Scheme, host and optional port; a path is refused
     # at startup. Default: http://<network.advertise>:<port>.
-    # advertised_endpoint: https://media-node-2.example.net:443
+    # advertised_endpoint: https://node-b.example.net:443
     # token_file: /etc/macha-api.token
     max_request_bytes: 8M
 
     # One reactor thread owns the sockets. workers serve the data lane
     # (catalogue, playback, web assets, file reads); control_workers serve the
-    # control lane (health, status, sessions, users), so a node busy serving
-    # media still answers status.
+    # control lane (status, sessions, users), so a node busy serving media
+    # still answers status. /api/v1/health is answered by the reactor itself.
     workers: 16
     control_workers: 4
     # Open connections. An idle connection costs a descriptor, not a thread.
@@ -580,6 +581,7 @@ books:
 
 # Playback and transcoding, through linked FFmpeg libraries.
 streaming:
+  # Off by default; needs catalogue.api.enabled.
   enabled: true
   # temp_path: /var/lib/macha/tmp/playback  # spill only; fragments are in memory
   # Sessions on this node, all accounts together. Keep it above

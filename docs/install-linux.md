@@ -15,14 +15,14 @@ Macha requires:
 
 - CMake 3.24 or later (Dannan's and Dagda's floor; Macha's own is 3.20) and a
   C++20 compiler
-- OpenSSL, libcurl, zlib and yaml-cpp development files
+- OpenSSL, libcurl, zlib, ICU, libxml2 and yaml-cpp development files
 - FFmpeg 6 or later development libraries (`libavformat` and `libavcodec`
   60, `libavutil` 58, `libswscale` 7 and `libswresample` 4, or later)
 - pkg-config and POSIX threads
-- Boost 1.83 or later (Asio) development headers
-- [Dannan](https://github.com/tomdionysus/dannan) 0.12.4, the cluster transport,
-  and [Dagda](https://github.com/tomdionysus/dagda) 0.5.0, the store, built and
-  installed first (below)
+- the Boost (Asio) development headers Dannan was built against
+- [Dannan](https://github.com/tomdionysus/dannan) 0.13.1 (or a later 0.13.x
+  patch), the cluster transport, and [Dagda](https://github.com/tomdionysus/dagda)
+  0.6.1, the store, built and installed first (below)
 
 FUSE 3 is required for the mounted filesystem. libtorrent-rasterbar 2.0 or
 later is optional at build time, but is needed for BitTorrent acquisition.
@@ -78,7 +78,7 @@ Ubuntu 22.04's standard FFmpeg 4.4 packages do not meet Macha's requirement.
 
 ```bash
 sudo dnf install gcc-c++ cmake pkgconf-pkg-config \
-  openssl-devel libcurl-devel yaml-cpp-devel zlib-devel \
+  openssl-devel libcurl-devel yaml-cpp-devel libicu-devel libxml2-devel zlib-devel \
   fuse3 fuse3-devel ffmpeg-free-devel \
   boost-devel rb_libtorrent-devel
 ```
@@ -92,7 +92,7 @@ Arch packages include their development files:
 
 ```bash
 sudo pacman -Syu --needed base-devel cmake pkgconf \
-  openssl curl zlib yaml-cpp fuse3 ffmpeg \
+  openssl curl zlib icu libxml2 yaml-cpp fuse3 ffmpeg \
   boost libtorrent-rasterbar
 ```
 
@@ -107,17 +107,17 @@ pkg-config --exists 'libavformat >= 60' 'libavcodec >= 60' 'libavutil >= 58' \
 
 ## Build Dannan and Dagda
 
-Macha builds against Dannan 0.12.4 and Dagda 0.5.0, each from its tag, Dannan
+Macha builds against Dannan 0.13.1 and Dagda 0.6.1, each from its tag, Dannan
 first:
 
 ```bash
-git clone --branch 0.12.4 https://github.com/tomdionysus/dannan.git
+git clone --branch 0.13.1 https://github.com/tomdionysus/dannan.git
 cmake -S dannan -B dannan/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dannan/build --parallel
 sudo cmake --install dannan/build --prefix /usr/local
 sudo ldconfig
 
-git clone --branch 0.5.0 https://github.com/tomdionysus/dagda.git
+git clone --branch 0.6.1 https://github.com/tomdionysus/dagda.git
 cmake -S dagda -B dagda/build -DCMAKE_BUILD_TYPE=Release
 cmake --build dagda/build --parallel
 sudo cmake --install dagda/build --prefix /usr/local
@@ -148,11 +148,13 @@ ctest --test-dir build --output-on-failure
 
 `ctest` runs `macha-tests`, plus `macha-tests-runtime` and
 `macha-tests-torrent` when their dependencies were found; `./run-tests.sh
-build` runs the same executables directly.
+build` runs the same executables directly. Without `-DCMAKE_BUILD_TYPE` the
+build is `RelWithDebInfo`; `cmake --preset default` configures that into
+`build/`.
 
 Review the configure output. A full build reports `FUSE mount plugin
-enabled`, `UPnP port mapping enabled`, `BitTorrent acquisition plugin
-enabled` and `Book support enabled`.
+enabled`, `BitTorrent acquisition plugin enabled (...)` and `Book support
+enabled`.
 
 ## Install and configure
 
@@ -173,8 +175,8 @@ With the `/usr` prefix, this installs:
 - `/usr/lib/macha/plugins/libmacha-torrent.so` (when libtorrent was found)
 - `/usr/lib/macha/live/macha-live-http` and `macha-live-runner` (the live plugin for HTTP sources, and what starts it)
 - `/usr/lib/systemd/system/macha.service`
-- `/usr/lib/systemd/system/macha-live-http.socket` and `macha-live-http@.service` (that plugin's sandbox; leave the
-  socket disabled, since the node does not use it yet)
+- `/usr/lib/systemd/system/macha-live-http.socket` and `macha-live-http@.service` (that plugin's sandbox,
+  started per connection on `/run/macha-live/http.sock`)
 - `/usr/lib/sysusers.d/macha.conf` (the `macha` service user)
 - `/etc/macha/macha.yaml.example`
 - `/etc/macha/config.yaml` (copied from the example only if absent)
@@ -287,6 +289,13 @@ sudo systemctl enable --now macha.service
 systemctl status macha.service
 ```
 
+A node with `live.sources` configured reaches the live plugin through its
+socket; enable that too ([Live channels](configuration.md#live-channels)):
+
+```bash
+sudo systemctl enable --now macha-live-http.socket
+```
+
 Follow startup and runtime logs with:
 
 ```bash
@@ -299,6 +308,10 @@ Check that the node is serving (the sample configuration binds the API to
 ```bash
 curl http://127.0.0.1:7438/api/v1/health
 ```
+
+It needs no sign-in and answers `{"service":"macha","status":"ok","version":...}`
+with 200 once the node is ready, and 503 with `status` `starting`,
+`failed` or `busy` otherwise.
 
 If `systemctl` cannot find the unit, confirm that the configured installation
 prefix was `/usr`, then inspect the path printed by `cmake --install`. The
@@ -328,12 +341,12 @@ node's next start; a store in an earlier layout is refused until
 ## Uninstall
 
 ```bash
-sudo systemctl disable --now macha.service
+sudo systemctl disable --now macha.service macha-live-http.socket
 sudo cmake --build build --target uninstall
 sudo systemctl daemon-reload
 ```
 
-Uninstall removes the installed programs, libraries, plugins, systemd unit,
+Uninstall removes the installed programs, libraries, plugins, systemd units,
 `macha.yaml.example` and documentation, but deliberately preserves
 `config.yaml`, keys, state,
 cache, spool, mounts and media data.

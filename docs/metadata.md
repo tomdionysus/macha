@@ -4,7 +4,9 @@
 
 Every Macha node is a metadata replica, and every replica has the same standing.
 
-A namespace commit is made on the committing node alone: it is accepted, and the write returns, once that node durably holds the commit, its acceptance certificate and its claims on the objects it refers to. No peer is asked first. The commit is then offered to every node present, in order, by a replicator the caller does not wait for; a node that is away, slow or stalled receives it from repair. A read on the committing node sees the commit at once. A read on another node sees it when it arrives there. A catalogue write is made the same way: its shards and manifest are stored on the committing node and sent to the others afterwards. `dht.metadata_write_copies` is the number of copies of a merge commit sought before it is accepted; it is not a condition of acceptance and not a majority derived from cluster membership.
+A namespace commit is made on the committing node alone: it is accepted, and the write returns, once that node durably holds the commit, its acceptance certificate and its claims on the objects it refers to. No peer is asked first. The commit is then offered to every node present, in order, by a replicator the caller does not wait for; a node that is away, slow or stalled receives it from repair. A read on the committing node sees the commit at once. A read on another node sees it when it arrives there. A catalogue write is made the same way: its shards and manifest are stored on the committing node and sent to the others afterwards. `dht.metadata_write_copies` (2) is the number of copies a merge, a reconfiguration or the genesis commit seeks on the nearest nodes before it is accepted; it is not a condition of acceptance and not a majority derived from cluster membership. Metadata copies are independent of DATA `dht.replicas` and `dht.write_copies`.
+
+Until a second node holds it, a commit exists on one node: the loss of that node's state disk in that interval loses it. In `GET /api/v1/status/diagnostics`, `diagnostics.metadata.head_holders` is how many of the nodes present held the current head at the last repair pass, and `head_holders_present` how many nodes were present at it.
 
 For example, with twelve known nodes and:
 
@@ -19,13 +21,34 @@ any node may continue publishing metadata while the other eleven are unavailable
 
 A live metadata write is two steps over immutable objects on the committing node: store the commit, then record its acceptance. The replicas present receive both afterwards.
 
-A `MetadataCommit` is an immutable DAG node: it contains a complete state or deterministic delta, its primary parent, and any additional merge parents. A replica may durably store a valid commit regardless of which accepted head it currently exposes. Storing a commit therefore never means "replace your current head".
+A `MetadataCommit` is an immutable DAG node: it contains a complete state or deterministic delta (ordinary linear commits may use compact deltas in the history store; full records remain valid recovery material), its primary parent, and any additional merge parents. A replica may durably store a valid commit regardless of which accepted head it currently exposes. Storing a commit therefore never means "replace your current head".
 
 A commit becomes accepted once the writer has durably stored that exact immutable commit itself and persisted an acceptance certificate naming itself. The replicator then sends each node present the history it lacks and the certificate, so a peer never holds an accepted commit its author lacks. A merge commit, which is made in the background, is offered to the nearest nodes present until `metadata_write_copies` hold it before it is accepted, and its certificate names those nodes. The certificate records where the commit was held when it was accepted; acceptance does **not** disappear merely because one of those nodes later goes offline.
 
 Each replica persists a set of maximal accepted heads. Normally the set contains one commit. A partition may leave several accepted heads. Learning another accepted head adds it to the set rather than replacing an unrelated branch. Once a reconciliation commit descends from those heads, the ancestors cease to be maximal and the head set collapses naturally.
 
-Macha currently assumes authenticated, non-Byzantine cluster peers. Acceptance certificates are durable cluster evidence, not public-key Byzantine quorum certificates.
+Macha assumes authenticated, non-Byzantine cluster peers. Acceptance certificates are durable cluster evidence, not public-key Byzantine quorum certificates.
+
+## Retention claims
+
+Before a metadata commit is accepted, a reconciliation's merge commit included, every DATA object named by the entries it changes is given a durable retention claim: on the committing node for the objects it holds, and on a node present for an object it introduces but does not hold, or the commit is refused; the other holders receive their claims after acceptance. Every CONTROL object it introduces (catalogue shards, namespace tree nodes) is given a claim that must be recorded on the committing node. A merge also claims the extents and catalogue roots of the conflict alternatives it records. Its claims carry a fresh sequence of the reconciling node that the merge's clock does not include, so every reconciler still mints the same commit; they become releasable once a head carrying that node's next mutation no longer references the object.
+
+One refusal remains. A commit that brings new bytes into the namespace is refused if no node present holds those bytes (`DATA object is held by no node present before metadata publication`); the writer still has them and puts them again. Bytes the parent head already named are not checked, so a rename, a chmod or an append to a file whose older extents live on an absent node commits.
+
+The claims are Dagda's, made through its claims interface by `NodeServices::retain_metadata_publication` (`src/service/node_services.cpp`). `replicas` can be larger than the copies a write returned on; the missing copies are repair debt that Dagda's repair, driven by maintenance, converges, and it restores a claimed copy that is missing or corrupt.
+
+## Catalogue control durability
+
+Catalogue manifest and shard objects are CONTROL, as are the nodes of a tree-backed namespace: a new namespace root may be referenced only once the committing node durably holds every tree node it introduces, exactly as a manifest may not name a shard the node does not hold. Before namespace metadata can point at a new catalogue manifest:
+
+1. newly referenced artwork DATA must be readable through the normal DATA store;
+2. changed catalogue shards must be durable on the committing node; the other nodes are sent them after the commit;
+3. the successor manifest must be durable on the committing node, sent to the other nodes likewise;
+4. namespace metadata acceptance publishes the new manifest root.
+
+After publication, maintenance converges the current manifest and shards to all active metadata replicas. A joining or returning node with missing control objects fetches them from another replica. This convergence does not make artwork universal.
+
+Transient metadata or control unavailability (a node with no usable namespace yet) causes catalogue scanner work to defer. It does not consume the hint's provider or content failure attempts.
 
 ## Consequence: history may branch
 
@@ -86,10 +109,10 @@ The commit-store/acceptance model is implemented directly:
 - divergent maximal heads are folded deterministically through two-parent reconciliation commits; this permits an arbitrary number of heads to converge without choosing one branch as authoritative;
 - non-conflicting namespace changes merge automatically; concurrent namespace or catalogue-root changes become durable first-class conflicts while the later value remains visible;
 - same-generation sibling discovery invalidates metadata caches through an observation epoch rather than relying solely on numeric generation advancement;
-- virgin founders construct the same deterministic generation-2 root and publish it through the ordinary immutable-commit path, so any founder may publish it;
+- virgin founders construct the same deterministic generation-2 root; the founder with the lowest node id among those present publishes it through the ordinary commit path, and the others wait for its metadata notice;
 - non-destructive DATA repair can continue from an accepted local branch while reconciliation is pending;
-- accepted metadata references install durable causal retention claims: before acceptance on the committing node (and, for an object it does not hold, on a node present), and on the other holders after it; retention claims themselves drive bounded repair if a claimed copy is missing or corrupt;
-- GC remains active during partitions, but a node deletes and releases nothing unless it has exactly one accepted head and can read it (see [Garbage collection](operations.md#garbage-collection)). Each node releases only locally-held claims for objects absent from its sole accepted head, and only claim dots dominated by that head's causal mutation clock. An unseen/concurrent branch which touched the object carries a newer/incomparable claim dot and therefore remains protected without any global branch survey. An object's bytes go only once this node has itself seen it unreferenced and unclaimed for `maintenance.garbage_grace_ms`.
+- accepted metadata references install Dagda retention claims (see [Retention claims](#retention-claims));
+- GC remains active during partitions, but a node deletes and releases nothing unless it has exactly one accepted head and can read it (see [Garbage collection](storage.md#garbage-collection)). Each node releases only locally-held claims for objects absent from its sole accepted head, and only claim dots dominated by that head's causal mutation clock. An unseen/concurrent branch which touched the object carries a newer/incomparable claim dot and therefore remains protected without any global branch survey. An object's bytes go only once this node has itself seen it unreferenced and unclaimed for `maintenance.garbage_grace_ms`.
 
 Validated historical materializations are shared and bounded. An uncached
 delta chain is reconstructed once outside the replica-state critical section,
@@ -97,11 +120,15 @@ then installed through a short validated cache step; concurrent readers share
 that computation. Current, committed, and accepted heads are protected from
 eviction, but cache presence is never acceptance authority.
 
-History import, immutable commit storage, and acceptance execute on a dedicated
-bounded RPC executor. History transfer is dependency-first and windowed rather
-than stop-and-wait. This keeps ping, membership, ordinary control work, and
-foreground object service independent of reconstruction, encoding, filesystem
-I/O, and metadata durability latency.
+Metadata messages are Macha's registrations on Dannan's control lane.
+`put_metadata_commit`, `accept_metadata_commit` and
+`put_metadata_history_entry` are ordered, so a peer applies them in the order
+sent; `metadata_notice` is read on the session as it arrives, ahead of every
+queue, and its handler never waits (`build_registrations`,
+`src/cluster/dannan_bridge.cpp`). The replicator sends each peer present the
+commits it lacks in order, then the newest accepted head to every active node.
+A metadata call names a five-minute deadline (`call_deadline::metadata`).
+History transfer is dependency-first and windowed rather than stop-and-wait.
 
 Two concurrent catalogue roots are merged item by item against the root their common ancestor held, while this node's history still holds that ancestor; genuine collisions are retained as first-class conflicts.
 
@@ -133,7 +160,9 @@ rounding error. Three rules keep it that way:
   one explicitly through `GET/POST /api/v1/manage/metadata/conflicts` (see
   the management guide). A decision is itself a change of the subject, so a
   head that has not seen it does not bring the conflict back. The standing
-  count is in `diagnostics.metadata.conflicts`.
+  count is in `diagnostics.metadata.conflicts`, and the counts decided by
+  resolution and by supersession in `.conflicts_resolved` and
+  `.conflicts_superseded`.
 - **Merge deltas carry only what changed.** DLT7 gives `merge_parents` and
   `conflicts` independent presence flags, so a conflict-free reconciliation
   is a few hundred bytes of history on each replica.
@@ -141,6 +170,8 @@ rounding error. Three rules keep it that way:
 `macha-metadata-dump <key> history.log heads.meta --stats` prints the
 composition of each accepted head's record and, given `--objects <path>`, the
 tree's shape.
+
+Metadata mutation must not scale by retaining several complete namespace representations. `MetadataRecord` payloads share immutable backing, record hashes are streamed, compact deltas are applied in place, and ordinary mutation paths avoid building full duplicate garbage indexes. This is a tested invariant; see [Validation](../VALIDATION.md).
 
 ## The namespace tree
 

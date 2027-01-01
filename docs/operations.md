@@ -33,7 +33,7 @@ Media is readable where a node present holds its extents; the availability surve
 
 If the absent nodes wrote too, there are two accepted heads when they return, and they are merged. The merge reads the two heads only, so it does not matter how long the nodes were apart or what history either still holds. A second head whose namespace cannot be fetched from any node present is set aside until the membership changes: reads serve the node's own head and writes extend it. `diagnostics.metadata.heads_set_aside` counts them, and each is logged once as `metadata head set aside until membership changes`. It is never dropped by age: `heads_set_aside_since_ms` says when the oldest was first set aside, and it goes only when its content arrives and it merges. Bring back a node that holds it.
 
-A node not heard of for `maintenance.garbage_grace_ms` (never sooner than twice `network.dead_after_ms`) is dropped from each node's known-node roster and logged as `membership: forgot N node(s) not heard of for the absence horizon`. Gossip that old does not teach it back; if it returns, its own connection does, and its namespace is merged like any other. An identity reset (see [Management](management.md)) removes a node sooner.
+A node not heard of for `maintenance.garbage_grace_ms` (never sooner than twice `network.dead_after_ms`) is dropped from each node's known-node roster by Dannan, which logs `membership: forgot N node(s) not heard of for the absence horizon`. Gossip that old does not teach it back; if it returns, its own connection does, and its namespace is merged like any other. An identity reset (see [Management](management.md)) removes a node sooner.
 
 `metadata_unavailable` remains for a node with no usable namespace yet, for example one still waiting for its bootstrap peer. Catalogue scanner work meeting it is deferred rather than counted as a semantic provider failure, and an ingest job goes to `blocked` with `error_code` `metadata_unavailable` and is retried every `ingest.blocked_retry_ms` rather than failing.
 
@@ -266,7 +266,7 @@ operation of its size should cost (`dht.io_pressure_*`; see
 [configuration](configuration.md)). Under pressure speculative work stands
 aside and loader work is held to `io_pressure_min_background` leases only
 while a viewer is present; a viewer is never gated. Each transition is logged
-once at `INFO`:
+once at `INFO` by the store ([Dagda](https://github.com/tomdionysus/dagda)):
 
 ```
 DATA device pressure onset slowdown_percent=… last_percent=… last_us=… last_bytes=…
@@ -478,7 +478,7 @@ set it came in.
 
 `nodes[].version` is the Macha release a node runs. `nodes[].dannan_version` and
 `nodes[].dagda_version` are the Dannan and Dagda libraries it runs, each in
-full (`0.12.4`) as the loaded library reports itself. They come from the node's
+full (`0.13.1`) as the loaded library reports itself. They come from the node's
 telemetry alone: `null` when the node has sent none or does not report them.
 
 `nodes[].control_storage` is that node's control store (metadata objects,
@@ -565,15 +565,16 @@ needed unless no peer can materialize the record either, in which case the
 `WARN`/`DEBUG metadata head repair:` lines say so on every maintenance cycle.
 
 `macha-metadata-dump KEY_FILE HISTORY_LOG [HEADS_META] [--all] [--stats]
-[--tree] [--objects PATH]` is a read-only forensic decoder for a stopped
+[--tree] [--entries-check] [--merge-deltas] [--objects PATH]` is a read-only forensic decoder for a stopped
 node's or a quarantined (`*.corrupt.<timestamp>`) metadata directory. It never
 constructs a replica, so it cannot trigger recovery. It decodes every history
 frame, reports anomalies, and for each accepted head walks the delta chain with
 the production succession rule and states where materialization would fail.
-`--stats` prints what each reconstructible head is made of. A head carries only
-its root; `--objects` names the control object store so the tree
-can be walked, the delta chain actually replayed (naming the first frame that
-diverges), and a stat timed against it.
+`--stats` prints what each reconstructible head is made of; `--tree` and
+`--entries-check` imply it. A head carries only its root; `--objects` names the
+control object store so the tree can be walked, the delta chain actually
+replayed (naming the first frame that diverges), and a stat timed against it.
+`--merge-deltas` needs `--objects`.
 
 ## Restoring a node's state from a copy
 

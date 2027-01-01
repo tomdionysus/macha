@@ -6,6 +6,10 @@ Every key in the file must be one Macha reads. A node refuses to start on a file
 
 `storage` is a mapping of storage classes.
 
+The file is named with `--config FILE`. A few keys can also be given on the command line, where they override the file: `--bootstrap` (repeatable), `--listen`, `--advertise`, `--port`, `--failure-domain`, `--connect-timeout`, `--max-frame-size`, `--control-stall-notice`, `--data-stall-notice`, `--metadata-cache`, `--replicas`, `--metadata-write-copies`, `--write-copies`, `--write-stall`, `--extent-size`, `--read-ahead`, `--mount`, `--state-path`, `--cache-path`, `--cache-blocks`, `--plugin-path`, `--log-level` and `--ffmpeg-log-level`. `macha --help` lists them.
+
+`plugin_path` is the directory subsystem plugins are loaded from. It defaults to the directory the package installs them to (`lib/macha/plugins` under the install prefix).
+
 ## Required identity and paths
 
 ```yaml
@@ -15,9 +19,9 @@ fuse:
   mount_path: /srv/media
 ```
 
-`state_path` contains node identity, namespace metadata state, maintenance state and-unless overridden-the metadata control-object store. `key_file` must contain the same secret material on every node in a cluster. `fuse.mount_path` is optional; omit it to run without a FUSE mount.
+`state_path` contains node identity, namespace metadata state, maintenance state and, unless `metadata_store.path` overrides it, the metadata control-object store (`<state_path>/metadata-objects`). `key_file` must contain the same secret material on every node in a cluster. `fuse.mount_path` is optional; omit it to run without a FUSE mount.
 
-`state_path` is the node's one state directory: Macha's, Dannan's and the store's. A `state_path` holding a store with no layout marker is refused, and one in Macha's earlier layout v18 is refused naming `dagda-migrate` (see [Storage](storage.md#fresh-storage-boundary)); start from an empty directory, in which only key custody is made before the first start.
+`state_path` is the node's one state directory: Macha's, Dannan's and the store's. A `state_path` holding a store with no layout marker is refused, and one in Macha's layout v18 is refused naming `dagda-migrate` (see [Storage](storage.md#fresh-storage-boundary)); start from an empty directory, in which only key custody is made before the first start.
 
 ```yaml
 service_startup_no_progress_ms: 120000
@@ -242,17 +246,17 @@ dht:
   data_credit_no_progress_deadline_ms: 120000
 ```
 
-- `replicas`: desired converged authoritative DATA copies (default 3). Changing it requires a restart.
+- `replicas`: desired converged authoritative DATA copies (default 3, at most 31). Changing it requires a restart.
 - `write_copies`: durable DATA copies sought before a write returns (default 1); must be `<= replicas`. With that many nodes present and answering, the write is on that many when it returns; with fewer, or once no further node can take a copy promptly, it returns on the copies it has and repair delivers the rest.
 - `metadata_write_copies`: copies of a merge commit sought before it is accepted (default 2), on the same terms. A namespace or catalogue write seeks none before it returns: it is made on the committing node and sent to every node present afterwards. Every node is metadata-capable and any node accepts a write on its own: nothing is refused for lack of peers, and a single node keeps reading and writing. It is not a convergence target; every commit is delivered to every node. Changing it requires a restart.
 - `write_stall_ms`: how long a stalled preferred DATA placement may block before deterministic fallback is attempted. A peer that stalls past it is not waited for once one copy has landed.
 - `extent_size`: maximum ordinary file extent size, `1M`..`64M`, default `16M` (the examples here use `4M`). It is fixed once a namespace exists; live reload refuses a change. It is unrelated to small-object pack allocation.
 - `data_inflight_bytes`: node-wide byte budget for blocking DATA object reads, writes, and transfers.
 - `data_viewer_reserve_bytes`: non-borrowable headroom inside that budget for viewer work (playback and its read-ahead, and DATA work a person's API request does). Loader and speculative work remain work-conserving within the rest of the budget, but cannot consume this reserve. It must be smaller than `data_inflight_bytes`, and the difference must fit at least one `extent_size` object.
-- `metadata_materialization_cache_bytes`: bounded process-memory budget for decoded metadata snapshots and their immutable records. Historical payloads remain in `history.log` and are read on demand. The default is `128M`.
+- `metadata_materialization_cache_bytes`: bounded process-memory budget for decoded metadata snapshots and their immutable records. Historical payloads remain in `history.log` and are read on demand. `8M`..`4G`, default `128M`.
 - `retention_check_batch_size`: extent IDs per `have_objects` presence-check RPC issued while planning a DATA retention claim (e.g. accepting a metadata publication). Must fit within `network.max_frame_size` (32 bytes/id plus a small header).
 - `retention_check_concurrency`: maximum `have_objects` batches in flight at once, across all peers combined, from a single retention claim. Bounds fan-out against any one peer for an arbitrarily large publication.
-- `data_credit_no_progress_deadline_ms`: how long a DATA credit wait may see no lease released anywhere in the arbiter before it fails instead of waiting for ever. Under real load releases happen constantly, so this fires only when the arbiter is wedged. `0` restores the unbounded wait.
+- `data_credit_no_progress_deadline_ms`: how long a DATA credit wait may see no lease released anywhere in the arbiter before it fails instead of waiting for ever. Under real load releases happen constantly, so this fires only when the arbiter is wedged. `0` waits without a bound.
 - `read_ahead`: extents of read-ahead, at most 64 (default 3).
 - `metadata_cache_ms`: at most 5000 (default 250).
 
@@ -291,7 +295,7 @@ cannot both be zero, and `io_pressure_min_background` must be at least 1.
 ```yaml
 network:
   listen: 0.0.0.0
-  advertise: media-node-2.example.net
+  advertise: node-b.example.net
   port: 7437
   inbound_capable: auto    # true | false | auto
   failure_domain: site-a
@@ -339,10 +343,7 @@ keepalive probing at 60 s, which keeps NAT mappings warm for any NAT'd node.
 peers, and therefore how stale another node's view of it can be in
 `/api/v1/status` (`nodes[].live_age_ms` reports the actual age). Lowering it
 makes peer figures track a busy cluster more closely at proportionally more
-control-lane traffic; a set is roughly 200 bytes per node it carries, capped
-at 64 nodes. A readiness transition or a peer observation publishes sooner
-than the configured cadence, but never more than once per second, so a
-reconnecting peer cannot turn this into a send loop.
+control-lane traffic. A set carries at most 64 nodes.
 
 `control_no_progress_deadline_ms` bounds how long a synchronous control-lane
 call may sit with no bytes moving in either direction before it is cancelled
@@ -361,7 +362,7 @@ a request outstanding that long logs a `DEBUG` line and is never cancelled.
 `upnp` asks the gateway for a mapping of `network.port` (or `external_port`
 when non-zero; `lease_seconds: 0` requests a permanent mapping) and advertises
 the external address it gets. `external_ip` is the fallback when UPnP cannot
-supply one: it asks `https://checkip.amazonaws.com` and assumes any port
+supply one: it asks `https://icanhazip.com/` and assumes any port
 forwarding is already in place. `connectivity_check` probes the effective
 advertised endpoint from this node after startup; a failure can mean the port
 is closed or that the gateway lacks NAT hairpin. All three timeouts must be
@@ -371,7 +372,7 @@ Bootstrap entries are discovery seeds:
 
 ```yaml
 bootstrap:
-  - media-node-1.example.net:7437
+  - node-a.example.net:7437
 ```
 
 A configured joining node does not invent a separate namespace merely because its bootstrap peer is temporarily unreachable.
@@ -392,21 +393,49 @@ fuse:
   loader_weight: 5
   max_spool_bytes: 16G
   spool_reserve_free: 2G
-  unmount_if_mounted: true
+  unmount_if_mounted: false
   fail_closed_mountpoint: true
   watchdog_interval_ms: 1000
   initial_namespace_timeout_ms: 600000
 ```
 
-`allow_other`, `entry_timeout_ms`, `attr_timeout_ms` and `negative_timeout_ms` are also accepted under `filesystem`; the same keys under `fuse` take precedence.
+`spool_path` defaults to `<state_path>/fuse-spool` and `operation_journal_path` to `<spool_path>/operations.log`.
+
+`allow_other`, `entry_timeout_ms`, `attr_timeout_ms` and `negative_timeout_ms` are also accepted under `filesystem`; the same keys under `fuse` take precedence. `filesystem` also takes `root_uid` (0), `root_gid` (0) and `root_mode` (`"0755"`), the owner and mode of the namespace root, applied only when a new metadata group forms.
+
+The remaining `fuse` keys, with their defaults and bounds:
+
+| Key | Default | Bound |
+|---|---|---|
+| `entry_timeout_ms`, `attr_timeout_ms` | 1000 | at most 5000 |
+| `negative_timeout_ms` | 500 | at most 5000 |
+| `absolute_request_timeout_ms` | 15000 | 1..30000 |
+| `timeouts.lookup_ms`, `namespace_ms`, `read_ms`, `write_ms`, `sync_ms`, `lifecycle_ms` | 1000, 3000, 10000, 5000, 5000, 2000 | each above 0 and at most `absolute_request_timeout_ms` |
+| `request_workers` | 24 | 6..256 |
+| `max_pending_requests` | 4096 | 1..65536 |
+| `max_pending_operations` | 4096 | 1..65536 |
+| `max_pending_write_bytes` | 32M | 1..4G |
+| `commit_workers` | 8 | 1..64 |
+| `publication_quiet_ms` | 5000 | 0..30000 |
+| `max_operation_metadata_bytes` | 64M | 512..4G |
+| `namespace_batch_operations` | 256 | 1..`max_pending_operations` |
+| `namespace_batch_bytes` | 256K | 1..64M |
+| `max_orphan_bytes` | 1G | |
+| `max_operation_journal_bytes` | 256M | at least 4096 |
+| `hydration_priority` | 2000 | |
+| `read_ahead_extents` | 2 | at most 64 |
+| `hint_lifetime_ms` | 5000 | |
+| `write_through_cache` | true | |
+| `watchdog_interval_ms` | 1000 | at least 50 |
+| `initial_namespace_timeout_ms` | 600000 | |
 
 `unmount_if_mounted` (default false) controls startup recovery from an unclean daemon exit. When true, Macha inspects the mount table before starting cluster/storage services and removes a mount only if it is identified as Macha/FUSE. An unrelated filesystem at the configured mount path is a hard startup error.
 
 When false, any existing Macha mount is a hard startup error.
 
 `fail_closed_mountpoint` guards the host directory the mount covers during the
-20-40 s between services starting and the mount coming up. On Linux Macha sets
-`chattr +i` on that directory, so nothing - root included - can write into it
+20 to 40 s between services starting and the mount coming up. On Linux Macha sets
+`chattr +i` on that directory, so nothing, root included, can write into it
 while no mount is present; otherwise anything writing to the mount path in that
 window fills the host's own disk with files the mount then hides.
 
@@ -435,8 +464,8 @@ Data publication is fairly time-sliced by bytes. A generation retains its
 provisional writer and exact spool cursor after each
 `publication_quantum_bytes` (32 MiB by default), returns to the loader queue,
 and becomes visible only after its final metadata commit. The quantum must be
-an extent-size multiple. `publication_inflight_bytes` (256 MiB by default) is
-also a quantum multiple and bounds aggregate concurrently admitted publication
+a multiple of 256 KiB and of the extent size, from one extent to 1 GiB. `publication_inflight_bytes` (256 MiB by default) is
+a quantum multiple, up to 16 GiB, and bounds aggregate concurrently admitted publication
 work. `publication_pipeline_bytes` bounds provisional extent puts concurrently
 started for one file. When omitted it is two extents, capped at one quantum
 (8 MiB with the documented 4 MiB extent configuration). An explicit value must
@@ -450,19 +479,19 @@ retained-memory admission. It is a no-progress budget rather than a time limit
 on publishing: any worker in the pipeline completing a quantum re-arms it, so a
 slow node is never failed for being slow, while a pipeline where nothing at all
 advances fails with `EAGAIN` and enters the ordinary publication retry/park
-path instead of waiting forever. `0` disables the bound and waits indefinitely.
+path instead of waiting forever. `0` waits without a bound.
 
 `publication_max_open_writers` bounds how many files may hold a provisional
 writer at once. A writer is retained across clean yields and retryable failures
 so a resumed publication never replays spool bytes, and it keeps its
-retained-memory extent leases -- one filling buffer plus the pipeline -- for as
+retained-memory extent leases (one filling buffer plus the pipeline) for as
 long as it is retained. Publication scheduling is otherwise breadth-first, so
 without this bound the number of writers holding partial state is simply the
 width of the backlog. A wide enough backlog exhausts the whole loader budget in
 leases, after which every writer needs one more extent and none can release
 one. No byte budget fixes that, because any budget fills the same way. When
 omitted the bound is derived so that the open set's worst case fits
-`runtime.loader_memory_reserve_bytes` -- `loader_memory_reserve_bytes /
+`runtime.loader_memory_reserve_bytes`: `loader_memory_reserve_bytes /
 (extent_size + publication_pipeline_bytes)`, never fewer than `commit_workers`.
 The bound is soft: the scheduler tests the count before selecting an inode and
 the worker opens the writer afterwards, so concurrent workers can overshoot it
@@ -539,7 +568,7 @@ storage backend comes or goes. An operator can also resolve it with
 `POST .../parked-publications/<inode>/retry` (fresh budget)
 or `POST .../parked-publications/<inode>/abandon` (drops the unpublished
 generation, exactly as a corrupt spool record would be dropped). Parking is
-never applied to definitive failures - those are handled at once - nor to the
+never applied to definitive failures (those are handled at once), nor to the
 namespace queue, which is ordered and therefore cannot skip an entry: on
 budget exhaustion it reports the blocking operation as `EAGAIN` in
 `namespace_blocked_op` and keeps retrying at the ceiling backoff.
@@ -644,7 +673,7 @@ transcode capacity after a client disappears on an unreliable network without
 shortening the logical session lifetime.
 
 `session_unused_idle_ms` (120 s) applies only to a session that has **never**
-served a stream object - no playlist, fragment, subtitle or Direct Play body.
+served a stream object: no playlist, fragment, subtitle or Direct Play body.
 The condition is "never used", not "not used recently": one stream request of
 any kind earns the full `session_idle_ms` permanently, so a paused or seeking
 player is never evicted by this clock. Both clocks run from the session's last
@@ -660,7 +689,7 @@ The effective value is the lesser of this and `session_idle_ms`.
 `GET /api/v1/playback/status` reports it alongside
 `unused_sessions_reclaimed`.
 
-`video_encoder_threads` sets the x264 frame-thread count per video transcode; `0` (the default) uses every hardware thread. The first fragment of a transcode generation is 2 s rather than the configured segment duration, so the request that creates a session is answered after 2 s of encoding instead of a full segment's worth.
+`video_encoder_threads` sets the x264 frame-thread count per video transcode; `0` (the default) uses every hardware thread.
 
 `startup_timeout_ms` and `segment_timeout_ms` are reported to clients on the
 per-node entries of `GET /api/v1/status`, in a `playback` object beside
@@ -724,6 +753,7 @@ maintenance:
 
 `cpu_target` is the share of one core that other work may use before background work slows: above it, repair, rebalance and scrub earn byte credit at `cpu_target` over that load. The maintenance thread's own CPU is not counted, so background work does not slow itself.
 
+`interval_ms` is at least 50, `cpu_target` above 0 and at most 1, and the three fractions 0..1. `no_progress_backoff_ms` (500..3600000) is also the interval between garbage-collection passes. `scrub_interval_ms` is 60000..31536000000.
 
 Maintenance performs DATA repair/rebalance/GC/scrub and catalogue control convergence/GC. Foreground media and mounted MachaDFS activity take priority.
 
@@ -731,13 +761,13 @@ Maintenance performs DATA repair/rebalance/GC/scrub and catalogue control conver
 
 **A new object's second copy is sent at once, but only where there is room.** Each object written to a single node is pushed straight to another placement owner by prompt replication, ahead of repair. It skips an owner whose gossiped storage has less than an extent free, and gives up on an object after five refused sends (30 s doubling to 4 min), leaving it to repair. `diagnostics.prompt_replication` in `GET /api/v1/status/diagnostics` counts `copies`, `failures`, `skipped_no_room` and `dropped`; `queued` is the number of objects still waiting for their second copy.
 
-**Replica repair is paced, never stopped.** While any higher class is busy -- a viewer, mounted reads, or the loader (ingest, torrents, FUSE publication) -- repair runs in bounded turns followed by a proportional cooldown, receiving `repair_weight` time for every `foreground_weight` of theirs (95:5 by default, the same duty-cycle form as `fuse.viewer_weight`/`loader_weight`). When nothing of a higher class is present, here or at a peer, it runs unrestricted at the whole measured link. Its turns end between operations: an extent already in flight completes and is kept. Both weights must be 1..10000; zero is refused, because a repair that stops while the node is busy never restores a copy on a node that is always busy, and a lost copy is lost data (law 4).
+**Replica repair is paced, never stopped.** While any higher class is busy (a viewer, mounted reads, or the loader: ingest, torrents, FUSE publication), repair runs in bounded turns followed by a proportional cooldown, receiving `repair_weight` time for every `foreground_weight` of theirs (95:5 by default, the same duty-cycle form as `fuse.viewer_weight`/`loader_weight`). When nothing of a higher class is present, here or at a peer, it runs unrestricted at the whole measured link. Its turns end between operations: an extent already in flight completes and is kept. Both weights must be 1..10000; zero is refused, because a repair that stops while the node is busy never restores a copy on a node that is always busy, and a lost copy is lost data (law 4).
 
 `busy_bandwidth_fraction` governs rebalance and scrub only. Repair earns credit at `idle_bandwidth_fraction` of the link only while a higher class is present, here or at a peer, and shares time by the weights; with none present it earns at the whole link, bounded by `max_bandwidth`.
 
 **Credit pays for transfers, not for finding them.** A repair step runs whenever its share allows. It works from what the availability survey learns, by difference, of what each peer holds: an object a preferred owner lacks is offered to that owner before it is sent, so each copy moves once, and an object this node should hold and lacks is pulled from a node that has it. A copy found corrupt, by scrub or a read, is removed and then repaired as missing. A step stops at the first transfer its credit or its window cannot yet cover and resumes there when the credit is due. A pass whose lists change under it is followed by another. Repair is Dagda's; see its [documentation](https://github.com/tomdionysus/dagda) for the mechanism.
 
-The credit rate is the node's measured throughput to its peers, or `idle_bandwidth_fraction` of it while a higher class is present. Only transfers of at least half an extent are measured: a smaller one is mostly a round trip and the far end's write, and counting it put the estimate at a few percent of the real link.
+The credit rate is the node's measured throughput to its peers, or `idle_bandwidth_fraction` of it while a higher class is present. Only transfers of at least half an extent are measured: a smaller one is mostly a round trip and the far end's write, and counting it would put the estimate at a few percent of the real link.
 
 **Repair's memory follows the node's budget, not the link.** The bytes repair has in flight are at most an eighth of `runtime.retained_memory_bytes`, never less than one extent, however fast the link is measured to be. Resident, that is the window queued to send plus about one extent being read.
 
@@ -779,6 +809,18 @@ catalogue:
           contact: https://example.invalid/macha
           cover_size: L
 ```
+
+The scanner is off by default. Its other keys, with defaults and bounds:
+`interval_ms` (21600000, at least 10000), `rescan_debounce_ms` (10000,
+1000..600000), `rescan_max_delay_ms` (600000, at least 1000 and at least the
+debounce), `max_provider_requests_per_scan` (32, 1..10000),
+`provider_batch_delay_ms` (30000, 1000..3600000) and `max_artwork_bytes`
+(16M, 64K..128M). An enabled provider needs at least one root, and every root
+is absolute. A `tmdb` block takes `enabled`, `token_file` (required when the
+movies or tv provider is enabled with the scanner on), `language` (default
+`en-GB`) and `image_size` (default `w500`). `musicbrainz` takes `enabled`,
+`contact` and `cover_size` (default 500). `music` also takes a `discogs`
+block, off by default, whose `token_file` is required when it is enabled.
 
 The `books` provider runs when `books.enabled` is set (below) and its own
 block does not say `enabled: false`; it never runs without it. Make the root
@@ -838,7 +880,7 @@ not scan for them or convert them.
 `books.conversion` (default off, needs `books.enabled`) converts a MOBI or
 AZW3 book to EPUB on request with libmobi's `mobitool`, installed separately
 (Debian: `apt install libmobi-tools`). Each conversion runs as a child
-process at low priority, at most `max_concurrent` at once, and is killed at
+process at low priority, at most `max_concurrent` (1..16) at once, and is killed at
 `timeout_ms` (10 s to 2 h; a novel takes well under a second). An encrypted
 book is refused. Converted copies stay on the node under
 `cache_path` until it passes `cache_limit` (at least 64M), when the least
@@ -886,7 +928,7 @@ catalogue:
     compression_max_asset_bytes: 4M
     max_request_bytes: 8M
     artwork_capability_ttl_ms: 2592000000
-    # advertised_endpoint: https://media-node-2.example.net:443
+    # advertised_endpoint: https://node-b.example.net:443
     # token_file: /etc/macha-api.token
 ```
 
@@ -910,9 +952,9 @@ Validated ranges: `workers` 1..256, `control_workers` 1..64,
 `client_stall_timeout_ms` 1000..600000 and at least `client_io_timeout_ms`,
 `max_request_bytes` at least `1K`.
 
-The server is one reactor thread that owns every socket, plus two pools of threads that only compute (see `docs/streaming.md`, "Public HTTP behaviour"). `workers` is the data lane: catalogue, playback, web assets, and every body read that can block on a disk or a replica. `control_workers` is the control lane: status, session and account routes, so they are answered while the data lane is saturated. `/api/v1/health` is answered by the reactor itself, never queued for a worker. Password hashing runs scrypt on the control lane: a sign-in's check, and a new or changed password on the account routes, share one limit of `session.max_concurrent_password_checks`, which must be below `control_workers` (the node refuses to start otherwise), so hashing can never take the whole lane. It must also be at least 1: at 0 every sign-in and password change is answered `429`, so `control_workers` must be at least 2. With every slot in use the route answers `429 try_later` with `Retry-After: 1` at once, never waits. `client_io_timeout_ms` is how long a connection may go with no progress while its request is read or its status line and headers are sent; past it the connection is closed. `client_stall_timeout_ms` is how long a response body may wait, from the last byte sent, on a reader that has stopped reading: a video element stops pulling once it has buffered enough, and its stream must outlast the pause. Past it the connection is closed and logged at INFO as `HTTP stalled response closed`, with the peer, the route, the body's bytes, those sent and pending, and the milliseconds since the last send. A reader that takes a byte now and then keeps its connection; how many such connections a node holds is bounded by `max_connections`, and their memory by `staging_chunks` × `stream_chunk_bytes` each. `max_connections` bounds open connections; an idle kept-alive connection is a descriptor and a small struct, not a thread. `max_queued_requests` bounds how many requests may wait for a lane worker before the reactor answers `503 overloaded` with `Retry-After: 1`. `staging_chunks` is how many `stream_chunk_bytes` chunks a streaming response may hold ahead of a slow client, so streaming memory is at most connections × `staging_chunks` × `stream_chunk_bytes`. A handler slower than `slow_request_threshold_ms` is logged with its route; a reactor pass longer than `reactor_stall_threshold_ms` is counted in diagnostics as a stall, which should never happen.
+The server is one reactor thread that owns every socket, plus two pools of threads that only compute (see `docs/streaming.md`, "Public HTTP behaviour"). `workers` is the data lane: catalogue, playback, web assets, and every body read that can block on a disk or a replica. `control_workers` is the control lane: status, session and account routes, so they are answered while the data lane is saturated. `/api/v1/health` is answered by the reactor itself, never queued for a worker. Password hashing runs scrypt on the control lane: a sign-in's check, and a new or changed password on the account routes, share one limit of `session.max_concurrent_password_checks`, which must be below `control_workers` (the node refuses to start otherwise), so hashing can never take the whole lane. At 0 every sign-in and password change is answered `429`. With every slot in use the route answers `429 try_later` with `Retry-After: 1` at once, never waits. `client_io_timeout_ms` is how long a connection may go with no progress while its request is read or its status line and headers are sent; past it the connection is closed. `client_stall_timeout_ms` is how long a response body may wait, from the last byte sent, on a reader that has stopped reading: a video element stops pulling once it has buffered enough, and its stream must outlast the pause. Past it the connection is closed and logged at INFO as `HTTP stalled response closed`, with the peer, the route, the body's bytes, those sent and pending, and the milliseconds since the last send. A reader that takes a byte now and then keeps its connection; how many such connections a node holds is bounded by `max_connections`, and their memory by `staging_chunks` × `stream_chunk_bytes` each. `max_connections` bounds open connections; an idle kept-alive connection is a descriptor and a small struct, not a thread. `max_queued_requests` bounds how many requests may wait for a lane worker before the reactor answers `503 overloaded` with `Retry-After: 1`. `staging_chunks` is how many `stream_chunk_bytes` chunks a streaming response may hold ahead of a slow client, so streaming memory is at most connections × `staging_chunks` × `stream_chunk_bytes`. A handler slower than `slow_request_threshold_ms` is logged with its route; a reactor pass longer than `reactor_stall_threshold_ms` is counted in diagnostics as a stall, which should never happen.
 
-`compression` gzips text responses on the way out: JSON from the API, and the web client's HTML, CSS and JavaScript. It applies only to complete in-memory bodies above `compression_min_bytes` (at least 64), and only for a client whose `Accept-Encoding` asks for it. Media is never compressed - it is already compressed, it is streamed rather than buffered, and the reactor sends it from resident memory without a copy. Neither are images, fonts or wasm, for the same reason. `compression_level` is the zlib level, 1 to 9; 1 gives most of the ratio for a fraction of the CPU, which is what a Pi-class node wants. Every compressible response carries `Vary: Accept-Encoding` whether or not it was compressed, so a shared cache keys the two representations apart.
+`compression` gzips text responses on the way out: JSON from the API, and the web client's HTML, CSS and JavaScript. It applies only to complete in-memory bodies above `compression_min_bytes` (at least 64), and only for a client whose `Accept-Encoding` asks for it. Media is never compressed: it is already compressed, it is streamed rather than buffered, and the reactor sends it from resident memory without a copy. Neither are images, fonts or wasm, for the same reason. `compression_level` is the zlib level, 1 to 9; 1 gives most of the ratio for a fraction of the CPU, which is what a Pi-class node wants. Every compressible response carries `Vary: Accept-Encoding` whether or not it was compressed, so a shared cache keys the two representations apart.
 
 For the web client, a precompressed file sitting next to the asset (`app.js.gz` beside `app.js`) is preferred and costs no CPU per request. When the client build did not produce one, an asset up to `compression_max_asset_bytes` (at most `64M`) is compressed on demand instead; larger ones are streamed unchanged. The compressed and uncompressed forms of an asset never share an entity tag, so revalidation cannot return the wrong one.
 
@@ -967,8 +1009,14 @@ See [Watch a live channel](streaming.md#watch-a-live-channel).
 Streaming, ingest and BitTorrent configuration remain independent of the storage authority model. Their fields are shown, with comments, in [`../macha.yaml.example`](../macha.yaml.example).
 
 `ingest.enabled` requires `catalogue.scanner.enabled`, and `torrent.enabled`
-requires `ingest.enabled`. `ingest.max_concurrent_jobs` is 1..64 (default 10)
-and `torrent.max_active` 1..64 (default 4).
+requires `ingest.enabled`. Both are off by default. `ingest.max_concurrent_jobs` is 1..64 (default 10)
+and `torrent.max_active` 1..64 (default 4). `ingest.staging_path` defaults to
+`<state_path>/tmp/ingest` and `ingest.staging_limit` to 100G (at least 1M);
+`copy_chunk_bytes` is 64K..8M (default 1M), `checkpoint_bytes` from
+`copy_chunk_bytes` to 4G (default 64M), and `blocked_retry_ms` 500..600000
+(default 5000). `streaming.temp_path` defaults to `<state_path>/tmp/playback`.
+`torrent.listen_port` (default 6881) must be non-zero when torrents are on; an
+empty `listen_interfaces` binds the advertised address.
 
 `torrent.disk_threads` (default 2, at least 1) is the number of threads doing
 the torrent's file I/O. Every read, write and hash they perform is admitted by
@@ -999,7 +1047,7 @@ session:
 - `allow_anonymous` (default true): `POST /api/v1/session` without credentials mints a session for the `anonymous` account, with that account's current roles. False requires a sign-in for everything.
 - `anonymous_ttl_ms` (30 days, at least 60000): a session's lifetime from creation. There is no renewal; a client signs in again.
 - `max_sessions` (4096, 1..1000000) and `max_users` (4096): limits on sessions and accounts.
-- `max_concurrent_password_checks` (2): scrypt checks in flight on this node, at least 1 and below `catalogue.api.control_workers` (see API server above). It is a local brake and is not replicated.
+- `max_concurrent_password_checks` (2): scrypt checks in flight on this node, below `catalogue.api.control_workers` (see API server above); 0 refuses every sign-in. It is a local brake and is not replicated.
 - `failed_login_attempts` (5) and `failed_login_lockout_ms` (30000): repeated failed sign-ins lock the account out briefly.
 
 ## Cache warming
@@ -1023,11 +1071,11 @@ hydration:
       priority: 300
 ```
 
-Hydration fetches DATA objects into the local cache ahead of playback. Three engines propose objects: `read_ahead` (the extents just ahead of a playing position), `current_file` (the rest of the file being played) and `catalogue` (the next `catalogue_lookahead` items, for example the next episode; 0..16). Each engine's share of the fetching is proportional to its `priority`; a priority of 0 or `enabled: false` turns that engine off. Runs stay in order, so a next episode is warmed from its start. `max_inflight` (1..64) bounds fetches in flight, `interval_ms` (at least 10) is how often the scheduler looks for work, and an engine's observation of a playback lapses after `active_timeout_ms` (at least 1000) without a new one.
+Hydration fetches DATA objects into the local cache ahead of playback. Three engines propose objects: `read_ahead` (the extents just ahead of a playing position), `current_file` (the rest of the file being played) and `catalogue` (the next `catalogue_lookahead` items, for example the next episode; 0..16). Each engine's share of the fetching is proportional to its `priority`; an enabled engine's priority must be 1..1000000, and only `enabled: false` turns an engine off. Runs stay in order, so a next episode is warmed from its start. `max_inflight` (1..64) bounds fetches in flight, `interval_ms` (at least 10) is how often the scheduler looks for work, and an engine's observation of a playback lapses after `active_timeout_ms` (at least 1000) without a new one.
 
 ## Web client
 
-`web.root` names a directory of built web-client assets to serve at the server's root. It is unset by default, and a node with no `web.root` answers non-API paths with `404`.
+`web.root` names a directory of built web-client assets to serve at the server's root. It defaults to the packaged web-client directory when that directory exists; a node with no `web.root` answers non-API paths with `404`.
 
 ```yaml
 web:
@@ -1044,16 +1092,16 @@ web:
 
 A path that names a file under `root` is served as that file, with a content type from its extension, an `ETag`, and `Cache-Control: public, max-age=3600`. Every other path is answered with the index document under `Cache-Control: no-cache`, so a deep link like `/library/artist/x` reaches the client, which resolves the route itself once it has loaded. The index is revalidated on every load because it names the current asset bundle; without that a deploy stays invisible until the browser decides otherwise.
 
-**The API namespace is never served from here.** Everything under `/api` - not merely `/api/v1` - remains the server's, including its `404`s: a client asking for an endpoint that does not exist is told so in JSON rather than handed an HTML page its parser will choke on. Reserving the whole prefix means a later API version cannot be silently swallowed by the client's fallback.
+**The API namespace is never served from here.** Everything under `/api`, not merely `/api/v1`, remains the server's, including its `404`s: a client asking for an endpoint that does not exist is told so in JSON rather than handed an HTML page its parser will choke on. Reserving the whole prefix means a later API version cannot be silently swallowed by the client's fallback.
 
 Client assets are served without a bearer token, since a browser has none until the client has loaded and asked for one. `root` must therefore contain only material meant to be public. Nothing outside it is reachable: request paths are checked one segment at a time and a segment that is empty, `.`, `..`, or begins with a dot is refused, so a request can neither climb out of the root nor read build leftovers such as `.env` or `.git`. A refused path falls through to the index rather than to a `404`, so probing cannot be used to learn whether a file exists.
 
 The client is served while local services are still recovering, because it is static files and depends on none of them. That is deliberate: the client loads and shows what `/api/v1/status` reports, rather than failing to load at all during a recovery.
 
-A node configured with a `root` that does not exist, or one with no index document, answers `503 web_client_unavailable` rather than `404` - a misconfigured node says so instead of pretending the route was never there, and starts serving as soon as the files appear, without a restart.
+A node configured with a `root` that does not exist, or one with no index document, answers `503 web_client_unavailable` rather than `404`: a misconfigured node says so instead of pretending the route was never there, and starts serving as soon as the files appear, without a restart.
 
 ## Logging
 
 `log_level` accepts `ALL`, `DEBUG`, `INFO`, `WARN`, or `ERROR`. `ffmpeg_log_level` is an independent libav threshold and can be more verbose than the Macha application threshold. Dannan's and Dagda's own lines go through the same log under `log_level`, each led by its scope (for example `dagda.gc:`).
 
-`torrent.log_level` is the same kind of independent threshold for the libtorrent alert stream. `INFO` (the default) keeps the explicit lines -- listen results, DHT bootstrap, port mapping, every warning -- and drops the per-alert chatter. `DEBUG` bridges every alert the session subscribes to (tracker announces, DHT traffic, peer errors), which on a busy node is well over a thousand journal lines a minute and will evict the rest of the journal within hours. `ALL` additionally subscribes libtorrent's internal tracker, peer, session, torrent and DHT log categories. It applies live on reconfigure.
+`torrent.log_level` is the same kind of independent threshold for the libtorrent alert stream. `INFO` (the default) keeps the explicit lines (listen results, DHT bootstrap, port mapping, every warning) and drops the per-alert chatter. `DEBUG` bridges every alert the session subscribes to (tracker announces, DHT traffic, peer errors), which on a busy node is well over a thousand journal lines a minute and will evict the rest of the journal within hours. `ALL` additionally subscribes libtorrent's internal tracker, peer, session, torrent and DHT log categories. It applies live on reconfigure.

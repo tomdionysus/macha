@@ -29,7 +29,7 @@ controls, platform capabilities and local playback intent.
 **The server serves facts; the client negotiates.** The server states what a
 title is, what its streams are and what operations it can perform. Choosing
 between Direct Play, remux and transcode is the client's, made from its own
-measured capabilities - and it is made in `@machafoundation/core` rather than in
+measured capabilities, and it is made in `@machafoundation/core` rather than in
 any one client, so every client decides the same way from the same facts. The
 server obeys the result; it does not pick on the client's behalf.
 
@@ -97,8 +97,8 @@ preloaded or embedded.
   body on its way out: the bytes are viewer work for as long as they flow,
   so a viewer whose stream is still draining is a viewer present, whether or
   not the server is reading anything for them at that moment.
-- **A loader** is durable work the user asked for - FUSE publication and
-  mount reads, ingest, acquisition - which must finish but need not finish
+- **A loader** is durable work the user asked for (FUSE publication and
+  mount reads, ingest, acquisition), which must finish but need not finish
   first.
 - **Speculative**, or background, work is everything nobody is waiting for. It
   comes last but it must happen: none of it is switched off or starved because
@@ -112,9 +112,9 @@ preloaded or embedded.
   (law 4).
 
 Work has exactly one class, and every part of the server that admits, paces,
-schedules or measures work reads that one class (`WorkClass`, from the frame
-the work travels on: `foreground` and `read_ahead` are viewer frames). None
-keeps its own notion of which work is which.
+schedules or measures work reads that one class (Dannan's `WorkClass`, read through `work_class()` from the frame the work
+travels on: `foreground` and `read_ahead` are viewer frames). None keeps its
+own notion of which work is which.
 
 A request's class is the class of answering it; the work it starts has its
 own. A torrent added from the API is answered as viewer work and downloaded
@@ -124,7 +124,9 @@ in the editor, carries the request's class.
 
 What work may wait on is said beside its class: by default control may wait
 on its own state device and locks, never the DATA device or the network, and
-every other class on anything; work may allow itself less, never more.
+every other class on anything; work may allow itself less, never more. Each
+store and metadata contract declares what it waits on (`Waits`), and a work
+context refuses a call whose waits its class does not allow.
 
 ## Scheduling laws
 
@@ -163,7 +165,7 @@ every other class on anything; work may allow itself less, never more.
    subordinate to law 2: loader work yields to a viewer rather than negotiating
    with one, down to its reserved share and no further.
 4. **Thou Shalt Not Shoot Thyself In The Foot.** No operation, code path or
-   subsystem may leave the node - or the client - in a state it cannot recover
+   subsystem may leave the node, or the client, in a state it cannot recover
    from on its own. It is different in kind from the three above: laws 1-3
    decide who goes first, this one decides what may not be done **at any
    priority**. It is a veto over all three and where it conflicts it wins,
@@ -178,7 +180,7 @@ every other class on anything; work may allow itself less, never more.
    - it loses data that was already acknowledged;
    - it cannot be stopped or restarted cleanly, so the ordinary remedy is
      unavailable;
-   - it degrades without bound and offers no path back - a loop that will not
+   - it degrades without bound and offers no path back: a loop that will not
      finish, a queue that will not drain, a budget that cannot admit one item.
 
    The last is the easiest to ship by accident and the hardest to see, because
@@ -204,6 +206,32 @@ bounded amount of non-pre-emptible work outstanding when a higher class arrives.
 The loader's share and the background share must each prove continued progress
 under sustained viewing, for every kind of work in the class. A gate that waits
 for the node to be quiet breaks this.
+
+## How the server holds to them
+
+- **Memory.** One retained-memory ledger per node, Dannan's, shared by the
+  transport's frames and Macha's holders, with a reserve each for control,
+  viewer, loader and frame reassembly (`runtime.*_memory_reserve_bytes`).
+- **Network.** Dannan's CONTROL and DATA lanes. Macha's cluster messages are
+  control-lane messages; the metadata notice is read on the session ahead of
+  every queue.
+- **HTTP.** The server runs a control lane and a data lane of workers; a
+  control route never queues behind a data route.
+- **DATA I/O.** Dagda's admission bounds DATA in flight
+  (`dht.data_inflight_bytes`) and keeps `dht.data_viewer_reserve_bytes` of it
+  for viewers. A device-pressure gate (`dht.io_pressure_*`) holds loader and
+  speculative work to `io_pressure_min_background` leases while the device is
+  slow and never gates a viewer.
+- **Shares.** FUSE service is weighted 95 to 5 between viewer and loader
+  (`fuse.viewer_weight`, `fuse.loader_weight`); maintenance repair is paced 95
+  to 5 against foreground work (`maintenance.foreground_weight`,
+  `repair_weight`) and never switched off.
+- **Device reserve.** Macha turns off Dagda's device I/O reserve, so no share
+  of a device is set aside for control. Control never reads or writes a DATA
+  device, but its writes to the state device (metadata commits, claims) share
+  that device with every other class, unreserved. Where the state path and a
+  DATA backend are on one disk, law 1's disk floor rests on the pressure gate
+  alone.
 
 ## Self-healing disciplines
 

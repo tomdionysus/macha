@@ -6,9 +6,9 @@ The client names the mode: `preferences.mode` is required on every session, and 
 
 ## Modes
 
-1. **direct** - the original file over HTTP byte ranges, exactly as stored: no container change and no re-encode;
-2. **remux** - every elementary stream copied into an HLS container;
-3. **transcode** - at least one stream re-encoded (H.264 video, AAC audio) into an HLS container. An AAC encode keeps the source's channel layout: a codec change is not a downmix.
+1. **direct**: the original file over HTTP byte ranges, exactly as stored: no container change and no re-encode;
+2. **remux**: every elementary stream copied into an HLS container;
+3. **transcode**: at least one stream re-encoded (H.264 video, AAC audio) into an HLS container. An AAC encode keeps the source's channel layout: a codec change is not a downmix.
 
 The per-stream instructions name what happens to each stream:
 
@@ -59,9 +59,10 @@ So "copy the video, re-encode the audio" is `{"mode": "transcode", "video": "cop
 
 - a missing or unknown `mode`, or an unknown `video`/`audio`/`container` value;
 - `direct` with a stream set to `transcode`, or with any `max_height`/`max_bitrate`;
-- `remux` with a stream set to `transcode`, or with a `max_bitrate` or a `max_height` below the source height - a quality change is a re-encode, and remux copies;
-- `transcode` with both streams copied - nothing is being re-encoded, so it is a remux or a direct;
-- a copy into a container that cannot carry that codec (fragmented MP4 carries H.264, HEVC and AV1 video, and AAC, AC-3, E-AC-3 and Opus audio);
+- `remux` with a stream set to `transcode`, or with a `max_bitrate` or a `max_height` below the source height (a quality change is a re-encode, and remux copies);
+- `transcode` with both streams copied: nothing is being re-encoded, so it is a remux or a direct;
+- a copy into a container that cannot carry that codec (fragmented MP4 carries H.264, HEVC and AV1 video, and AAC, AC-3, E-AC-3 and Opus audio; MPEG-TS carries H.264, HEVC and MPEG-2 video, and AAC, AC-3, E-AC-3, MP3 and MP2 audio);
+- a subtitle stream that cannot be converted to WebVTT;
 - a transcode when the node has no encoder for the target.
 
 Every refusal in that list is `400 bad_playback_request` with `scope: request` and `alternative_may_succeed: false`, except the container one: that is `422 copy_not_supported` with `scope: node` and `alternative_may_succeed: true`, because the request is coherent, another build may carry the codec, and a transcode of that stream would succeed here. A refusal names the rule. The server performs exactly the mode it was given, because a session that reported a mode it was not performing would mislead everything downstream of it.
@@ -93,11 +94,11 @@ It returns, per media, the identity, path, size, `container`, `format`, `duratio
 
 **This is how a title is played.** A catalogue item is a title; its `media_ids` are its files, and each file has its own facts. The client reads them with `?item_id=`, chooses the file, the mode, the streams and the container, and creates the session with that file's `media_id`.
 
-The two containers do not carry the same codecs. MPEG-TS predates the fMP4 arrangement and is where the carriage of these codecs was first defined, so it takes MPEG-2 video and MP3/MP2 audio that fMP4 will not, while fMP4 takes AV1 and Opus that TS will not. Both carry H.264, HEVC, AAC, AC-3 and E-AC-3. A player that refuses a codec in one container may accept the same bytes in the other, which is a client's decision to make from these two facts.
+The two containers do not carry the same codecs. MPEG-TS takes MPEG-2 video and MP3/MP2 audio that fMP4 will not, while fMP4 takes AV1 and Opus that TS will not. Both carry H.264, HEVC, AAC, AC-3 and E-AC-3. A player that refuses a codec in one container may accept the same bytes in the other, which is a client's decision to make from these two facts.
 
 `operations` is a fact, not a decision. It is answered by the node that received the request, from that node's build, about that one file, so it is per node and per source and must never be cached as a property of the cluster. Nodes on different builds legitimately give different answers, and the node the client will actually stream from is the only one whose answer matters.
 
-The response is `{"media": [...]}`, plus `item_id` when one was asked for. When one media of an item cannot be read, the others are still reported and the failures are listed separately in `unavailable`, each with its `media_id`, a `reason` (one of the three below, or `not_found` when the identity did not resolve here) and a `message`. When none can be reported the whole request fails: `422 facts_unavailable` with the last `reason` in `error.reason`, or `404 not_found` when nothing resolved.
+The response is `{"media": [...]}`, plus `item_id` when one was asked for. When one media of an item cannot be read, the others are still reported and the failures are listed separately in `unavailable`, each with its `media_id`, a `reason` (one of the three below, or `not_found` when the identity did not resolve here) and a `message`. When none can be reported the whole request fails: `422 facts_unavailable` with the last `reason` in `error.reason`, or `404 not_found` when nothing resolved. `media_id` wins when both parameters are given; neither is `400 bad_request`, and an item with no media is `404`.
 
 ## Why a request could not be answered
 
@@ -111,39 +112,39 @@ Failures carry a `reason` so the client can tell situations apart that would oth
 
 On session creation and update `source_unsupported` is reported as `422` and the other two as `503`, each as a `playback_probe_failed` or `playback_pipeline_start_failed` error carrying the `reason`. The facts endpoint answers all three as `422 facts_unavailable` and the catalogue media profile as `422 profile_failed`, each with the `reason`. Whether a failure is worth retrying is a client judgement, not a server one.
 
-The same stream facts are on the catalogue media profile (`GET /api/v1/catalogue/media/<macha id>/profile`, `schema_version` 3) for any media with an immutable identity. The profile carries `format` but not `container` or `operations`, and states every stream field, with `0` or `""` where a fact is absent, rather than omitting it. That pre-session availability is intentional and guaranteed for `macha:` identities: with no stored profile the endpoint produces one there and then, at foreground priority, and persists it. It answers `404` only when the media is not on this node, and `422` with a `reason` when the file could not be probed. The reading order is: the persisted profile if one exists, otherwise a foreground probe whose result is persisted for later readers; background profiling of unwatched media runs at a lower priority and yields to a viewer.
+The same stream facts are on the catalogue media profile (`GET /api/v1/catalogue/media/<macha id>/profile`, `schema_version` 3) for any media with an immutable identity. The profile carries `format` but not `container` or `operations`, and states every stream field, with `0` or `""` where a fact is absent, rather than omitting it. That pre-session availability is guaranteed for `macha:` identities: with no stored profile the endpoint produces one there and then, on the foreground path a session create uses, and persists it; background profiling of unwatched media yields to it. When this node cannot produce it now but has queued it, the answer is `202` with `status: pending`, `Retry-After: 1` and `Location` naming the same route. It answers `404 not_found` when the media is not on this node, `404 media_engine_unavailable` when this node has no media engine, `422 profile_failed` with a `reason` when the file could not be probed, and `422 profile_not_applicable` for a book. A profile is served with `ETag` and, once the node knows the file's size, `Cache-Control: private, max-age=31536000, immutable`. A stored profile written under an earlier storage schema that has a video stream lacks facts clients need, so it is treated as absent and produced again; an audio-only one stands.
 
-An older stored profile that predates a fact (a schema below the current one, on a video stream) is treated as stale and regenerated on that media's next playback.
+`GET /api/v1/catalogue/media/<macha id>/segments` answers the stretches a viewer may skip, from the media's chapters: `segments` of `{kind, start_ms, end_ms, source}`, not cached.
 
 ## Media engine boundary
 
-FFmpeg streams marked `AV_DISPOSITION_ATTACHED_PIC` are metadata images, not playable video. Macha preserves that disposition in probe results, reports the stream as non-playable/other media, and excludes it from video selection. This prevents an MP3 with embedded album art from being promoted into an HLS/fMP4 video pipeline.
+FFmpeg streams marked `AV_DISPOSITION_ATTACHED_PIC` are metadata images, not playable video. Macha preserves that disposition in probe results, reports the stream as non-playable/other media, and excludes it from video selection. An MP3 with embedded album art is therefore never promoted into an HLS video pipeline.
 
-`PlaybackManager` owns policy and `MediaEngine` owns media operations. The interface contains media concepts (`probe`, `PlaybackPlan`, `MediaEngineSession`, fragments and subtitle extraction), not FFmpeg options. The current implementation is `LibavMediaEngine`, but another implementation can replace it without changing the HTTP/session API.
+`PlaybackManager` owns policy and `MediaEngine` owns media operations. The interface contains media concepts (`probe`, `PlaybackPlan`, `MediaEngineSession`, fragments and subtitle extraction), not FFmpeg options. The implementation is `LibavMediaEngine`; another can replace it without changing the HTTP/session API.
 
-Each media source is an immutable seekable `MediaInput`. The libav input `AVIOContext` maps read/seek callbacks directly onto the pinned Macha `ReadHandle`, so the engine reads the store itself, independently of the HTTP server and the FUSE mount. Replacing or renaming a pathname after playback starts does not silently change the extents underneath that session.
+Each media source is an immutable seekable `MediaInput`. The libav input `AVIOContext` maps read/seek callbacks directly onto a Macha `ReadHandle` opened on the resolved immutable file entry, so the engine reads the Dagda store itself, independently of the HTTP server and the FUSE mount. Replacing or renaming a pathname after playback starts does not change the extents underneath that session. Every playback, probe and seek read, and every direct-play body, is a foreground read.
 
-Probe and subtitle readers are deliberately *not* registered with `PlaybackTracker`; only the actual direct/transformed playback reader drives read-ahead/current-file/catalogue hydration. Stable `macha:` media IDs are indexed by metadata generation, so selecting among catalogue representations does not rescan and re-hash the whole namespace on every session creation.
+Only the transformed pipeline's reader is registered with `PlaybackTracker` and so drives read-ahead and current-file tracking. Probe and subtitle readers, and the reader behind a direct-play body, are not.
 
-Transformed output uses the MP4 muxer with fragmented-MP4 flags and a custom output `AVIOContext`. Top-level MP4 init and media fragments are published directly into `MediaSegmentStore`. The HTTP server reads playlists/fragments from that store. No temp directory is polled for readiness.
+Transformed output uses a custom output `AVIOContext` over the MP4 muxer with fragmented-MP4 flags for `fmp4`, or the MPEG-TS muxer for `mpegts`. The init segment (fMP4 only) and media fragments are published directly into `MediaSegmentStore`, and the HTTP server reads playlists and fragments from that store. No directory is polled for readiness.
 
-A transformed session is served as a master playlist (`master.m3u8`: one `EXT-X-STREAM-INF` with `BANDWIDTH`, `CODECS` and `RESOLUTION`) pointing at a media playlist (`media.m3u8`). The media playlist is a complete `EXT-X-PLAYLIST-TYPE:VOD` list: every planned fragment, closed with `#EXT-X-ENDLIST`, served on the first fetch with no readiness gate and byte-identical on every later fetch of the same generation. The duration is known because the source was probed, so this is the spec-correct form; `EVENT` is for live-to-VOD recording where the duration genuinely is not yet known. With `ENDLIST` present a player stops polling entirely, so a generation costs one playlist fetch rather than hundreds.
+A transformed session is served as a master playlist (`master.m3u8`: `EXT-X-VERSION:7`, `EXT-X-INDEPENDENT-SEGMENTS` and one `EXT-X-STREAM-INF` with `BANDWIDTH`, `CODECS` and `RESOLUTION`) pointing at a media playlist (`media.m3u8`). The media playlist is a complete `EXT-X-PLAYLIST-TYPE:VOD` list: every planned fragment, closed with `#EXT-X-ENDLIST`, served on the first fetch with no readiness gate and byte-identical on every later fetch of the same generation. For `fmp4` it is `EXT-X-VERSION:7` with an `EXT-X-MAP` naming `init.mp4` and fragments `segment-NNNNNN.m4s`; for `mpegts` it is `EXT-X-VERSION:3`, with no init segment and fragments `segment-NNNNNN.ts`. Playlists are served `Cache-Control: no-store`. The duration is known because the source was probed, so this is the spec-correct form; `EVENT` is for live-to-VOD recording where the duration genuinely is not yet known. With `ENDLIST` present a player stops polling entirely, so a generation costs one playlist fetch rather than hundreds.
 
 `EXTINF` is the plan rather than the measured length, necessarily: an unproduced fragment has no measured length, and a VOD playlist must be immutable across fetches, so a produced fragment cannot be described differently from an unproduced one. That is only honest because the pipeline emits exactly one fragment per planned entry, cut where the plan says; `tests/test_transcode_timeline.cpp` gates it by measuring every declared duration against the media the fragment really carries. Every fragment opens on a video sync sample: the muxer's interleaving queue is drained before each cut, so no packet from before the boundary opens the next fragment. A cut that lands more than 0.1 s from its planned boundary is logged once per generation as `libav fragment cut off its planned boundary`, with a count when the generation ends: the playlist is then wrong, and the log says so.
 
-Because the playlist promises fragments that do not exist yet, a request for one is held rather than refused - but only as an explicitly admitted resource, under three independent tests applied in order. A request beyond `segment_hold_window` fragments of the produced frontier is refused: nothing is working toward it. A session already holding `max_session_holds` requests is refused, which is what stops a deeply prefetching player queueing thirty requests against the encoder. A node already holding `max_concurrent_holds` requests is refused. Any of those is an immediate answer, never a wait, and a refused request does not raise the producer demand watermark - noting an index the server declined to serve would authorise production to run toward it. An admitted hold waits up to `segment_timeout_ms`.
+Because the playlist promises fragments that do not exist yet, a request for one is held rather than refused, but only as an explicitly admitted resource, under three independent tests applied in order. A request beyond `segment_hold_window` fragments of the produced frontier is refused: nothing is working toward it. A session already holding `max_session_holds` requests is refused, which is what stops a deeply prefetching player queueing thirty requests against the encoder. A node already holding `max_concurrent_holds` requests is refused. Any of those is an immediate answer, never a wait, and a refused request does not raise the producer demand watermark: noting an index the server declined to serve would authorise production to run toward it. An admitted hold waits up to `segment_timeout_ms`.
 
-A refusal is `500` with error code `segment_not_ready`, `Retry-After: 1` and `Cache-Control: no-store` - never `404`. `error.reason` says which test refused it: `beyond_hold_window`, `session_hold_limit`, `hold_budget_exhausted`, or `hold_timed_out` for an admitted hold whose `segment_timeout_ms` ran out. The resource is not absent, since the playlist promises it exists; it is not ready, and a `404` invites an intermediary to cache the miss while some players treat it as terminal. A broken generation is `503 stream_failed`.
+A refusal is `500` with error code `segment_not_ready`, `Retry-After: 1` and `Cache-Control: no-store`, never `404`. `error.reason` says which test refused it: `beyond_hold_window`, `session_hold_limit`, `hold_budget_exhausted`, or `hold_timed_out` for an admitted hold whose `segment_timeout_ms` ran out. The resource is not absent, since the playlist promises it exists; it is not ready, and a `404` invites an intermediary to cache the miss while some players treat it as terminal. A broken generation is `503 stream_failed`.
 
-The assignment is deliberately the inverse of what the HTTP spec suggests, and a client must not "correct" it. Many players expose only the status code on a fragment error - not the body, not the headers - so the status has to carry the meaning on its own. `503` cannot: every proxy and load balancer emits it when a service is down, so a client taught that `503` means "hold, stay here" would read a dead node as a healthy one and never fail over. Misreading an infrastructure `500` as a hold costs one wasted retry instead. Both stay 5xx because a 4xx stops most players retrying at all. `init.mp4` takes the same hold path as a fragment.
+The assignment is deliberately the inverse of what the HTTP spec suggests, and a client must not "correct" it. Many players expose only the status code on a fragment error (not the body, not the headers), so the status has to carry the meaning on its own. `503` cannot: every proxy and load balancer emits it when a service is down, so a client taught that `503` means "hold, stay here" would read a dead node as a healthy one and never fail over. Misreading an infrastructure `500` as a hold costs one wasted retry instead. Both stay 5xx because a 4xx stops most players retrying at all. `init.mp4` takes the same hold path as a fragment.
 
-`segment_timeout_ms` must stay below the client's time-to-first-byte deadline. A held request sends no bytes, so a client that gives up first never sees the refusal and takes its timeout path, which retries hard and then fails - worse than not holding at all. The tightest deadline among the clients in use is 8 s, so the 6000 default clears it with margin and **8000 is a hard ceiling on this knob**. Read the deadline out of the client artifact before changing it.
+`segment_timeout_ms` must stay below the client's time-to-first-byte deadline. A held request sends no bytes, so a client that gives up first never sees the refusal and takes its timeout path, which retries hard and then fails: worse than not holding at all. The tightest deadline among the clients in use is 8 s (hls.js and expo-video allow 10 s), so the 6000 default clears it with margin and **8000 is a hard ceiling on this knob**. Read the deadline out of the client artifact before changing it.
 
-A held request costs no thread. The handler asks the segment store for the object and, in the same locked step, subscribes to the next publication if it is absent; it then hands the server a deferral -- what it is waiting for, its deadline, and the admitted hold -- and returns. The server parks the connection and re-runs the handler when the store publishes or the deadline passes. `max_concurrent_holds` (64) is therefore a fairness and memory bound rather than a worker-thread ration: it bounds how many requests may be waiting on encoders at once across every session. Steady-state playback on a four-core node transcoding at roughly real time sits at the frontier often, so holds are the ordinary case rather than the exception.
+A held request costs no thread. The handler asks the segment store for the object and, in the same locked step, subscribes to the next publication if it is absent; it then hands the server a deferral (what it is waiting for, its deadline, and the admitted hold) and returns. The server parks the connection and re-runs the handler when the store publishes or the deadline passes. `max_concurrent_holds` (64) is therefore a fairness and memory bound rather than a worker-thread ration: it bounds how many requests may be waiting on encoders at once across every session. Steady-state playback on a four-core node transcoding at roughly real time sits at the frontier often, so holds are the ordinary case rather than the exception.
 
-The plan follows what happens to the video, not the session's mode: a session that transcodes only its audio still copies its video, and is planned as copied video. For stream-copy video, the VOD planner uses the demuxer's keyframe index and chooses random-access boundaries near `segment_duration_ms`. Matroska/WebM Cues are explicitly materialised through the demuxer's seek path before that index is inspected, because probing alone may expose only a partial early-file index. The resulting plan is rejected if any advertised fragment would be grossly larger than the configured target, preventing a partial index from turning the unindexed remainder of a movie into one fragment. A seek with copied video starts at the last indexed keyframe at or *before* the requested position, so the first advertised segment is independently decodable and the generation still contains the position that was asked for. The remainder is reported as `seek_offset_ms` rather than added silently to the request (see "Where a seek actually starts" below). A remux whose keyframe index is unusable fails rather than silently changing mode. A later seek or session reuses the prepared plan only by re-planning from the same index; copied video is never given the encoder's fixed cadence. A fragment is as long as the source GOP makes it, up to 90 seconds; only a gap or tail beyond that rejects the plan, because scene-cut encodes routinely exceed a fixed multiple of the target. Transcoded video uses the encoder GOP cadence as its VOD boundary plan. Sound alone is cut by the same plan, at the first packet that reaches each boundary. Where a film's sound begins after its picture, the plan has no boundary before it, copied or transcoded: the first segment runs to the first boundary after the sound has begun. The planner looks for that beginning in the first 30 s of picture. Transcoded video is cut only where more than 0.5 s of picture follows, so sound that outlasts the picture is part of the last segment, whose `EXTINF` runs to the end of the sound. The picture's end is the stream's stated length (in Matroska, its `DURATION` tag); without one, or with one more than 90 s short of the container's length, the container's is used.
+The plan follows what happens to the video, not the session's mode: a session that transcodes only its audio still copies its video, and is planned as copied video. For stream-copy video, the VOD planner uses the demuxer's keyframe index and chooses random-access boundaries near `segment_duration_ms`. Matroska/WebM Cues are explicitly materialised through the demuxer's seek path before that index is inspected, because probing alone may expose only a partial early-file index. The resulting plan is rejected if any advertised fragment would be grossly longer than the target, so a partial index cannot turn the unindexed remainder of a film into one fragment. A seek with copied video starts at the last indexed keyframe at or *before* the requested position, so the first advertised segment is independently decodable and the generation still contains the position that was asked for. The remainder is reported as `seek_offset_ms` rather than added silently to the request (see "Where a seek actually starts" below). A remux whose keyframe index is unusable fails rather than changing mode. A later seek or session reuses the prepared plan only by re-planning from the same index; copied video is never given the encoder's fixed cadence. A fragment is as long as the source GOP makes it, up to 90 seconds or three times `segment_duration_ms`, whichever is longer; only a gap or tail beyond that rejects the plan, because scene-cut encodes routinely exceed a fixed multiple of the target. Transcoded video, and sound alone, have a fixed cadence: `segment_duration_ms` rounded to whole frames, with a first fragment of at most 2 seconds so that playback starts soon; the encoder places a keyframe at every cut. Sound alone is cut at the first packet that reaches each boundary. Where a film's sound begins after its picture, the plan has no boundary before it, copied or transcoded: the first segment runs to the first boundary after the sound has begun. The planner looks for that beginning in the first 30 s of picture. The last cut of a fixed cadence is made only where more than 0.5 s follows, so sound that outlasts the picture is part of the last segment, whose `EXTINF` runs to the end of the sound. The picture's end is the stream's stated length (in Matroska, its `DURATION` tag); without one, or with one more than 90 s short of the container's length, the container's is used.
 
-Stream-copy timestamps are normalised only after rescaling into the MP4 stream's final muxer timebase. Missing PTS/DTS are synthesised conservatively and equal/backwards DTS values are advanced with a persistent per-stream timeline correction. Legitimate PTS-before-DTS composition offsets are preserved rather than clamped; fragmented MP4 is emitted with signed composition-time offsets enabled. Repairs that actually modify timestamps are logged with per-stream counters.
+Stream-copy timestamps are normalised only after rescaling into the output stream's final muxer timebase. Missing PTS/DTS are synthesised conservatively and equal/backwards DTS values are advanced with a persistent per-stream timeline correction. Legitimate PTS-before-DTS composition offsets are preserved rather than clamped; fragmented MP4 is emitted with signed composition-time offsets enabled. Repairs that actually modify timestamps are logged with per-stream counters.
 
 `stream.look_ahead_ms` is how far past its last requested fragment a viewer may arrive and still find media already produced: `max_ahead_segments` x `segment_duration_ms`, and `null` for direct play, which has no pipeline and so no frontier.
 
@@ -157,24 +158,24 @@ Production is sequential, so arriving beyond the look-ahead does not skip the in
 
 | Field | Meaning |
 | --- | --- |
-| `produced_ms` | Media produced by this generation so far -- the production frontier, in media time |
+| `produced_ms` | Media produced by this generation so far: the production frontier, in media time |
 | `producing_ms` | Encoder time spent producing it, with parked intervals excluded |
 | `produced_age_ms` | How long ago the last fragment was published |
 | `producer_parked` | Whether the producer is blocked on the look-ahead gate |
 
 The rate is `produced_ms / producing_ms`, and the wait for a join at `P` is `(P - produced_ms) / (rate - 1)`. The pair is raw on purpose: a rate computed on the node is a rate with the node's smoothing and the node's window baked in, and a client deciding whether to hand over needs to choose those itself. One response answers it, without polling and without adding anything to a viewer's critical path.
 
-**`producing_ms` is not wall clock, and must not be replaced by it.** The producer runs to `max_ahead_segments` beyond demand and then blocks, so a viewer watching at normal speed keeps it parked for most of the generation's life. Wall clock would therefore report about 1.0x however fast the encoder is -- and 1.0x is read as "cannot outrun realtime", which defers a handover that would have worked. `producing_ms` accumulates only the intervals in which the encoder was actually running.
+**`producing_ms` is not wall clock, and must not be replaced by it.** The producer runs to `max_ahead_segments` beyond demand and then blocks, so a viewer watching at normal speed keeps it parked for most of the generation's life. Wall clock would therefore report about 1.0x however fast the encoder is, and 1.0x is read as "cannot outrun realtime", which defers a handover that would have worked. `producing_ms` accumulates only the intervals in which the encoder was actually running.
 
 The two figures cover the same fragments, including the first, so pipeline start-up is charged to the rate. That reads low early and settles as the generation runs. The bias is deliberately in the conservative direction: understating costs a handover that is deferred, overstating costs a viewer stalled on a promise the node could not keep.
 
 `producing_ms` is `0` until the first fragment lands. **A client must read that as "no reading yet", not as an infinite rate.**
 
-`produced_age_ms` is an age measured on the node rather than a timestamp, so it does not depend on the client's clock agreeing with ours. Read it with `producer_parked`: a large age means two opposite things -- a pipeline that has wedged, or one that is comfortably ahead and waiting for this viewer -- and only the flag distinguishes them.
+`produced_age_ms` is an age measured on the node rather than a timestamp, so it does not depend on the client's clock agreeing with ours. Read it with `producer_parked`: a large age means two opposite things (a pipeline that has wedged, or one that is comfortably ahead and waiting for this viewer), and only the flag distinguishes them.
 
-The segment store remains a bounded producer/consumer queue. Once the producer is `max_ahead_segments` beyond actual client demand it blocks on a condition variable and resumes when later fragment indexes are requested. This prevents a fast remux from pulling an entire movie through the DHT while keeping VOD playlist semantics independent of producer progress. Resident generated fragments are bounded by `segment_memory_bytes`; old consumed fragments can spill below `temp_path`.
+The segment store is a bounded producer/consumer queue. Once the producer is `max_ahead_segments` beyond actual client demand it blocks, and resumes when later fragment indexes are requested, so a fast remux never pulls a whole film from the store while the VOD playlist stays independent of producer progress. Resident generated fragments are bounded by `segment_memory_bytes`; beyond that, fragments spill to files below `streaming.temp_path`, under the session and generation.
 
-Video scaling and audio resampling are initialised from actual decoded-frame properties rather than assuming the decoder knows the final pixel/sample format at open time. This matters for containers/codecs whose format details are discovered only during decoding.
+Video scaling and audio resampling are initialised from actual decoded-frame properties, not from what the decoder reported at open time, because some containers and codecs reveal their format only during decoding.
 
 ## Startup and diagnostics
 
@@ -189,18 +190,15 @@ playback[a1b2c3d4] first fragment ready elapsed_ms=...
 playback[a1b2c3d4] session create complete ... elapsed_ms=...
 ```
 
-`probe_timeout_ms` places one wall-clock bound on the complete representation-selection pass; candidate media IDs share the remaining budget. The same deadline is propagated through `ReadHandle` into the store's object reads, so a fetch from a peer still outstanding when it expires is cancelled. `startup_timeout_ms` independently bounds the wait for the first transformed fragment. A 503 therefore identifies whether inspection or transformed-output startup failed instead of presenting as one long opaque request.
+`probe_timeout_ms` bounds the inspection of the media. The same deadline is passed through `ReadHandle` into each Dagda object read, so a fetch from a peer still outstanding when it expires ends as timed out. `startup_timeout_ms` independently bounds the wait for the first transformed fragment. A 503 therefore identifies whether inspection or transformed-output startup failed instead of presenting as one long opaque request.
 
-Playback/probe/seek object reads are foreground traffic. Foreground demand is
-recorded before storage access begins and lower-priority DATA RPC execution
-retains reserved worker capacity for it. Asynchronous FUSE publication is loader
-traffic: under simultaneous demand the configurable default viewer/loader share
-is 95:5, so publication continues without being allowed to consume the
-execution/storage service needed to start or seek a stream. Either class borrows
-unused DATA capacity work-conservingly when the other is idle.
-
-This is [governing law 2](principles-and-laws.md#scheduling-laws) in the playback
-path: no other class of work may be the reason a viewer waits.
+Playback, probe and seek reads are foreground work. Publication through the
+FUSE mount is loader work: while a viewer is active it is admitted in bounded
+bursts with a cooldown set by `fuse.viewer_weight` and `fuse.loader_weight`
+(95 and 5 by default), a share of active time rather than a bandwidth cap, and
+with no viewer it runs freely. This is
+[governing law 2](principles-and-laws.md#scheduling-laws) in the playback path:
+no other class of work may be the reason a viewer waits.
 
 ### The two places a viewer does wait
 
@@ -224,26 +222,21 @@ refused. The bound is `segment_timeout_ms`, published per node on
 
 In both cases the wait is on production that this viewer itself demanded, which
 is the distinction that matters: the work in front of it is its own. A change
-that makes a viewer wait on anything else - a publication, a repair, a scrub, a
-catalogue scan - is a law-2 violation however favourable its throughput numbers
+that makes a viewer wait on anything else (a publication, a repair, a scrub, a
+catalogue scan) is a law-2 violation however favourable its throughput numbers
 are.
-
-Publication traffic has its own loader transport class below viewer foreground
-and read-ahead but above speculative maintenance. Restarting Macha does not
-demote user-requested spool data: journal recovery is provenance for validation
-and crash safety, while the resumed publication remains loader work.
 
 Seek-only updates are determined by effective session policy rather than JSON shape. A client may resend its current `preferences` object together with `seek_ms`; when those preferences are unchanged Macha reuses the active immutable media probe and reusable VOD/random-access plan instead of performing a fresh container-planning pass.
 
 ## Public HTTP behaviour
 
-The HTTP server is one reactor thread that owns every socket and never waits on anything but `poll()`, plus two bounded compute pools -- a control lane for health, status, session and account routes, and a data lane for catalogue, playback and web assets, so control traffic never queues behind fragment traffic. Response bodies may be in-memory or streaming sources. A resident body (a transcoded fragment) is sent straight from memory; any other body is read a chunk at a time on the data lane into a small per-connection staging window that the reactor drains as the client's TCP window allows, so a slow viewer costs an fd and two chunks rather than a thread, and the number of simultaneous fragment sends is bounded by memory and bandwidth rather than by a worker count. Every send notes the request's class present, so a body draining to a slow client keeps its viewer present for maintenance's pacing until the last byte leaves.
+The HTTP server is one reactor thread that owns every socket and never waits on anything but `poll()`, plus two bounded compute pools: a control lane for health, status, session and account routes (`catalogue.api.control_workers`, 4 by default), and a data lane for catalogue, playback and web assets (`catalogue.api.workers`, 16), so control traffic never queues behind fragment traffic. A request that finds its lane's queue full (`catalogue.api.max_queued_requests`, 256) is answered at once `503 overloaded` with `status: busy` and `Retry-After: 1`. Response bodies may be in-memory or streaming sources. A resident body (a transcoded fragment) is sent straight from memory; any other body is read a chunk at a time on the data lane into a small per-connection staging window that the reactor drains as the client's TCP window allows, so a slow viewer costs an fd and two chunks rather than a thread, and the number of simultaneous fragment sends is bounded by memory and bandwidth rather than by a worker count. Every send notes the request's class present, so a body draining to a slow client keeps its viewer present for maintenance's pacing until the last byte leaves. A response whose reader has stopped reading is closed after `catalogue.api.client_stall_timeout_ms` (300000) with no progress, and logged as `HTTP stalled response closed`; other socket waits are bounded by `catalogue.api.client_io_timeout_ms` (30000).
 
 Connections are HTTP/1.1 keep-alive by default, reused for up to `keep_alive_max_requests` and closed after `keep_alive_idle_timeout_ms` of silence; an idle connection costs nothing but its descriptor. Every response carries `X-Robots-Tag: noindex, nofollow`. `GET /api/v1/status/diagnostics` reports the server under `http`: reactor passes and stalls, open, idle, writing and deferred connections, staged bytes, and each lane's workers, queue depth and longest queue wait. `reactor_stalls` counting up means something on the reactor slept, which nothing may.
 
 Session creation and control require the session bearer token from `POST /api/v1/session`. Returned stream URLs use a separate high-entropy capability in the path so native players can fetch direct files, playlists and fragments without the bearer token. Stream capabilities expire with the playback session.
 
-Every JSON object response carries a top-level snake_case `status`: `"ok"` on success, unless the handler states its own. An error's `status` is its `error.code`, except the playback errors built outside the common envelope - `account_session_limit`, `account_transcode_limit` and the `playback_*_failed` stage errors - whose `status` is `"error"`. Branch on `error.code`. The catalogue routes, and any `/api/v1` path no route claims (`404`), carry the code as the string `error` instead, with `message` beside it (see [Catalogue](catalogue.md)). Stream bodies, `204` and non-JSON responses carry no `status`.
+Every JSON object response carries a top-level snake_case `status`: `"ok"` on success, unless the handler states its own. An error's `status` is its `error.code`, except the playback errors built outside the common envelope (`account_session_limit`, `account_transcode_limit` and the `playback_*_failed` stage errors), whose `status` is `"error"`. Branch on `error.code`. The catalogue routes, and any `/api/v1` path no route claims (`404`), carry the code as the string `error` instead, with `message` beside it (see [Catalogue](catalogue.md)). Stream bodies, `204` and non-JSON responses carry no `status`.
 
 ## Status
 
@@ -273,24 +266,24 @@ A client must bound its own attempt on a node against the budgets that node enfo
 }
 ```
 
-- **`startup_timeout_ms`** - how long this node may take to bring a transformed generation's first fragment up (`streaming.startup_timeout_ms`).
-- **`segment_timeout_ms`** - how long it holds a request for a fragment that is not ready yet (`streaming.segment_timeout_ms`).
-- **`pipeline_idle_ms`** - how long a physical remux/transcode pipeline survives without valid current-generation traffic (`streaming.pipeline_idle_ms`).
-- **`session_idle_ms`** - how long a logical session survives without control or valid stream activity (`streaming.session_idle_ms`). This is also how long a session abandoned on an unreachable node keeps its slot.
-- **`max_sessions_per_account`** - the per-account cap, described under [what one account may hold](#what-one-account-may-hold-on-one-node). The limit only; the live count is never here.
-- **`max_transcodes_per_account`** - how many of one account's sessions may hold a transcode entitlement on this node, described in the same section. The limit only.
-- **`max_sessions`** - the node-wide session cap, every account together. Its refusal is `resource_limit` and means something different from the one above: this node is full, rather than this account is.
-- **`transcode_entitlement_idle_ms`** - how long a session may hold a transcode entitlement with no stream activity before the node releases it. See [keeping a transcode slot across a pause](#keeping-a-transcode-slot-across-a-pause).
-- **`startup_no_progress_ms`**, **`start_wait_max_ms`**, **`start_failed_retention_ms`** - the `start=async` budgets, described under [starting without blocking](#starting-without-blocking-startasync). Their absence means the node does not offer `start=async`.
-- **`transcode_rates`** - what this node has sustained transcoding each kind of source it has actually transcoded: `[{kind, codec, bit_depth, height_class, rate, observations, concurrent}]`. `kind` is `video` (keyed by the source video stream's codec, bit depth and height class: 576, 720, 1080, 1440, 2160, 4320) or `audio` (an audio-only transcode, keyed by the source audio codec; no `bit_depth` or `height_class`). `rate` is the median of the node's last 16 finished generations' produced over producing media time, parked time excluded, over generations that produced at least a minute of media: below `1.0` the node did not keep up with that kind of source. `concurrent` is the median number of transcodes running on the node when those were taken. Measured, never estimated, and kept across restarts; a kind the node has never transcoded is absent, never guessed. A client matches its candidate file's profile to a class before choosing to transcode it on that node.
+- **`startup_timeout_ms`**: how long this node may take to bring a transformed generation's first fragment up (`streaming.startup_timeout_ms`).
+- **`segment_timeout_ms`**: how long it holds a request for a fragment that is not ready yet (`streaming.segment_timeout_ms`).
+- **`pipeline_idle_ms`**: how long a physical remux/transcode pipeline survives without valid current-generation traffic (`streaming.pipeline_idle_ms`).
+- **`session_idle_ms`**: how long a logical session survives without control or valid stream activity (`streaming.session_idle_ms`). This is also how long a session abandoned on an unreachable node keeps its slot.
+- **`max_sessions_per_account`**: the per-account cap, described under [what one account may hold](#what-one-account-may-hold-on-one-node). The limit only; the live count is never here.
+- **`max_transcodes_per_account`**: how many of one account's sessions may hold a transcode entitlement on this node, described in the same section. The limit only.
+- **`max_sessions`**: the node-wide session cap, every account together. Its refusal is `resource_limit` and means something different from the one above: this node is full, rather than this account is.
+- **`transcode_entitlement_idle_ms`**: how long a session may hold a transcode entitlement with no stream activity before the node releases it. See [keeping a transcode slot across a pause](#keeping-a-transcode-slot-across-a-pause).
+- **`startup_no_progress_ms`**, **`start_wait_max_ms`**, **`start_failed_retention_ms`**: the `start=async` budgets, described under [starting without blocking](#starting-without-blocking-startasync). Their absence means the node does not offer `start=async`.
+- **`transcode_rates`**: what this node has sustained transcoding each kind of source it has actually transcoded: `[{kind, codec, bit_depth, height_class, rate, observations, concurrent}]`. `kind` is `video` (keyed by the source video stream's codec, bit depth and height class: 576, 720, 1080, 1440, 2160, 4320) or `audio` (an audio-only transcode, keyed by the source audio codec; no `bit_depth` or `height_class`). `rate` is the median of the node's last 16 finished generations' produced over producing media time, parked time excluded, over generations that produced at least a minute of media: below `1.0` the node did not keep up with that kind of source. `concurrent` is the median number of transcodes running on the node when those were taken. Measured, never estimated, and kept across restarts; a kind the node has never transcoded is absent, never guessed. A client matches its candidate file's profile to a class before choosing to transcode it on that node.
 
-These are each node's statement about **itself**, relayed like `load1` and `cpu_cores`. Each node reports only its own figures, because streaming configuration stays on the node it belongs to and telemetry does not relay it. A client that needs a worst case across the nodes it might use composes it from these, because only the client knows which nodes those are.
+These are each node's statement about **itself**, relayed like `load1` and `cpu_cores`: each node writes its own figures into its telemetry, and whichever node answers `/api/v1/status` reports every online node's block from there. A figure that is zero is omitted, and a node that is offline has no block. A client that needs a worst case across the nodes it might use composes it from these, because only the client knows which nodes those are.
 
-They are **not** on the session payload, unlike `stream.look_ahead_ms`. That field is needed during playback, once a session exists; these bound the request that creates the session, so a client cannot learn them from the response it is timing out on - and a node it has never used would never report them at all.
+They are **not** on the session payload, unlike `stream.look_ahead_ms`. That field is needed during playback, once a session exists; these bound the request that creates the session, so a client cannot learn them from the response it is timing out on, and a node it has never used would never report them at all.
 
 **Absence means the node cannot say**, never a default: a node with `streaming.enabled` false omits them rather than reporting zero. A client must fall back to its own conservative bound and must never shorten a budget on the strength of a missing field, nor substitute another node's figure, which is a fact about that node.
 
-The two directions of error are not symmetric. A client budget longer than the node's merely waits longer than necessary. A budget shorter than it abandons the node inside its own entitlement, discards a transcode that was about to succeed, and starts the identical encode elsewhere - manufacturing a viewer-visible failure out of a node that was working. Read the figure rather than guessing it, and err long.
+The two directions of error are not symmetric. A client budget longer than the node's merely waits longer than necessary. A budget shorter than it abandons the node inside its own entitlement, discards a transcode that was about to succeed, and starts the identical encode elsewhere, manufacturing a viewer-visible failure out of a node that was working. Read the figure rather than guessing it, and err long.
 
 Every value here applies on a live `reload_config` without a restart, so a client should refresh rather than cache once, and treat a cached figure as a floor rather than a settled fact.
 
@@ -323,15 +316,16 @@ header:
 POST /api/v1/playback/sessions?idempotency_key=<opaque key>
 ```
 
-Reuse one key for one logical creation attempt - after a timeout, disconnect
-or failover - and the same key with the same request replays the same session,
+Reuse one key for one logical creation attempt (after a timeout, disconnect
+or failover), and the same key with the same request replays the same session,
 capability and `generation` rather than creating another. The same key with a
 *different* request returns `409 idempotency_conflict`. A retry that arrives
 while the first creation is still running waits for it, and answers
 `503 idempotency_in_progress` if it does not finish within the probe and
 startup budgets; a key whose session has since ended answers
 `409 idempotency_expired`. The key is 1 to 256
-visible ASCII characters; anything else is `400 bad_idempotency_key`. The
+visible ASCII characters; anything else is `400 bad_idempotency_key`, and an
+empty key is no key. The
 fingerprint includes the bearer token, so a key cannot replay across API
 sessions. Keys are scoped per account, so one account cannot occupy another's
 key and turn its legitimate retry into a conflict. A keyed response carries
@@ -372,9 +366,9 @@ for it. The codes differ from the node-wide `resource_limit` because they state
 the account's counts.
 
 The count is deliberately absent from `GET /api/v1/status`, which clients
-cache. It is the most perishable number this API carries - it moves whenever
+cache. It is the most perishable number this API carries: it moves whenever
 anyone on the account starts or stops anything, on a device neither end can
-see - so it appears only where it is computed live: on creation, on the
+see, so it appears only where it is computed live: on creation, on the
 listing, and on the refusal. The **limit** is on `/api/v1/status` for every
 node, because a client planning a failover needs it about nodes it has not
 talked to yet.
@@ -383,7 +377,7 @@ Budget for it honestly. A coordinator-driven client holds a live session plus
 a standby per viewer and transiently three during a failover; a client that
 adopts a session through the listing holds two by design; and an abandoned
 session cannot always be deleted, because the `DELETE`'s target is often the
-node that just became unreachable - that session holds its slot until
+node that just became unreachable; that session holds its slot until
 `session_idle_ms` expires it.
 
 Session admission first reads the immutable media profile from cluster metadata,
@@ -399,12 +393,12 @@ timeout or disconnect.
 
 **A paused session loses its transcode entitlement after
 `transcode_entitlement_idle_ms` of no stream activity, and reacquires it on
-resume - where it may be refused.** The session itself is untouched: its id,
+resume, where it may be refused.** The session itself is untouched: its id,
 position, plan and capability all survive to `session_idle_ms`. What a long
 pause risks is the *slot*, not the place.
 
 **To hold the slot, ask for a stream object inside that window.** Fetching the
-playlist is enough and costs no media bytes - any request on the stream path
+playlist is enough and costs no media bytes: any request on the stream path
 refreshes the session's stream activity. Polling the session with
 `GET /api/v1/playback/sessions/{id}` does **not**: it keeps the session alive
 but is deliberately not stream activity, because "has this session asked for
@@ -418,7 +412,7 @@ failure it was trying to avoid. Absent means the node does not say, so keep a
 conservative local bound and never lengthen one on a missing field.
 
 **Why this exists.** Holding the entitlement for the life of the session
-would let it outlive its own pipeline by `session_idle_ms` - thirty minutes
+would let it outlive its own pipeline by `session_idle_ms`: thirty minutes
 against sixty seconds. On a node where `max_video_transcodes` is 1, one client
 that crashed, was force-stopped or was reaped in the background would close
 that node to transcoding for everybody for half an hour. A refusal after a long
@@ -426,7 +420,7 @@ pause is visible, attributable and recoverable; that outage would be none of
 those.
 
 **If refused on resume**, the `429` carries `scope: request` on the update
-path - do not walk the cluster, the session is pinned to this node - with
+path (do not walk the cluster: the session is pinned to this node), with
 `alternative_may_succeed: true`. A remux, or a lower `max_height`, will
 usually start immediately.
 
@@ -444,7 +438,7 @@ to exactly one:
 
 **The stream is a subresource of the session it belongs to.** The capability
 sits immediately before the part it authorises, and it stays in the path
-rather than moving to a header because it is a capability, not a credential -
+rather than moving to a header because it is a capability, not a credential:
 media players fetch segments without application headers.
 
 When a generation is superseded its producing pipeline is stopped and its
@@ -455,23 +449,23 @@ the stream capability survive; only the generation changes.
 
 So the effect on a client is: any read-ahead it had queued against the old
 generation fails, and it must take the new `stream.url` from the response that
-caused the supersession and resume from there. Content is not lost - the new
-generation contains the position that was asked for - but the client's own
+caused the supersession and resume from there. Content is not lost (the new
+generation contains the position that was asked for), but the client's own
 buffer of pending requests is invalidated and must be reissued.
 
 **The three statuses on the stream path mean three different things, and a
 client must not collapse them:**
 
-- **`500 segment_not_ready`** - the fragment exists in this generation but is
+- **`500 segment_not_ready`**: the fragment exists in this generation but is
   not produced yet. Wait and retry. Deliberately never a `404`.
-- **`410 generation_superseded`** - the generation existed here and was
+- **`410 generation_superseded`**: the generation existed here and was
   replaced. Permanent. Stop retrying, re-read the session, use the new
   `stream.url`. The refusal carries `scope: request`, `node_healthy: true` and
   `alternative_may_succeed: true`: **this node is healthy and a different
-  request against it will work.** Do not walk the cluster - no other node has
+  request against it will work.** Do not walk the cluster: no other node has
   this session, so a walk collects the same refusal from every node it tries
   and charges each one for it.
-- **`404 not_found`** - nothing here ever produced that: a generation above
+- **`404 not_found`**: nothing here ever produced that: a generation above
   the current one, an unknown session, or a bad capability.
 
 One more answer can reach the stream path: `404 not_ready` when the
@@ -485,7 +479,10 @@ for a negative `seek_ms`; `400 bad_start` when `start` is not `async`; `416
 bad_range` when no range of a valid `Range` header lies in the body (byte
 ranges follow RFC 9110: several are served as `multipart/byteranges`, and a
 header this server cannot read is ignored); `503 subtitle_unavailable` when a
-subtitle cannot be extracted.
+subtitle cannot be extracted; `400 bad_json` for a body that does not parse;
+`400 bad_path` for a stream path that names no object; `405 method` for a
+method a route does not take; `503 playback_unavailable` for any other
+failure of the playback service.
 
 Keeping `410` apart from `404` is what lets a client tell a routine
 regenerate from a fault, and stop retrying something that will never come
@@ -527,7 +524,7 @@ An instruction, with the optional stream and quality fields:
 
 `max_height` and `max_bitrate` are instructions, not capabilities. `max_bitrate`, or a `max_height` below the source height, makes the video a re-encode, and combining it with `video: copy` is a `400`; a `max_height` at or above the source height changes nothing.
 
-The response separates requested preferences, resolved playback, original source metadata and actual output metadata. The `/api/v1` schema is currently owned by Macha and Macha Client and may be changed in place while there are no third-party implementations. A representative response is:
+The response separates requested preferences, resolved playback, original source metadata and actual output metadata. A representative response is:
 
 ```json
 {
@@ -598,9 +595,9 @@ The server does what it is told. It does not change the mode a client asked for,
 
 Three flat fields on the session payload, present on create and on every `PATCH`, all milliseconds on the title's timeline:
 
-- **`seek_ms`** - where the generation's media actually begins: the first sample the client receives.
-- **`seek_offset_ms`** - how far into that generation the requested position sits.
-- **`seek_requested_ms`** - the position the server honoured, after clamping to `[0, duration - 1 ms]`.
+- **`seek_ms`**: where the generation's media actually begins: the first sample the client receives.
+- **`seek_offset_ms`**: how far into that generation the requested position sits.
+- **`seek_requested_ms`**: the position the server honoured, after clamping to `[0, duration - 1 ms]`.
 
 The invariant, exactly, in integer milliseconds, with no tolerance and no rounding slack:
 
@@ -676,7 +673,7 @@ DELETE /api/v1/playback/sessions/{id}
 for**, and it is what makes handover between clients on one account possible:
 it answers under `items`, like every other collection here, plus the `account`
 block. It lists exactly the caller's own sessions on this node and nothing
-else. Listing is per node - a session is a resource of the node producing
+else. Listing is per node: a session is a resource of the node producing
 it, and each node enumerates only its own.
 
 **A session belongs to one account, and the control routes enforce it.** An
@@ -702,7 +699,7 @@ header, no other custom header and no body (or a `text/plain` one), so it is a
 CORS simple request and needs no preflight. That is the point of it: a browser
 unloading a page does not complete a preflighted request, and a cross-origin
 `DELETE` with a bearer is always preflighted, so without this route a reload
-would leave its session -- and any transcode slot -- held until the idle rule. Send it with
+would leave its session, and any transcode slot, held until the idle rule. Send it with
 `navigator.sendBeacon` or `fetch(..., {keepalive: true})` on page exit, and keep
 using `DELETE` for every other close.
 
@@ -919,11 +916,11 @@ list and deletes it.
 
 ## Browser player
 
-A direct MP4 can be assigned directly to a normal HTML `<video>` element. For transformed output, use the returned HLS URL. Browsers with native HLS support can consume it directly; other browser clients can feed the same fragmented-MP4 HLS through an MSE HLS implementation such as hls.js. This distinction belongs in the client platform adapter, not the React playback screen or server resolver.
+A direct MP4 can be assigned directly to a normal HTML `<video>` element. For transformed output, use the returned HLS URL. Browsers with native HLS support can consume it directly; other browser clients can feed fragmented-MP4 HLS through an MSE HLS implementation such as hls.js. This distinction belongs in the client's platform adapter, not in the server.
 
 ## Resource limits and cleanup
 
-`max_sessions`, `max_sessions_per_account`, `max_video_transcodes` and `max_audio_transcodes` are enforced independently. `max_sessions` bounds the node; `max_sessions_per_account` bounds one account on it, and its refusal is the distinct `account_session_limit` described above, which states the account's counts. Transcode entitlements belong to a session: each session created is its own logical viewer, which a `PATCH` replacement inherits, so two sessions transcoding hold two entitlements even on one account. Transcode limits count those entitlements, not seeks, replacement generations or physical encoder processes. Once acquired, a logical session retains its entitlement through changes that still transcode, and releases it on DELETE or the page-exit close, on session expiry, **after `transcode_entitlement_idle_ms` with no stream activity**, or **when a `PATCH` leaves transcode**: a session switched to direct or remux gives up its video entitlement, and one whose audio is no longer transcoded gives up its audio entitlement. Switching back to transcode reacquires it like any other `PATCH`, and may then be refused with `resource_limit`. The release is per session: it clears only what that logical viewer holds, and is skipped while another session record still shares the same logical viewer. Admission reserves pending session/transcode capacity before pipeline startup, so simultaneous POST/PATCH requests cannot race through a limit before either session becomes visible. `video_transcodes` and `audio_transcodes` in status report those admission entitlements; `running_video_transcode_pipelines` and `running_audio_transcode_pipelines` separately report live physical encoders. Hitting a limit returns HTTP 429, **with failure axes that depend on the path**. `account_session_limit` and `account_transcode_limit` count the account on this node only. All three are this node's property, and their failure axes differ by path: on **create** it is `scope: node` - another node may have capacity, so walking is right - while on **update** it is `scope: request`, because the session already exists here and walking would mean abandoning a generation that is still serving. All carry `node_healthy: true` and `alternative_may_succeed: true`: on the update path the alternative is a different instruction against this same node, such as remux instead of transcode or a lower `max_height`. In every case the viewer's current playback is untouched by the refusal. Malformed/incompatible playback requests return `400 bad_playback_request`, a copy the segment container cannot carry returns `422 copy_not_supported`, missing media/session state returns 404, a superseded generation returns 410, and media-engine failures return 503 (422 when the source is `source_unsupported`). Probe and pipeline-start failures use stage-specific error codes (`playback_probe_failed` or `playback_pipeline_start_failed`), include `trace`/`stage` (and `reason` when the engine gave one) in the `error` object; `trace` correlates with the `playback[trace]` server logs.
+`max_sessions`, `max_sessions_per_account`, `max_video_transcodes` and `max_audio_transcodes` are enforced independently. `max_sessions` bounds the node; `max_sessions_per_account` bounds one account on it, and its refusal is the distinct `account_session_limit` described above, which states the account's counts. Transcode entitlements belong to a session: each session created is its own logical viewer, which a `PATCH` replacement inherits, so two sessions transcoding hold two entitlements even on one account. Transcode limits count those entitlements, not seeks, replacement generations or physical encoder processes. Once acquired, a logical session retains its entitlement through changes that still transcode, and releases it on DELETE or the page-exit close, on session expiry, **after `transcode_entitlement_idle_ms` with no stream activity**, or **when a `PATCH` leaves transcode**: a session switched to direct or remux gives up its video entitlement, and one whose audio is no longer transcoded gives up its audio entitlement. Switching back to transcode reacquires it like any other `PATCH`, and may then be refused with `resource_limit` or `account_transcode_limit`. The release is per session: it clears only what that logical viewer holds, and is skipped while another session record still shares the same logical viewer. Admission reserves pending session/transcode capacity before pipeline startup, so simultaneous POST/PATCH requests cannot race through a limit before either session becomes visible. `video_transcodes` and `audio_transcodes` in status report those admission entitlements; `running_video_transcode_pipelines` and `running_audio_transcode_pipelines` separately report live physical encoders. Hitting a limit returns HTTP 429, **with failure axes that depend on the path**. `account_session_limit` and `account_transcode_limit` count the account on this node only. All three are this node's property, and their failure axes differ by path: on **create** it is `scope: node` (another node may have capacity, so walking is right), while on **update** it is `scope: request`, because the session already exists here and walking would mean abandoning a generation that is still serving. All carry `node_healthy: true`, and all but one carry `alternative_may_succeed: true`: on the update path the alternative is a different instruction against this same node, such as remux instead of transcode or a lower `max_height`. The exception is `account_session_limit` on an update, which carries `alternative_may_succeed: false`. In every case the viewer's current playback is untouched by the refusal. Malformed/incompatible playback requests return `400 bad_playback_request`, a copy the segment container cannot carry returns `422 copy_not_supported`, missing media/session state returns 404, a superseded generation returns 410, and media-engine failures return 503 (422 when the source is `source_unsupported`). Probe and pipeline-start failures use stage-specific error codes (`playback_probe_failed` or `playback_pipeline_start_failed`), include `trace`/`stage` (and `reason` when the engine gave one) in the `error` object; `trace` correlates with the `playback[trace]` server logs.
 
 Logical sessions expire after `session_idle_ms` without control or valid
 current-generation stream activity. Expiry cancels the in-process pipeline and
@@ -934,7 +931,7 @@ A session that has never served a stream object expires instead after the much
 shorter `session_unused_idle_ms` (120 seconds by default), because the
 transcode entitlement is held by the session rather than by the pipeline and is
 therefore not released by idle-pipeline reclamation. One stream request of any
-kind - playlist, fragment, subtitle or Direct Play body - moves the session to
+kind (playlist, fragment, subtitle or direct-play body) moves the session to
 the full `session_idle_ms` for the rest of its life, so a paused or seeking
 player is never subject to the shorter clock.
 

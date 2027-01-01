@@ -49,7 +49,7 @@ Needing nothing from Dannan or Dagda:
    `ConfiguredStanding` answers from the configuration, as now, until Dannan has the founded state (D1). It is handed to `Accounts`,
    `LocalState`, `LocalServices`, `MetadataManager`, `NodeServices` and `Service` (test instrument `standing`); `FakeStanding` and
    `tests/test_cluster_standing.cpp` test it. To do: clang-format; red (the old configuration tests put back) then green; docs
-   (`metadata.md`, `cluster.md`, `ath-map.md`; the install guide changes only with the founding act, D2). Not in it:
+   (`metadata.md`, `cluster.md`, `TODO/2026-12-06-ath-map.md`; the install guide changes only with the founding act, D2). Not in it:
    `virgin_follower`, which needs no change; the list with its times (step 3); what wakes a waiting node when it is founded
    (now the repair retry).
 3. **Collection asks that port** (R16): an unreferenced object goes only when every member has answered or was retired. After a

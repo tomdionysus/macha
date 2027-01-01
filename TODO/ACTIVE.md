@@ -1,6 +1,6 @@
 # Active tasks
 
-Last updated: 2026-12-30, on `feature/stack-config`. **State a branch's content from its diff and a node's state
+Last updated: 2027-01-01, on `feature/stack-config`. **State a branch's content from its diff and a node's state
 from its files, never from a prior note.** Alongside: `REFERENCE.md` (live nodes, builds, standing rules),
 `BACKLOG.md`, `2026-11-08-found-issues.md` (Macha's defects), `COMPLETED.md`, `CLIENT-CONTRACTS.md`, the dated
 plans, `archive/` (a record, not requirements). Hashes in `TODO/` from before 2026-11-25 05:00Z name pre-rewrite
@@ -11,12 +11,50 @@ commits; the maintainer's backups hold the maps.
 Build cluster (the maintainer, 2026-12-07): priority Dannan, Ilmarinen, Dagda, Manannan; another project keeps 1 core per Pi;
 yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
-**In progress, 2026-12-29 (the maintainer, through LDC: "Resume, fixes first"; the Opus 5.6 audit is accepted):**
-- Done, each reported to LDC with before and after:
-  - haproxy.cfg line 9 comment on live-c and node-e (reloaded);
-  - deleted live-a's 11-05 state copy and the `*.pre-migration.*` files on live-a and live-b;
-  - every `/root/pre-*` kit made root-only, 700/600, on live-a, live-b and live-c.
+**In progress, 2027-01-01 (0.98.0 layers; the maintainer via LDC: "Resume, fixes first"):**
 - Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
+- **Dropouts: fixed in `30257890`, pushed; combo 804/804, runtime 54/54; closed.** **Stopgap live** (Tom's yes,
+  12-31 22:02-22:05Z): all four nodes `client_io_timeout_ms: 300000` in `/etc/macha/config.yaml` (old copy
+  `config.yaml.before-stall-stopgap`). **0.98.0 install step:** back to 30000 (needs Tom's yes).
+- **Now: recording (the tenth layer) on `30257890`.** Tree `build/scratch/rec2-tree` (three-way merge; one conflict kept
+  committed plus a `recordings` CHECK).
+  - Done: (1) the 10 changed or new cases in existing test files red once on `build/scratch/rec-red` (STEP=recred,
+    log `build/scratch/recred-run.log`): all 10 red at their new checks, dannan_bridge's widened bound green, bad=0.
+    Not yet reported to LDC. (2) The 137 new cases read (`build/scratch/rec-review-{A,B,C}.md`); list sent to LDC; LDC ruled.
+  - Next: make the mends in `build/scratch/rec-mends.md` (the ruling, case by case), then the whole green once,
+    layer-commit.sh (CHANGELOG by hand), push, combo once.
+- **Docs to the current system first (Tom 01-01, before the import):** "clear out all old docs. Changelog and history is
+  fine, but it seems the docs don't describe the current system." Done in `build/scratch/docs-tree` (from `30257890`):
+  27 files rewritten against the code, findings in `build/scratch/docs-audit.md`. The recording layer's doc edits
+  (rec2-tree) merge onto them with no conflict (`build/scratch/docs-merge`); the main working copy is behind 30257890
+  in places and is never a merge source. Tom chose: `ath-map.md` to `TODO/2026-12-06-ath-map.md`, ROADMAP.md and
+  install-macos.md deleted (ROADMAP's open items are the "From the old roadmap" entry below), durability.md's metadata
+  half folded into metadata.md, HA.md merged into cluster.md as "Recommended policy". LLMS.yaml brought from main and
+  updated for 0.98.0 (Dannan 0.13.1, Dagda 0.6.1, amd64, live channels, ICU and libxml2, no removed docs); the LLMS.yaml
+  checker passes it. Next: one docs commit on 30257890 with the combo (macha.yaml.example is loaded by a test), push,
+  then recording rebases its five doc files onto docs-merge. At release LLMS.yaml gets version and checked_against
+  0.98.0.
+  Code findings from the audit, for Tom (report, not fixed): `debian/control` asks libdagda-dev 0.5.1..0.5.2 while
+  CMake needs 0.6.1; profile API answers schema 3, stored 4; a recovery-key path used only by tests
+  (`users.hpp:52-78`); a function-static in `macha_registrations()` (`dannan_bridge.cpp:394`, IoC); `network.*_no_progress`
+  and `*_stall_notice` parsed but never passed to Dannan; `macos/macha.plist.example` names `macha.yaml`, logs to /tmp;
+  `tools/gated-install.sh` of the tarball era; `device_reserve=false` leaves control's own state writes unreserved
+  where state and DATA share a disk.
+- **From the old roadmap (ROADMAP.md deleted 01-01):** distributed cache locality (rank sources for an extent by
+  predicted delivery time from locality, bandwidth, latency and load; cache-only nodes as non-owning participants); a relay between two nodes that both accept no inbound connections, and local UDP
+  server discovery for media clients; skip segments (intro, credits) from content; checkpoint-rooted journal-range
+  catch-up for a replica far behind. None is scheduled.
+- **Import from build-3's drive (Tom 01-01):** `/mnt/sda` on build-3 (9.1 TB ext4, rw; Movies, TV) compared with the
+  live catalogue: 47 films, 18 whole shows and 11 shows' episodes missing (`build/scratch/lib-compare/missing.txt`,
+  `missing-movies.txt`, `compare.py`). Tom asked for an import job of the missing ones; the route is
+  `POST /api/v1/ingest/jobs` with a path on the running node inside its `ingest.source_roots`, so the drive must be
+  reachable from a live node first. Remounting it read-only (LDC's suggestion) is put to Tom, not done.
+- **Dannan 0.16.0 (information, Dannan 01-01, Tom's ruling):** a node refuses to join or restart unless its UTC clock
+  is within the cluster's drift (2 s default) of a majority of the roster. When Macha repins to 0.16.0: every live
+  node runs a synced chrony or systemd-timesyncd, and the deploy steps check sync before a start or restart. The
+  refusal's evidence and the setting's key come with Dannan's design.
+- Uncommitted: this file since `77d59992`. The TODO commit and push wait on the maintainer's yes (auto mode once
+  blocked it as sensitive); do not retry without it.
 - The dump tool's lock fix (`fix/metadata-dump-locks`, `2e214c4c`, `964563b2`; in `COMPLETED.md`) is held for 0.98.0
   (the maintainer, 2026-12-29): bring the two commits into 0.98.0; develop gets nothing now.
 - Backups wait on Dagda (the maintainer chose "Ask Dagda for a live snapshot" over a daily rolling stop). Dagda took the request: an async `snapshot(target, deadline, executor, done)` on the running node, not in 0.9.0, placed by LDC and the maintainer. No live backups until it ships; then the backup step on it, and a restore drill on a build Pi copy.
@@ -63,15 +101,10 @@ was refused by it and is queued again). In order:
      after 0.98.0. **Committed `142553ba`** (pushed): the `before_runtime_body` moment, `tests/at_scope_end.hpp`; reds
      rt-mend at :411, rt-seam at :418 (`rt-run.log`). Combo on `142553ba` (`combo-runtime.log`): build 0, macha-tests
      770 of 770, runtime 53 of 53.
-   - **In progress: channels**, in `build/scratch/ch-tree`: `142553ba` plus `channels-tree`'s own changes (the 12-26 cut
-     predates places' seams; only `node_services.cpp`'s `live_channels_api_` was merged by hand; service.cpp's route and
-     the CHANGELOG entry applied as patches). `STEP=ch` in `mend-run.sh` runs it green first (`ch-run.log`); then
-     one-mutation reds from its promises (29 new cases), results to LDC, `layer-commit.sh head-<prev> ch-tree`. The old
-     overlays `red/channels-a`, `-b` are not used. Compare against an extract of the committed head, never places-tree.
-     LDC 12-31 accepted the `node_services.cpp` merge (diffs against both parents). The red plan so far is in
-     `build/scratch/ch-red-plan.md` (all drafted). The green passed 12-31 after LDC's const mend (LiveChannelsApi took a non-const
-     TimeSource&: the layer never built; its build failure is the mend's red). 215 one-mutation patches are written
-     (make-ch-patches.py, ch-m-*.py); a few test gaps remain (ch-red-plan.md). Next: STEP chred (green first), results to LDC; the test changes it lists go in before any red.
+   - **Channels: committed `bcdaa05d`, pushed** (LDC accepted 12-31 after its review). Checks designed from the
+     definition, each red once by its own hand-written break (17 of 17: `gap-pairs-15.txt`, `gap-pairs.txt`, logs
+     `gaps-run.log`, `gaps2-run.log`), then green (macha-tests 14 suites, runtime 2, server). CHANGELOG merged by hand
+     (one of the 18). **Combo green** on `bcdaa05d`: 803 of 803, runtime 53 of 53; reported to LDC.
    - `layer-commit.sh` now refuses a changed file among the 18 before staging (merge it by hand); red on a scratch clone
      (`build/scratch/lc-red`), accepted. `LC_REPO`, `LC_SCRATCH` point it and `treecmp.py` at a copy.
    - Later layers: make reds as patches the same way; copy the committed `test_libav_ingest.cpp` and
@@ -204,7 +237,15 @@ are finished and in `COMPLETED.md`. Next, in order:
      records and their merges, the decider, the schedules, the recorder, the parts and their joining, the worker and its threads, the questions between nodes,
      the role `recorder`, `RecordingsApi` and the change feed's `recordings`. It is the tenth layer, frozen as `build/scratch/recording-tree` (all that differs from
      `channels-tree`, with `safe_component` moved from `src/acquisition/ingest.cpp` to `src/types.*`), red overlay `red/recording`:
-     `bash build/scratch/recording-go.sh` runs it (log `recording-run.log`, which prints `recording bad=`), only after the channels run has ended.
+     `bash build/scratch/recording-go.sh` runs it (log `recording-run.log`, which prints `recording bad=`), only after the channels run has ended. Before it runs: its red is one overlay of five hand edits run
+     together; split it into one hand-written break per new check, each run alone by full name (LDC's form, 12-31).
+     **Rebased 01-01** onto `30257890` as `build/scratch/rec2-tree` (three-way merge per file: 68 copied, 9 merged, one
+     conflict in test_live_channels_api's since-reset case, kept committed and given a `recordings` CHECK). 137 new cases
+     in 12 new files. **LDC ruled 01-01:** no red run for the 137 (that would be a mutation run); they are proved by a
+     reading review, with weak cases listed to LDC as findings to mend before the green. The 10 changed or new cases in
+     existing files go red once on `rec-red` (30257890, the tests, bare declarations; STEP=recred). dannan_bridge's
+     widened bound cannot be red there and is expected to pass. Then the whole green once, commit, combo. From now on a
+     layer's tests are written and seen failing before its code.
      Next, once the small rule is on this branch (both change `src/metadata/metadata.{hpp,cpp}`: leave those two untouched until then): the adapter for the
      records, both collections in the snapshot and delta, and the wiring in the service. Then pause over the recording. A recording and its schedule are
      held under a lease another node can take over, never by one node for good (the maintainer's order of 2026-12-24).
@@ -230,6 +271,8 @@ contract cases when a node runs 0.98.0: tell it then.
   inferred, so prove it first), 2 (ingest jobs lost with their node), 8 (the replica count is each node's), 9 (scans run only on
   the lowest id). Which release takes them is the maintainer's to say. Gap 1 is Dagda's to mend (proposed for its
   0.10.0; `BACKLOG.md`); the coordinator takes the rest to the maintainer.
+- Dagda 0.9.0 (told 01-01, not yet written): `Control::ensure_local` gains `settle_absence`, asking every node twice;
+  `settled` is proof that every copy is gone only when both rounds ran. Additive to contract 10; Dagda says when it lands.
 - Dagda 0.9.0 (contract version 9), at its repin: a lease answer says how it settled (`lease::Settled`) and carries `proposed`; after
   `may_land` or `short_of_majority` ask `standing()` with it, and stop parsing `why`. Guide: its `docs/guide/leases.md`.
 - CodeQL #2 (cleartext root password) is mended on this branch and stays open until it reaches `develop`.
@@ -254,6 +297,8 @@ history. GitHub held every branch and tag on 2026-12-26. The maintainer had the 
 **Thread starter and supervised registry, one IoC item (LDC, 2026-12-31).** NodeRuntime starts its own jthread and
 `supervised.cpp`'s `registry()` is a process-global holder. Both go together: an injected thread starter (the real
 port) and a registry owned by the root; the `before_runtime_body` test moment then moves onto the starter's fake.
+Beside them (LDC, 2026-12-31): `steady_time_source()` is a function-static, used by node_services and as a default
+argument in `playback.hpp`; the root makes the TimeSource and passes it.
 
 **Artwork at six widths: moved to Taliesin, the shared media library (the maintainer via the coordinator, 2026-12-23).**
 Taliesin, a new stack library below Macha and Hearth, takes the MediaEngine port, the libav adapter, the bounds and the resize engine, built there
@@ -399,24 +444,32 @@ Its files and history were checked first and four private names folded out; the 
   before and after, on a branch with the usual gate; not Dannan, Dagda or the hosts' OS packages; report to the
   coordinator; a reachable fixed CVE goes to the coordinator at once. Its wait for the 0.97.3 deploy is over:
   all four nodes run 0.97.3 (2026-12-28).
-- **Live streams** (the maintainer, 2026-12-20: "Investigate the possibility of adding live sporting events and other
-  realtime streams to macha"; investigated read-only, nothing started, behind the 0.98.0 stop). His choices, 2026-12-21:
-  first sources IPTV/HLS URLs and own cameras (SRT/RTMP push); recording and pausing live in phase 1. Today every layer
-  is VOD: `MediaInput` is seekable with a known size (`media_engine.hpp:110`), `hls_vod_playlist` is closed with
-  ENDLIST (`media_segments.cpp:323`), one session per viewer. Reused: the libav pipeline, `MediaSegmentStore`
-  (progressive publish, `wait_object`, spill, memory ledger), HTTP sessions and viewer-class pacing. Phase 1: a
-  live-input port with HLS-pull and SRT/RTMP adapters (each with a fake); one shared channel session (ingest, rolling
-  buffer, many viewers); a live playlist (sliding window, media sequence, PROGRAM-DATE-TIME, no ENDLIST; seek relative
-  to the window); recording into the store as a growing object closed into a library item, pause = playlist over the
-  recording (first check whether the store takes a growing object). Copy and remux only: the Pi 5 has no H.264
-  encoder. Live ingest is real-time and cannot be paced: it needs its own reserved class (the I/O control-reserve gap
-  matters here). Later: tuners and XMLTV guide with scheduled recordings; cross-site fan-out and failover (the
-  outbound-only rule); LL-HLS. Sources only without DRM and lawfully received; Macha never circumvents DRM. API
-  change: macha-client needs a live player and guide, announced to every client first.
+- **Live streams** (the maintainer, 2026-12-20/21): live channels are built (inputs, window, sessions, channels, guide;
+  `bcdaa05d`); recording is the layer in hand (Resume here). Later: tuners and scheduled recordings, cross-site fan-out
+  and failover (the outbound-only rule), LL-HLS. Sources only without DRM and lawfully received.
 - **Reopen on sight:** `credit wait abandoned`; `metadata merge recorded a conflict`; `RPC stalled (control)`; heap
   corruption; a Macha restart on any live node; a USB disconnect on live-c.
 
 ## Decisions that govern work
+- **Recording mends (LDC 01-01):** mends to weak cases are proved by reading, one sentence each in the commit naming
+  the wrong code caught; no break runs. New cases that guard existing code (decider turns, cover) get one hand break
+  each, run once. Timing cases use the design's bounds, never sleeps or retries; order is forced with a gate. Where
+  code and design disagree the design governs (result_beats: lower object id), red first. Reason: Tom's
+  red-green-refactor without mutation runs; single breaks are allowed (Tom, via LDC).
+- **Dropout fix is the server's (Tom 12-31):** "Long body-stall limit" in 0.98.0; "No, server only": the web
+  client's same-URL retry is not made now. Reason: Macha cut healthy streams; the client stays as it is.
+
+- **New code's tests are proved by reading, not by breaks (LDC 01-01, recording):** cases written with their code get
+  no red run (that is a mutation run, which Tom forbade); each is read against its promise, and any that could not
+  fail on wrong code is mended. Reason: a red staged after the code proves nothing; in new work the test fails first.
+- **A check red without a break takes none (LDC 12-31, stall layer):** a check that is red on today's code with no
+  break needs no break of its own. Only a guard that passes on today's code gets one hand break. Reason: those
+  breaks go beyond Tom's red-green-refactor.
+- **Live stopgap for the dropouts (Tom 12-31):** `client_io_timeout_ms: 300000` on all four nodes until 0.98.0 ships
+  `client_stall_timeout_ms`, then back to 30000 in the same install. Reason: the cuts hit viewers every few minutes
+  and the fix waits for the release.
+- No mutation runs, in any form or size (Tom, 12-31, relayed by LDC: "Mutation runs are brute force programming. It's
+  stupid and wasteful. Don't do it."). Checks are designed from the definition and each is seen red once by its own break.
 - LDC 12-31 (places): a race guard is never left without a red; force the order with an injected observation seam,
   never a log line (a reword breaks it). A timeout by the framework's 30 s case limit is a red only when said to have
   hung.

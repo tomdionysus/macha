@@ -44,27 +44,24 @@ or dropping its byte accounting.
 ## Current subsystem contracts
 
 - FUSE inode ownership is centralized in
-  `State::reclaim_inode_if_quiescent()`. Namespace operations hold an explicit
+  `FuseFrontend::State::reclaim_inode_if_quiescent()`. Namespace operations hold an explicit
   durable reference from journal admission through the `done` marker. Handles,
   durability, data queues, provisional publication, unconfirmed metadata and
   spool state are independent owners.
 - Metadata history owns disk frame indexes. Reconstruction owns exactly one
   mutable decoded tree and one delta body; only the requested immutable result
   may enter the bounded materialization cache.
-- Hydration owns one fixed worker set and at most `max_inflight` queued/running
-  tasks. It never creates a thread per object.
-- The transport's queues are [Dannan's](https://github.com/tomdionysus/dannan):
-  queued request payloads in separate ordered (metadata), fast-control,
-  control and DATA byte pools; a 128 MiB-bounded outbound queue per session;
-  count-bounded pending replies erased by reply, cancellation, disconnect or
-  shutdown; and a `transport_busy` refusal in place of a reply the queue cannot
-  take, so every admitted request is answered. Macha's messages carry their
-  retained-memory leases across every executor handoff.
-- Retention claims made before a metadata commit are the store's, through a
+- Hydration owns one fixed worker set and at most `hydration.max_inflight`
+  (4) queued or running tasks. It never creates a thread per object.
+- The transport's queues, pending replies and their bounds are Dannan's.
+  Macha's messages carry their retained-memory leases across every executor
+  handoff, and the transport's frames and Macha's holders share the node's one
+  retained-memory ledger (`RetainedMemoryLedger`, `src/retained_memory.hpp`).
+- Retention claims made before a metadata commit are Dagda's, through a
   call with the metadata deadline. Every cluster call names its own deadline
-  (control 2 min, metadata 5 min, object transfer 30 min, presence probe 2
-  min); a call that passes it is cancelled and its request and promise
-  released.
+  (`src/cluster/call_deadline.hpp`: control 2 minutes, metadata 5 minutes,
+  object transfer 30 minutes, presence probe 2 minutes); a call that passes it
+  is cancelled and its request and promise released.
 - Playback probe and subtitle caches have independent count/byte ceilings.
   Provider response caches have a conservative resident-byte ceiling.
 - Failed media-profile publication owns at most 128 results / 4 MiB in each
@@ -80,8 +77,8 @@ or dropping its byte accounting.
   preserve the old owner if an append allocation fails. Raw file descriptors
   used during orphan quarantine are scoped through fsync, rename and failure.
 
-Authoritative indexes are intentionally not caches. Namespace/catalogue trees,
-storage and packed-object indexes, retention claims, membership history and
+Authoritative indexes are intentionally not caches. Namespace and catalogue
+trees, retention claims, Dagda's storage indexes, membership history and
 durable ingest/torrent/hint records are bounded by durable user or disk state.
 Their owning manager releases them on snapshot replacement, explicit prune or
 manager destruction; they must not be evicted merely to satisfy a cache budget.

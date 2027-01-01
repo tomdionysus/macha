@@ -13,16 +13,24 @@ The key is never sent over the network. Every node must nevertheless have the sa
 
 ## Cryptography
 
-- SHA-256 object IDs and plaintext integrity checks.
-- HKDF-SHA256 domain-separated cluster-key derivation.
-- HMAC-SHA256 authenticated transport handshake.
-- Ephemeral X25519 Diffie-Hellman on every connection.
-- HKDF-SHA256 directional session keys.
-- AES-256-GCM transport frames.
-- AES-256-GCM authoritative extents, cache objects and metadata at rest.
-- Random 96-bit GCM nonces from OpenSSL `RAND_bytes`.
+No RSA is used or accepted anywhere in the cluster.
 
-The handshake authenticates peer identity, the negotiated frame ceiling and the ephemeral X25519 exchange. Each peer pair uses one canonical bidirectional connection per transport lane: CONTROL, and DATA for object payloads. Variable-length frames are independently AES-256-GCM protected, and frame type decides a frame's transport priority. The exchange has forward secrecy against later disclosure of the shared cluster key, assuming the endpoint and ephemeral session secrets were not compromised while the session was live.
+- **Transport** is Dannan 0.13.1. Its authentication key and the cluster id are
+  derived from the cluster key with HKDF-SHA256. Every connection runs an
+  ephemeral X25519 exchange and protects each frame with AES-256-GCM under
+  directional session keys. With key custody configured (`custody.credential`,
+  a systemd credential), each node also has an ES256 or Ed25519 identity key.
+  The exchange is classical, not post-quantum.
+- **Storage** is Dagda 0.6.1. It seals extents, cache objects and metadata at
+  rest with AES-256-GCM under a key derived from the cluster key.
+- **Macha's own** uses are SHA-256 object ids and integrity checks, HKDF-SHA256
+  domain-separated keys, HMAC-SHA256 artwork signatures, AES-256-GCM for the
+  sealed user table, and scrypt for passwords, all through OpenSSL.
+
+Each peer pair uses one connection per transport lane: CONTROL, and DATA for
+object payloads. The exchange has forward secrecy against later disclosure of
+the cluster key, provided the endpoints and their ephemeral secrets were not
+compromised while the session was live.
 
 ## Network exposure
 
@@ -30,7 +38,9 @@ The protocol is authenticated; still restrict it with the host/network firewall.
 
 For Internet deployment use routable addressing, explicit forwarding, or a private routed overlay such as WireGuard.
 
-The catalogue/playback HTTP API is separate from the authenticated cluster protocol. It binds to loopback by default. If exposed beyond the local host, restrict it with the host/network firewall.
+The HTTP API is separate from the authenticated cluster protocol. It binds to loopback (127.0.0.1) by default and serves no TLS: put a TLS proxy in front of it to expose it, with an ECDSA or Ed25519 certificate and no RSA-signed certificate in the chain it serves, and restrict it with the host/network firewall.
+
+A node makes outgoing HTTPS calls to third parties: metadata providers (TMDB, MusicBrainz, Open Library), live HTTP sources, and network streams read by the live ingest, which verifies the server's name. Their certificates are theirs and may be RSA; that is accepted on those connections only.
 
 ## HTTP accounts and roles
 
@@ -40,7 +50,7 @@ Every API route requires a session bearer token from `POST /api/v1/session`. The
 
 Roles are capabilities rather than a ladder: `view_status` sees cluster health, `media_viewer` reads and plays media, `importer` acquires, `manager` changes files/namespaces/catalogue matches and resets cluster identity associations, `manage_users` administers accounts. `importer`, `manager` and `manage_users` each imply `media_viewer`, which implies `view_status`; nothing else implies anything. `view_status` is grantable alone, so health can be exposed without exposing media.
 
-The node that founds a cluster starts only once its operator has run `macha-users <state_path> <cluster.key> init`, which asks for root's password and creates `root` (every role) and `anonymous` (`media_viewer`). Only the password's hash is stored; it is never generated or written down in clear. Neither account can be renamed or deleted. Anonymous access is controlled by editing the `anonymous` account's roles, not by configuration -- this is what decides what an unauthenticated television can reach.
+The node that founds a cluster starts only once its operator has run `macha-users <state_path> <cluster.key> init`, which asks for root's password and creates `root` (every role) and `anonymous` (`media_viewer`). Only the password's hash is stored; it is never generated or written down in clear. Neither account can be renamed or deleted. `session.allow_anonymous` (on by default) is the only way to an anonymous session: set it to `false` to close it. While it is on, the `anonymous` account's roles decide what an unauthenticated television can reach. `anonymous` never has a password, so no credential reaches it.
 
 ### Losing the root password
 
@@ -66,13 +76,11 @@ At least one account always holds `manage_users`. Removing the role from the las
 
 Playback control requests use the ordinary API Bearer token. A successful session returns a separate high-entropy capability in each stream URL because native media players cannot reliably attach the permanent API header to every playlist, fragment and range request. Treat the returned stream URL as a temporary bearer secret: anyone who has it can read that session's media until the session is deleted or expires. Capability URLs are scoped to one playback session and generated HLS generation; they do not authenticate cluster RPC or catalogue mutation. Catalogue artwork URLs likewise need no header: each carries an HMAC signature under a cluster-key-derived key and an expiry bucketed to `catalogue.api.artwork_capability_ttl_ms` (30 days by default), so anyone holding one can fetch that artwork until it expires.
 
-Mixed protocol versions fail the handshake rather than downgrade, so a peer cannot be induced to speak an older, weaker version of the exchange.
-
 ## Key loss and compromise
 
 Losing the cluster key makes encrypted cluster data unrecoverable. Back it up separately.
 
-Compromise lets an attacker join the trusted cluster from that point onward. Macha currently has no online cluster-key rotation or per-node cryptographic revocation.
+Compromise lets an attacker join the trusted cluster from that point onward. Macha has no online cluster-key rotation and no per-node revocation.
 
 Forward secrecy protects old transport captures; it does not protect stored encrypted data from someone who later obtains both that data and the cluster key-derived storage key.
 

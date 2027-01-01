@@ -43,7 +43,7 @@ client can show any part of a large library without reading the rest.
 |---|---|
 | `type` | one kind of item; every kind without it |
 | `parent` | only the children of this item |
-| `author`, `series` | only the books naming this author or series |
+| `author`, `series` | only the books naming this author or series; `series` wins when both are given |
 | `title_prefix` | only titles that begin with this, at most 256 bytes |
 | `sort` | `title`, `year`, `added`, each reversed by a leading `-`, or `number` |
 | `limit` | as every list |
@@ -52,9 +52,10 @@ client can show any part of a large library without reading the rest.
 - `offset` is a position in the sorted list, from 0. Past the end the answer is
   `200` with no items.
 - `title_from` starts a list sorted by title at the first title that begins
-  with it or lies beyond it, at most 256 bytes.
+  with it or lies beyond it, at most 256 bytes. It needs `sort` `title` or
+  `-title` (`bad_query` otherwise), and sorts by `title` when `sort` is absent.
 - `number` is an item's place in its set: season, disc, episode and track, or
-  the index in the series. It needs `parent` or `series`.
+  the index in the series. It needs `parent` or `series` (`bad_sort` otherwise).
 - Without `sort`, an artist's children and an author's books go by `year`, any
   other set by `number`, and everything else by `title`.
 
@@ -75,16 +76,32 @@ title, if it was empty or equal to the old one; any other `sort_title` is kept.
 asked, leaving out any that are not there. Beside it only `limit` is taken, no less than
 the number of ids (`bad_limit` otherwise).
 
-**Entries.** Beside the item's own fields, every entry carries `added_ns` (when
-the catalogue first had it), `ancestors` (`{id, kind, title, year}`, nearest first, at most
-4: a track's album and artist) and `references` (`{id, kind, title}`: a book's authors and
-series).
+**Entries.** An item's own fields are `id`, `kind`, `title`, `sort_title`,
+`synopsis`, `parent_id`, `year`, `season_number`, `episode_number`,
+`disc_number`, `track_number`, `aliases`, `external_ids`, `media_ids`,
+`author_ids`, `series` (`[{series_id, index}]`), `language`, `publisher`,
+`published`, `artwork`, `added_ns` (when the catalogue first had it),
+`revision` and `updated_ns`. Beside them every entry carries
+`effective_artwork`, `availability`, `availability_members` (`{total, complete,
+partial, unavailable, unknown}` for a set, otherwise `null`), `ancestors`
+(`{id, kind, title, year}`, nearest first, at most 4: a track's album and
+artist) and `references` (`{id, kind, title}`: a book's authors and series).
 
 `400` refuses a parameter: `bad_type`, `bad_sort`, `bad_offset`, `bad_query` (two starting
-places, a text or list of ids too long, `ids` with a parameter other than `limit`),
+places, a text or list of ids too long, `ids` with a parameter other than `limit`,
+`title_from` under another sort),
 `bad_cursor`, and `stale_cursor` when the order itself has changed since the
 cursor was made (other articles, or a node with another collation): start the
 list again.
+
+## Catalogue search
+
+`GET /api/v1/catalogue/search?q=...` ranks items by relevance to `q`
+(`400 missing_query` without it). `kind` may repeat to keep several kinds
+(`400 bad_kind` for an unknown one); `parent`, `author` and `series` filter as
+in a list. `limit` defaults to 50 and the cursor is a position in the ranking.
+The answer is `{"total", "items", "next_cursor"}`, `total` counting every
+match, each item as in a list.
 
 ## Catalogue change feed
 
@@ -105,6 +122,7 @@ shard replaced meanwhile is `404 stale_shard`: read the list again.
 
 `503 provider_unavailable` means a metadata provider (TMDB, MusicBrainz,
 Open Library) could not answer. When the node knows how long until it may,
-the error carries `retry_after_ms` and the response a `Retry-After` header.
-A MusicBrainz or Open Library rate-limit answer is waited out once by the
-editor's request before it is refused.
+the error carries `retry_after_ms` and the response a `Retry-After` header in
+whole seconds, rounded up. An editor request to MusicBrainz or Open Library
+waits out a short backoff, and tries once more after a failure it can wait
+out, before it is refused.

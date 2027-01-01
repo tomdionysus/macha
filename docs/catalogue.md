@@ -2,13 +2,13 @@
 
 ## Authority
 
-The catalogue is distributed cluster metadata. Scanner/provider processes produce candidate media descriptions, but the committed catalogue is represented by content-addressed CONTROL objects referenced from namespace metadata.
+The catalogue is cluster metadata. The scanner and the metadata editor produce media descriptions; the committed catalogue is a set of content-addressed CONTROL objects in the Dagda control store, reached from the namespace metadata's `catalogue_root`.
 
 External providers are enrichment inputs, not recovery authorities.
 
 ## Structure
 
-The catalogue is split into 64 deterministic shards. Item ID determines its shard. A small manifest contains the optional `ObjectId` for each shard.
+The catalogue is split into 64 shards. An item's id determines its shard. A manifest holds the optional `ObjectId` of each shard and the cluster's sort `articles`.
 
 ```text
 namespace metadata
@@ -30,15 +30,15 @@ immutable media ID
       `--> validated playback profile (format, duration, bitrate and streams)
 ```
 
-A mutation rewrites only affected shards plus the manifest rather than serializing the complete catalogue for every item.
+A mutation rewrites only the shards it changes, and the manifest.
 
 ## Immutable media profiles
 
-An event-driven media-information worker accepts durable hints from ingest,
-cataloguing and the profile API. It orders and deduplicates those hints, probes
-with speculative/background reads below loader priority, and publishes the
-result against the immutable content-derived `macha:` identity rather than a
-mutable path. It does no work while the queue is idle.
+A media-information worker on each node keeps its own persisted queue of
+requests (from ingest, the scanner and the profile API; `requested` before
+`background`). It deduplicates them, probes with speculative reads, and
+stores the result against the content-derived `macha:` identity, not a
+path. It yields to playback, and does no work while its queue is empty.
 
 Playback uses a valid stored profile without media-object reads. If one is
 missing, profile generation remains an optimisation rather than an admission
@@ -53,16 +53,15 @@ Clients can read the validated profile without opening the media:
 GET /api/v1/catalogue/media/{url-encoded-macha-media-id}/profile
 ```
 
-The response contains `schema_version` (currently 4), `media_id`, `format`,
+The response contains `schema_version` (3), `media_id`, `format`,
 `size` (the file's bytes), `duration_ms`, aggregate `bitrate`, and per stream
 `index`, `type`, `codec`, `profile`, `language`, `width`, `height`,
 `channels`, `sample_rate`, `bit_depth`, `level`, `color_transfer`,
 `dolby_vision_profile`, `dolby_vision_compatibility`, `default`, `forced`,
 `bitrate` and `attached_picture`. Every stream field is present, with `0` or
-`""` for a fact the stream does not have. It is served with private immutable
-cache headers and the media ID as its `ETag`: a media ID names its bytes, so
+`""` for a fact the stream does not have. It is served `private, immutable` and the media ID as its `ETag`: a media ID names its bytes, so
 none of this changes. `size` is `null` when this node cannot find the file,
-and that answer is served `no-cache`. `format` is libav's name for what the
+and that answer is served `private, no-cache`. `format` is libav's name for what the
 file is; the playback `container`, which can depend on the file's name, is on
 session facts only.
 
@@ -100,9 +99,9 @@ is the client's to interpolate; past the last entry the file ends at
 its audio list may hold one entry or none.
 
 The index is built once per media id: after the media's background profile,
-or on the first request for a file profiled before it existed. It is stored
-as an immutable DATA object referenced from the catalogue, like artwork, and
-is never built on the playback path. The response is `immutable` with the
+or on the first request when that did not build it. It is stored as an
+immutable DATA object referenced from the catalogue, like artwork, and is
+never built on the playback path. The response is `immutable` with the
 media id as its `ETag`. Codes: `400 bad_media_id`, `404 not_found` (this node
 cannot find the file), `422 keyframes_not_supported` (a container that keeps
 no byte index: only MP4 and Matroska do), `422 keyframes_failed` (the file
@@ -115,8 +114,9 @@ not normally a deferral. The order is:
 | condition | response |
 |---|---|
 | not a `macha:` identity | `400 bad_media_id` |
+| a book's file | `422 profile_not_applicable` with `kind: "book"` |
 | a stored profile exists | `200` |
-| no stored profile | probed there and then at foreground priority, persisted, `200` |
+| no stored profile | probed there and then on the foreground path a session uses, stored, `200` |
 | no stored profile, and this node has no media engine (streaming off) | `404 media_engine_unavailable`: not here; another node may have an engine or the profile |
 | the probe failed | `422 profile_failed`, with `reason` when the engine said why (`source_unreadable`, `source_unsupported`, `source_read_timed_out`) |
 | the media is not resolvable on this node | `202` with `{"status": "pending", "media_id"}`, `Retry-After: 1` and `Location` if background profiling was accepted, otherwise `404 not_found` |
@@ -149,80 +149,54 @@ Credits`, `Ending 2`, `Outro`, `Preview`, `Next Time ...`; `OP` and `ED` as the
 whole title), in any case; adjacent chapters of one kind join. Segments are in
 start order. A media with none answers an empty list. Media the route cannot
 place answers exactly as the profile route does (the table above), with
-`422 segments_not_applicable` for a book. Segments can gain other sources
-later, so the answer is served `no-cache`.
+`422 segments_not_applicable` for a book. The answer is served `no-cache`.
 
 ## Commit protocol
 
-A catalogue mutation reads the current metadata root and uses optimistic concurrency.
+A catalogue mutation starts from this node's own installed head and asks no peer. It uses optimistic concurrency:
 
-Before publishing a successor root:
+- the expected root and the namespace signature must be unchanged, otherwise the commit fails as a conflict;
+- new artwork references are proven present in the Dagda object store (or read as DATA);
+- changed shards and the successor manifest are written to this node's Dagda control store;
+- the namespace metadata is updated from the expected root to the new one, and objects the new root no longer references are retired.
 
-- newly introduced artwork references are verified through ordinary DATA reads;
-- changed shard objects are content-addressed and stored on the committing node; every node present is sent them after the commit;
-- the successor manifest is stored the same way;
-- namespace metadata is CAS-updated from the expected old root to the new root.
-
-A conflicting namespace/catalogue generation retries as a conflict. An absent peer does not block a catalogue edit. A node with no usable namespace yet is infrastructure unavailability and causes scanner work to defer without consuming semantic/provider attempts.
+An absent peer never blocks a catalogue edit. A node without a usable namespace view reports the catalogue unavailable, and scanner work defers without spending provider attempts.
 
 ## Control convergence
 
-The committing node holding the objects is enough to commit. Maintenance separately converges the current manifest and all referenced shards to every active metadata replica.
+Holding the objects locally is enough to commit. The maintenance pass then ensures the current manifest and every shard it names are local, and offers them to every active node. An incomplete offer is retried after 5 s, and until it completes `GET /api/v1/catalogue/status` reports `error_code: "converging"`.
 
-If an active metadata replica loses a control object, the missing immutable object is fetched from another active replica. The committed root remains valid meanwhile; maintenance subsequently converges control objects to all active replicas.
-
-Control garbage collection uses its own live set and grace period. It does not interact with DATA placement. It is the store's sweep, driven by the maintenance pass, and runs only on a node with `maintenance.collect_garbage` set (see [Garbage collection](operations.md#garbage-collection)).
+Two nodes committing from the same head produce conflicting roots. Each maintenance pass reconciles at most one: a three-way merge against their common ancestor. Edits to different items merge; edits to the same item, or to a parent and its child, stay as a recorded conflict and the roots they name stay live. The merged head is installed and converged as above.
 
 ## Artwork
 
-Artwork is DATA, not CONTROL.
+Artwork is DATA, not CONTROL: content-addressed bytes written to this node's Dagda object store, whose own placement and replication keep it. A scanner batch waits for its artwork to be durable before it commits; if that cannot be confirmed, the batch's hints defer with `artwork_durability_unavailable`. Artwork is served by object id from any node that can read it.
 
-`stage_artwork()` content-addresses the downloaded bytes and writes them through the normal distributed DATA store. It therefore obeys the same rules as media extents:
-
-- capacity-aware preferred owner;
-- deterministic fallback when an owner/backend is full or unavailable;
-- `write_copies` copies sought before the write returns;
-- repair toward `replicas`;
-- ordinary DATA reachability GC;
-- optional local small-object packing.
-
-A full node can read artwork remotely without first promoting it into its own full authoritative DATA store.
-
-The catalogue item records role, MIME type and `ObjectId`; it never records a pack filename/offset.
+The catalogue item records role, MIME type and `ObjectId`.
 
 ## Scanner hints
 
-Namespace discovery produces persisted/coalescing path hints. Provider work is bounded and processed in batches. Prepared matches are reconciled together rather than committing one complete catalogue per media file.
+Each node keeps its own persisted queue of path hints and works only its own. Hints come from ingest (priority 100), a manual rescan (80), a namespace change (50) and the periodic scan (10); a namespace change is debounced (`catalogue.scanner.rescan_debounce_ms`, at most `rescan_max_delay_ms`). Only the coordinator, the active node with the lowest id, runs the scheduled discovery passes; any node runs a manual rescan.
+
+Hints are processed in batches of up to 32 against one namespace snapshot, within `max_provider_requests_per_scan` provider requests; past the budget the scanner pauses `provider_batch_delay_ms`. A hint tries at most 5 candidates, one per turn, and `candidate_cursor` records where it is. Prepared matches are committed together, not one catalogue commit per file.
 
 Failures are classified:
 
-- provider/content/parsing failures consume the hint's bounded semantic attempts;
-- catalogue CAS conflicts defer briefly;
-- metadata or DATA availability failures defer without incrementing semantic failure count.
+- provider and content failures count against the hint's attempts (at most 5);
+- a catalogue conflict defers for 500 ms;
+- an unavailable catalogue, namespace, provider or DATA store defers without counting.
 
-This prevents a temporary cluster outage from permanently marking otherwise valid media as failed.
+A hint created after the batch's snapshot may name a file the snapshot lacks; it is deferred with `path_not_yet_visible`, not failed with `path_missing`. Clearing the ingest job that raised a hint removes only that origin: a `failed` hint stays, as the record that its file was never catalogued.
 
-A batch reads one namespace snapshot for all its hints. A hint created after that snapshot was taken may name a file the snapshot cannot contain; it is deferred with `path_not_yet_visible` and looked at again in the next batch, rather than failed with `path_missing`. Clearing the ingest job that raised a hint removes only that origin: a `failed` hint stays, as the record that its file was never catalogued.
+`GET /api/v1/catalogue/hints` lists this node's scanner hints, under `hints`, paged by `id` as every list is ([API conventions](api.md#lists)). Each has `id`, `path`, `priority`, `state` (`queued`, `processing`, `deferred`, `catalogued`, `no_match`, `failed`), `attempts`, `failures`, `candidate_cursor`, `ready_after_unix_ms`, `provider`, `media_id`, `catalogue_item_ids`, `origins` (`source`, `source_ref`, `priority`), `created_unix_ms`, `updated_unix_ms`, `result`, `error_code` and `error`.
 
-`GET /api/v1/catalogue/hints` lists every hint, under `hints`, with its `state` (`queued`,
-`processing`, `deferred`, `catalogued`, `no_match`, `failed`), attempt and
-failure counts, `candidate_cursor`, `provider`, `media_id`,
-`catalogue_item_ids` and `origins`. `result` is a code
-(`matched`, `outside_catalogue_roots`, `ignored_term`, `not_media_file`,
-`no_media_candidate`, `no_provider_match`, `already_stored`,
-`profile_prepared`, `media_not_live`, `manual_existing_item`,
-`manual_metadata`, or `null`), and `error_code` sits beside `error`
-(`path_missing`, `path_not_yet_visible`, `content_not_committed`, `provider_budget_exhausted`,
-`provider_unavailable`, `provider_error`, `catalogue_conflict`,
-`catalogue_unavailable`, `catalogue_error`, `artwork_durability_unavailable`,
-`no_immutable_identity`, `yielded_to_playback`, `media_information_error`).
-The `error` text is for people; act on the codes.
+`result` is `outside_catalogue_roots`, `ignored_term`, `not_media_file`, `no_media_candidate`, `unmatched_by_operator`, `matched <generator>`, `already catalogued`, or `null`. `error_code` is `path_missing`, `path_not_yet_visible`, `content_not_committed`, `provider_budget_exhausted`, `provider_unavailable`, `provider_error`, `catalogue_conflict`, `catalogue_unavailable`, `catalogue_error` or `artwork_durability_unavailable`. The `error` text is for people; act on the codes.
 
 ## HTTP routes
 
 Reads need `media_viewer`; every mutation needs `manager`.
 
-Errors on the `/api/v1/catalogue` routes carry the code as the string `error`, with `message` beside it and any further fields (`reason`, `parent_id`, `kind`, `parent_kind`) at the top level: `{"status": "error", "error": "bad_item", "message": "..."}`. An unexpected failure is `503 catalogue_unavailable`.
+Errors on the `/api/v1/catalogue` routes carry the code as the string `error`, with `message` beside it and any further fields (`reason`, `parent_id`, `kind`, `parent_kind`) at the top level: `{"status": "error", "error": "bad_item", "message": "..."}`. A stale commit is `409 conflict`; any other unexpected failure is `503 catalogue_unavailable`. The two file routes below (Clear Metadata and unmatch) are answered by the management API and use its envelope, `{"status": "<code>", "error": {"code", "message"}}`.
 
 Every item returned carries `availability` (`complete`, `partial`, `unavailable` or `unknown`) and, for a set, `availability_members`: how much of it the reachable cluster holds, as described in [Files and availability](files.md#catalogue-items). They are not part of the item: a `PUT` or `PATCH` body that names them is ignored there.
 
@@ -230,17 +204,17 @@ Every item returned carries `availability` (`complete`, `partial`, `unavailable`
 - `GET /api/v1/catalogue/items` - a sorted, filtered and counted list, or items by `ids`: [Catalogue lists](api.md#catalogue-lists).
 - `GET /api/v1/catalogue/shards` and `GET /api/v1/catalogue/shards/{id}` - the whole catalogue in 64 parts, for a client that keeps a copy: [Catalogue change feed](api.md#catalogue-change-feed).
 - `GET /api/v1/catalogue/search?q=...` - `{"total", "items": [...], "next_cursor"}`, best match first, paged as every list is ([API conventions](api.md#lists)); `total` counts every match, `limit` defaults to 50, and a search without `q` is `400 missing_query`. Case, accents, punctuation and a leading article do not count. Search also takes `kind`, which may repeat (`kind=movie&kind=show`; `movie`, `show`, `season`, `episode`, `artist`, `album`, `track`, `book`, `author`, `series`), and `parent`, which keeps only that item's children; both filter before `limit`, and an unknown kind is `400 bad_kind`. `author=<id>` and `series=<id>` keep only the books naming that author or series.
-- `GET|PUT|PATCH|DELETE /api/v1/catalogue/items/{id}` - the item carries its revision as `ETag: "rev-N"`; `PUT`, `PATCH` and `DELETE` honour `If-Match` with that value and answer a stale one with `409 conflict`.
-  - `PUT` replaces the item's descriptive fields; `media_ids` and `artwork` change only when the body names them, so an edit that leaves them out keeps the item's files and artwork. `PATCH` changes only the fields present, and `null` clears an optional one; an unknown item is `404 not_found`.
+- `GET|PUT|PATCH|DELETE /api/v1/catalogue/items/{id}` - the item carries its revision as `ETag: "rev-N"`; `PUT`, `PATCH` and `DELETE` honour `If-Match` with that value and answer a stale one with `409 conflict`. `PUT` answers `201` for a new item and `200` otherwise; `DELETE` answers `204`, or `404 not_found`.
+  - `PUT` replaces the item's descriptive fields; `media_ids` and `artwork` change only when the body names them, so an edit that leaves them out keeps the item's files and artwork. `PATCH` changes only the fields present, and `null` clears an optional one; a `PATCH` that renames an item also updates its `sort_title` unless a sort title was chosen. An unknown item is `404 not_found`.
   - A `parent_id` must name an existing item of the right kind (season under show, episode under season, album under artist, track under album; movie, show, artist, book, author and series take none): otherwise `400 parent_not_found` with `parent_id`, or `400 bad_parent_kind` with `kind` and `parent_kind`. A body that is not a usable item is `400 bad_item`.
   - A book's `author_ids` and `series` must name existing authors and series: otherwise `400 reference_not_found` with `reference_id`, or `400 bad_reference_kind` with `reference_id`, `kind` and `reference_kind`. Only a book carries them.
   - An edit locks the item against the scanner (`external_ids.macha_metadata_locked`) unless the body says `"lock": false`, which removes the lock.
 - `DELETE /api/v1/catalogue/items/{id}/metadata` - Clear Metadata: removes the item and everything beneath it, and puts every file with their content in the unmatched list as it is (`GET /api/v1/manage/unmatched`), to be identified by hand. No provider is asked, so a bad match is not made again. Answers `204`; `404 not_found`, `409 catalogue_conflict` (`If-Match`).
 - `DELETE /api/v1/catalogue/items/{id}/media/{media_id}` - unmatches one file from the item: the binding goes, and every file with that content is put in the unmatched list as it is (`GET /api/v1/manage/unmatched`), to be identified by hand; no provider is asked, and a scan does not reopen it. An item left with no media is removed, with each item above it left with no children, whoever made it. Answers `{"status": "unmatched", "item", "removed_item_ids"}`, without `item` when it was removed. Codes: `404 not_found`, `404 media_not_bound`, `409 catalogue_conflict` (`If-Match`).
-- `POST /api/v1/catalogue/items/{id}/artwork?role=...&mime=...` - stores the body as artwork (DATA, below) and answers `201` with `role`, `id`, `mime_type`.
-- `GET /api/v1/catalogue/artwork/{object id}` - artwork bytes. Items carry signed artwork URLs (`?exp=...&sig=...`) that need no bearer token and stay byte-identical inside a TTL bucket, so a browser cache keeps them; the response is `immutable` with the object id as its `ETag`.
-- `GET /api/v1/catalogue/media/{id}/profile` - above.
-- `GET /api/v1/catalogue/media/{id}/content` - the file's bytes, below.
+- `POST /api/v1/catalogue/items/{id}/artwork?role=...&mime=...` - stores the body as artwork (DATA, above) and answers `201` with `role`, `id`, `mime_type` and the item's new `ETag`; without `role` or `mime` it is `400 bad_artwork`.
+- `GET /api/v1/catalogue/artwork/{object id}` - artwork bytes. Each artwork entry on an item carries `role`, `id`, `mime_type` and a signed `url` (`?exp=...&sig=...`) that needs no bearer token and stays byte-identical inside a bucket of `catalogue.api.artwork_capability_ttl_ms` (default 30 days), so a browser cache keeps it; an expired URL is recovered by fetching the item again. The response is `public, max-age=<the TTL>, immutable` with the object id as its `ETag` (`304` on `If-None-Match`); a malformed id is `400 bad_id`.
+- `GET /api/v1/catalogue/media/{id}/profile`, `/segments` and `/keyframes` - above.
+- `GET|HEAD /api/v1/catalogue/media/{id}/content` and `.../conversions/{format}` - the file's bytes and its conversions, below.
 - `GET /api/v1/catalogue/hints` - above.
 
 ## Books
@@ -345,9 +319,9 @@ another node converts again.
 
 ## Maintenance liveness
 
-Catalogue maintenance exports two different live sets:
+The catalogue gives Dagda's collector two live sets:
 
-- artwork `ObjectId`s join the ordinary DATA live set;
-- manifest/shard `ObjectId`s join the CONTROL live set.
+- artwork `ObjectId`s, and keyframe indexes, join the DATA live set;
+- the manifest and shard `ObjectId`s, including those of roots held in a recorded conflict, join the CONTROL live set.
 
-Physical GC runs only when the catalogue/metadata view is sufficiently current to make those sets safe.
+The inventory counts as complete only when the metadata view is current and the catalogue root is readable and converged; an incomplete inventory sweeps nothing. Sweeps run only on a node with `maintenance.collect_garbage` set (see [Garbage collection](operations.md#garbage-collection)).

@@ -72,6 +72,7 @@ POST /api/v1/ingest/jobs/{id}/clear
   },
   "staging": {
     "path": "/var/lib/macha/tmp/ingest",
+    "available": true,
     "limit_bytes": 107374182400,
     "disk_bytes": 5368709120,
     "reserved_bytes": 2147483648,
@@ -147,7 +148,7 @@ The `400`s share one code; only the message, the running node's own, tells them 
  "sources": [{"node_id": "...", "local": true, "reachable": true, "as_of_unix_ms": 1790000000000}]}
 ```
 
-Each item is an [ingest job](#the-ingest-job-object) without `files` and without `catalogue.items`, plus `node_id`. `sources` says where the jobs came from and how old they are: the answering node's own are live (`local: true`); another node's are from its last poll, at most about `refresh_interval_ms` old. `reachable: false` means that node's jobs are shown from its last successful poll at `as_of_unix_ms` and may be stale; a node never reached contributes no jobs and has `as_of_unix_ms` null.
+The list is paged by `id` as every list is ([API conventions](api.md#lists)). Each item is an [ingest job](#the-ingest-job-object) without `files` and without `catalogue.items`, plus `node_id`. `sources` says where the jobs came from and how old they are: the answering node's own are live (`local: true`); another node's are from its last poll, at most about `refresh_interval_ms` old. `reachable: false` means that node's jobs are shown from its last successful poll at `as_of_unix_ms` and may be stale; a node never reached contributes no jobs and has `as_of_unix_ms` null.
 
 `GET /api/v1/ingest/jobs/{id}` answers the one job, with `files`, `catalogue.items` and `node_id`. A job another node owns is that node's own answer, asked when the request is made; when that node cannot be asked (unreachable, or it does not answer job detail) the job is as last polled and `catalogue.items` is null. `404 not_found` if no node it has heard from has it.
 
@@ -266,15 +267,28 @@ Each `catalogue.items` entry:
 | `error_code`, `error` | string or null | why this file failed |
 | `catalogue_item_ids` | array of strings | catalogue items the file became |
 
-A track goes to `/Music/<Artist>/<Album>/`, from its tags. A track whose tags name no artist or no album goes under `Unknown Artist` or `Unknown Album`; the catalogue reads those folders back as naming nothing, and matches such a track by its own recording rather than by a release of that name.
+Each `files` entry: `index` (its position, which per-file actions name), `state` (`queued`, `importing`, `paused`, `completed`, `skipped`, `cancelled` or `failed`), `source_path`, `destination_path` (strings), `size`, `copied` (integers), `completed`, `skipped`, `catalogue_candidate` (bools), `error_code`, `error` (strings, null unless `failed`). A file that is not a catalogue candidate (a sidecar or an extra) is imported but not sent to the catalogue.
+
+### Where files go
+
+Each file is probed on the running node and placed under the first root of its kind's scanner provider (`catalogue.scanner.<kind>.roots`; the defaults are shown):
+
+| probed as | destination |
+|---|---|
+| film | `/Movies/<Title (Year)>/<file>` |
+| episode | `/TV/<Series>/Season NN/<file>` (`Unknown Series`, `Season Unknown` when the name does not say) |
+| track | `/Music/<Artist>/<Album>/<file>`, from its tags |
+| book | `/Books/<First author>/<Title>/<file>` (`Unknown Author` when none is known) |
+
+An empty file, a file that probes as nothing, and a file whose kind's scanner provider is off or has no root are not imported. A track whose tags name no artist or no album goes under `Unknown Artist` or `Unknown Album`; the catalogue reads those folders back as naming nothing, and matches such a track by its own recording rather than by a release of that name.
+
+Subtitles and images (`.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`, `.idx`, `.jpg`, `.jpeg`, `.png`, `.webp`) are sidecars: imported beside the media file in the same source folder whose name theirs starts with, and never sent to the catalogue. Generic art (`folder`, `cover`, `poster`, `front`, `backdrop`, `fanart`) follows only when its folder holds one media file. A sidecar with no such media file is left out.
 
 Destinations are compared ignoring case: a folder that already exists under another spelling is reused as spelt (a lowercase release goes into `/Movies/The Lunarian (2015)/`, not a new `/Movies/the lunarian (2015)/`), and a file whose name differs from one already there only by case gets a ` (2)` suffix like any other collision.
 
 A file probing as a film, in a folder of extras under a title with episodes, is an extra of that series. A title is the outermost folder of the source with episodes under it (the source itself only when it holds one series), and its series is the one most of those episodes belong to. The file goes under the series' folder, keeping the folders it has below the title: `<Show>/Featurettes/Season 2/Deleted Scenes.mkv` goes to `/TV/Show/Featurettes/Season 2/Deleted Scenes.mkv`. A folder of extras is one whose name has the word `featurette`, `featurettes`, `extra`, `extras` or `bonus`, or is exactly `behind the scenes`, `deleted scenes`, `interviews`, `trailers` or `shorts`, in any case. An extra is never a film of its own, and is not sent to the catalogue. With no series of its import to claim it, it goes under the title the folder above its extras folder names, keeping its folders from the extras folder down: under the folder of a film of the same import in that title folder (`A Film (2015)/Featurettes/Making Of.mkv` goes to `/Movies/A Film (2015)/Featurettes/Making Of.mkv`); else under a show the library already has by that folder's name, read as a series (`Some Show (2018)/Extras/Interview.mkv`, imported alone, goes to `/TV/Some Show/Extras/Interview.mkv`; an import of the Extras folder itself is read the same way); else under that name read as a film (`/Movies/<Title (Year)>/...`). A file in a folder of extras is never taken for an episode, whatever numbers its name carries (`Featurettes/Season 2 - Episode 1 Breakdown.mkv`).
 
 An episode is named by `S01E02` (also `S01 - E02` and `S1.E2`), `1x02`, or `Season 1 Episode 02`. The series is the name before those numbers, without a running number in front (`10 - Some Show S2e02` is Some Show); with no name before them, it is the folder's name, without a bundle description (`Some Show - The Complete Collection (1990-2007)` is Some Show).
-
-Each `files` entry: `index` (its position, which per-file actions name), `state` (`queued`, `importing`, `paused`, `completed`, `skipped`, `cancelled` or `failed`), `source_path`, `destination_path` (strings), `size`, `copied` (integers), `completed`, `skipped`, `catalogue_candidate` (bools), `error_code`, `error` (strings, null unless `failed`). A file that is not a catalogue candidate (a sidecar, or an extra of a series) is imported but not sent to the catalogue.
 
 ### Ingest job states
 
@@ -298,7 +312,7 @@ What moves a job:
 - When every file is copied or failed the job goes to `cataloguing` if the catalogue still has any of them pending, otherwise straight to `completed`. A `cataloguing` job becomes `completed` when nothing is pending.
 - A job that was `scanning` or `importing` when its node stopped is `queued` again when the node starts.
 
-How the owner's job responds to each action, once the owner applies it (the API's own rules are under [Actions](#actions-1)):
+How the owner's job responds to each action, once the owner applies it (the API's own rules are under [Actions](#actions)):
 
 | action | allowed from | result |
 |---|---|---|
@@ -447,7 +461,7 @@ The query is sent to every enabled Torznab provider on this node. A provider tha
 
 Results come in provider order (providers as configured, each provider's results as its feed listed them); clients sort.
 
-**An `acquisition_ref` is valid for 30 minutes, and only on the node that ran the search.** The magnet or `.torrent` URL behind it never leaves the server. Up to 4096 references are held per node; beyond that the ones closest to expiry are dropped.
+**An `acquisition_ref` is valid for 30 minutes, and only on the node that ran the search.** The magnet or `.torrent` URL behind it never leaves the server; a result with neither is left out. Up to 4096 references are held per node; beyond that an earlier search's references closest to expiry are dropped, and a search that would fill the store alone leaves its remaining results out.
 
 `400 bad_request` if `q` is missing or empty.
 
@@ -509,7 +523,7 @@ Metadata writes merge, so two nodes can change one job at once; every field merg
 
 ### List and inspect
 
-`GET /api/v1/torrents/jobs` answers with every torrent job in the cluster, from the answering node's copy of the metadata with each owner's live figures laid over it: `jobs` (each a [torrent job](#the-torrent-job-object)), `sources` (the torrent-capable nodes whose live figures are shown, as in the ingest list) and `refresh_interval_ms`. It never waits on another node.
+`GET /api/v1/torrents/jobs` answers with every torrent job in the cluster, from the answering node's copy of the metadata with each owner's live figures laid over it: `jobs` (each a [torrent job](#the-torrent-job-object)), `sources` (the torrent-capable nodes whose live figures are shown, as in the ingest list) and `refresh_interval_ms`, paged by `id` as the ingest list is. It never waits on another node.
 
 `GET /api/v1/torrents/jobs/{id}` answers the one job, or `404 not_found`.
 
@@ -535,7 +549,7 @@ Metadata writes merge, so two nodes can change one job at once; every field merg
 
 ### Removal after completion
 
-A job with `remove_after_ms` set is removed that long after it completes -- after its ingest has completed and its catalogue work has settled. The torrent job, its ingest job and the staging payload go, and the job leaves the cluster's list. `failed` and `cancelled` jobs are never removed by themselves. Off unless set, per job or with `torrent.remove_on_complete_after_ms`.
+A job with `remove_after_ms` set is removed that long after it completes: after its ingest has completed and its catalogue work has settled. The torrent job, its ingest job and the staging payload go, and the job leaves the cluster's list. `failed` and `cancelled` jobs are never removed by themselves. Off unless set, per job or with `torrent.remove_on_complete_after_ms`.
 
 ## The torrent job object
 
@@ -594,7 +608,7 @@ A job with `remove_after_ms` set is removed that long after it completes -- afte
 | `node_id` | string or null | the node running the job; null while it awaits one |
 | `pinned_node_id` | string or null | the node the job is pinned to, if any |
 | `live_as_of_unix_ms` | integer or null | how old the live figures are (the owner's rates, bytes, peers, `catalogue`, `publication`); null, with those figures null too, when no live view of the owner is available |
-| `publication` | object or null | how far the owner has published the torrent's verified extents into the store: `{published_extents, extents, published_bytes, bytes, progress_age_ms}`. A finished download is handed to the ingest only once every extent is published, so the ingest adopts them and completes in seconds; until then the job sits in `downloaded` and this is its progress (fraction `published_extents / extents`, amounts in bytes). `progress_age_ms` is how long ago `published_extents` last advanced, on the owner's clock at `live_as_of_unix_ms`: a fraction that stops rising with a growing age is stalled, not slow, and after 10 minutes without progress the owner imports anyway and the ingest copies what is missing. Present from the first verified piece until the ingest is submitted, rising during the download too; "publishing now" is `published_extents < extents`. null when the owner reports none (no live view, or no extent publication for the job) |
+| `publication` | object or null | how far the owner has published the torrent's verified extents into the Dagda store: `{published_extents, extents, published_bytes, bytes, progress_age_ms}`. A finished download is handed to the ingest only once every extent is published, so the ingest adopts them and completes in seconds; until then the job sits in `downloaded` and this is its progress (fraction `published_extents / extents`, amounts in bytes). `progress_age_ms` is how long ago `published_extents` last advanced, on the owner's clock at `live_as_of_unix_ms`: a fraction that stops rising with a growing age is stalled, not slow, and after 10 minutes without progress the owner imports anyway and the ingest copies what is missing. Present from the first verified piece until the ingest is submitted, rising during the download too; "publishing now" is `published_extents < extents`. null when the owner reports none (no live view, or no extent publication for the job) |
 | `waiting_reason` | string or null | why a job that is not moving is waiting, as a code: `extent_publication` (downloaded, waiting for `publication` to complete before the import). null otherwise |
 | `remove_after_ms` | integer or null | see [Removal after completion](#removal-after-completion) |
 | `remove_at_unix_ms` | integer or null | when it will be removed, once completed |
@@ -640,7 +654,7 @@ A job with `remove_after_ms` set is removed that long after it completes -- afte
 
 **`paused` means paused.** A paused or `blocked` torrent is held out of the download engine's queue entirely: it is not checked, downloaded or seeded until it is resumed.
 
-**Handover.** A finished download is paused in `downloaded` until every extent of its payload has been published into the store the ingest commits into. Then its ingest job is submitted, `ingest_job_id` is set and the job becomes `importing`; the ingest adopts the published extents rather than copying the bytes again. This takes seconds to minutes. If publication makes no progress for 10 minutes the job is submitted anyway, and whatever was not published is copied. If there is nothing to wait for (the payload is not being published), submission is immediate.
+**Handover.** A finished download is paused in `downloaded` until every extent of its payload has been published into the Dagda store the ingest commits into. Then its ingest job is submitted, `ingest_job_id` is set and the job becomes `importing`; the ingest adopts the published extents rather than copying the bytes again. This takes seconds to minutes. If publication makes no progress for 10 minutes the job is submitted anyway, and whatever was not published is copied. If there is nothing to wait for (the payload is not being published), submission is immediate.
 
 **After handover** the torrent job mirrors its ingest:
 
@@ -728,5 +742,6 @@ These keys govern what is described here. Their defaults and ranges are in [Stre
 - `ingest.staging_path` must exist. Macha creates it only when it lies inside `state_path` (the default, `<state_path>/tmp/ingest`). A staging directory elsewhere, typically on a disk of its own, is created once by the operator on that disk: then a missing disk leaves it missing, and nothing is staged (adds are refused and downloads held as `staging_unavailable`) instead of being written onto whatever lies under the mount point. Staging resumes by itself when the directory is there again.
 - `ingest.enabled`, `ingest.source_roots`, `ingest.staging_path`, `ingest.staging_limit`, `ingest.max_concurrent_jobs`, `ingest.blocked_retry_ms`, `ingest.copy_chunk_bytes`, `ingest.checkpoint_bytes`
 - `ingest.cleanup.delete_owned_source_on_clear`, `ingest.cleanup.delete_external_source_on_clear`, `ingest.cleanup.delete_owned_source_on_cancel`
-- `torrent.enabled` (requires `ingest.enabled`), `torrent.max_active`, `torrent.max_download_rate`, `torrent.max_upload_rate`, `torrent.disk_threads`
-- `torrent.search.providers` (`name`, `type: torznab`, `url`, `api_key_file`, `max_results`)
+- `torrent.enabled` (requires `ingest.enabled`), `torrent.max_active`, `torrent.accept_new_jobs`, `torrent.remove_on_complete_after_ms`, `torrent.max_download_rate`, `torrent.max_upload_rate`, `torrent.disk_threads`, `torrent.listen_interfaces`, `torrent.listen_port`, `torrent.dht`, `torrent.pex`, `torrent.lsd`, `torrent.upnp`, `torrent.natpmp`, `torrent.log_level`
+- `torrent.search.providers` (`enabled`, `name`, `type: torznab`, `url`, `api_key_file`, `max_results`)
+- `catalogue.scanner.<kind>.roots` and `.enabled`, which decide where an imported file goes

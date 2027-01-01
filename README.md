@@ -16,7 +16,9 @@ Macha is a C++20 distributed filesystem (MachaDFS) and media server for large,
 mostly immutable video, music and book libraries. Files are split into encrypted
 content-addressed extents, placed across ordinary machines, exposed through
 FUSE, indexed in a distributed catalogue, and served directly or through
-in-process FFmpeg remux/transcode pipelines.
+in-process FFmpeg remux/transcode pipelines. Live channels (HLS and other
+network streams, with XMLTV guides) are copied into a live HLS window shared by
+every viewer of the channel.
 
 Every node is an equal peer. Nodes share a cluster key, discover peers through
 bootstrap endpoints, and converge data placement and replicas in the
@@ -29,10 +31,13 @@ This repository is **the node** - the daemon that stores, replicates and serves
 media. The `macha` binary is the server: DFS, catalogue, HTTP API and playback
 engine. The FUSE mount and BitTorrent acquisition are
 [subsystem plugins](docs/operations.md#subsystem-plugins) it loads at start,
-so a node without a plugin file simply lacks that capability. Alongside it sit
-offline tools: `macha-users` for accounts, `macha-recover` for the
-root-password reset procedure, `macha-metadata-dump` and
-`macha-metadata-repair` for forensics. A cluster is
+so a node without a plugin file simply lacks that capability. Live channels
+come from live-input plugins, separate programs that Macha runs and does not
+trust: `macha-live-http` reads M3U channel lists and XMLTV guides over HTTP,
+and on Linux each plugin runs under `macha-live-runner` in a systemd unit of
+its own. Alongside the server sit offline tools: `macha-users` for accounts,
+`macha-recover`, which prints the root-password reset procedure,
+`macha-metadata-dump` and `macha-metadata-repair` for forensics. A cluster is
 several nodes sharing a key.
 
 Players are separate projects and are not in this tree. They reach a node over
@@ -122,14 +127,14 @@ automatically, non-conflicting namespace changes are merged, and incompatible
 alternatives are preserved as durable conflicts rather than silently picking a
 winner.
 
-[Storage](docs/storage.md) and [Durability](docs/durability.md) are the precise
+[Storage](docs/storage.md), [Durability](docs/durability.md) and [Metadata](docs/metadata.md) are the precise
 contract.
 
 ## Installing
 
 Full instructions, including distribution dependencies, supported FFmpeg
 versions, systemd setup, upgrades and removal:
-[Linux](docs/install-linux.md) · [macOS](docs/install-macos.md) ·
+[Linux](docs/install-linux.md) and
 [Quick start](docs/quickstart.md).
 
 On Debian 13 (arm64 or x86-64), from the tomcully.com apt repository, which
@@ -145,9 +150,11 @@ The service is installed disabled, running as the `macha` user; set the node up
 and enable it as [Packaging](docs/packaging.md) says.
 
 Elsewhere, from source. Macha runs on two shared libraries,
-[Dannan](https://github.com/tomdionysus/dannan) 0.12.4 (the cluster transport)
-and [Dagda](https://github.com/tomdionysus/dagda) 0.5.0 (the object store).
-Build and install them first, under `/usr/local`, then Macha:
+[Dannan](https://github.com/tomdionysus/dannan) 0.13.1 (the cluster transport;
+a later 0.13 patch is accepted) and [Dagda](https://github.com/tomdionysus/dagda)
+0.6.1 (the object store; exactly this release). Build and install them first,
+under `/usr/local`, then Macha ([Contributing](CONTRIBUTING.md) lists the other
+build dependencies):
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -156,7 +163,9 @@ sudo cmake --install build
 ```
 
 On Linux this installs the executables, the private `libmacha_core` library
-and plugins under `lib/macha`, a `macha.service` unit, the documentation and an
+and plugins under `lib/macha` (the live-input programs under `lib/macha/live`),
+the `macha.service` unit, the `macha-live-http.socket` and
+`macha-live-http@.service` units, a sysusers file, the documentation and an
 initial `/etc/macha/config.yaml` - copied from
 [`macha.yaml.example`](macha.yaml.example) only when no configuration exists,
 so upgrades never overwrite operator changes. Edit it, create the cluster
@@ -171,16 +180,16 @@ start the service ([Linux](docs/install-linux.md) has the details). Uninstall
 | | |
 |---|---|
 | [Principles and laws](docs/principles-and-laws.md) | [Quick start](docs/quickstart.md) |
-| [Install on Linux](docs/install-linux.md) | [Install on macOS](docs/install-macos.md) |
+| [Install on Linux](docs/install-linux.md) | [Packaging](docs/packaging.md) |
 | [Configuration](docs/configuration.md) | [Acquisition and ingest API](docs/acquisition.md) |
 | [Storage](docs/storage.md) | [Durability](docs/durability.md) |
 | [Metadata replication](docs/metadata.md) | [Cluster and recovery](docs/cluster.md) |
 | [Catalogue](docs/catalogue.md) | [Streaming](docs/streaming.md) |
 | [Operations](docs/operations.md) | [Management API](docs/management.md) |
-| [High availability](docs/HA.md) | [Ownership and GC](docs/ownership.md) |
-| [Files and availability](docs/files.md) | |
+| [High availability](docs/cluster.md#recommended-policy) | [Ownership and GC](docs/ownership.md) |
+| [Files and availability](docs/files.md) | [HTTP API](docs/api.md) |
 | [Architecture](ARCHITECTURE.md) | [Security](SECURITY.md) |
-| [Release notes](CHANGELOG.md) | [Roadmap](ROADMAP.md) |
+| [Release notes](CHANGELOG.md) | |
 | [Validation](VALIDATION.md) | [Contributing](CONTRIBUTING.md) |
 | [Code of conduct](CODE_OF_CONDUCT.md) | |
 

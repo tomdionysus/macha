@@ -1,6 +1,18 @@
 # Completed and tested
 
-Last updated: 2026-12-30. Documents named below without a path are in `archive/`.
+Last updated: 2027-01-01. Documents named below without a path are in `archive/`.
+
+## 2027-01-01 -- 0.98.0: channels and the stall fix committed; the 12-29 audit's fixes
+
+- Channels, find a channel: list, guide, groups and changes (`bcdaa05d`). Combo: macha-tests 803/803, runtime 53/53;
+  33 new cases (live_channels_api 17, live_channel_order 7, live_channels 6, live_http_source 1, live_protocol 1,
+  live_xmltv 1).
+- HTTP: a response body waits for its reader for the stall limit (`30257890`), the live dropouts. Red with no break:
+  http_server :463 and :468, runtime :315; one hand break each for the cut, read, shape, numbers, quiet, default and
+  max checks. Green: http_server 19/19, runtime_dependencies 18/18. Combo 804/804, runtime 54/54. Pushed.
+- The Opus 5.6 audit's live fixes (12-29), each reported to LDC with before and after: the haproxy.cfg line 9
+  comment on live-c and node-e (reloaded); live-a's 11-05 state copy and the `*.pre-migration.*` files on live-a and
+  live-b deleted; every `/root/pre-*` kit made root-only (700/600) on live-a, live-b and live-c.
 
 ## 2026-12-30 -- 0.98.0: step 1, the small rule and four live layers committed
 
@@ -428,7 +440,7 @@ the fourth target to yield the core; json was begun again and ran its whole time
   multipart/byteranges`, unusable headers ignored (200), 416 only for a valid set with nothing satisfiable, 64 specs
   at most, merged and sorted, a deterministic boundary (`fix/http-multirange`); 7 new tests, red 3 on `main`;
   suite 605/605, runtime 31/31 on build-5.
-- The Ath map (`docs/ath-map.md`): Macha's storage, metadata and media-id model for Ath's cutover; Ath answered its
+- The Ath map (now `TODO/2026-12-06-ath-map.md`): Macha's storage, metadata and media-id model for Ath's cutover; Ath answered its
   eleven questions; the settled decisions are in ACTIVE.md.
 - Identifying data scrubbed (the maintainer: rewrite and force-push): the session's commits on
   `feature/stack-config`, `fix/split-ac3-seek` and `docs/ath-map` rewritten with filter-repo, tip trees unchanged;

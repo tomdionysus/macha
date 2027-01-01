@@ -13,15 +13,15 @@ Macha ships as one Debian package, `macha`, for Debian trixie (arm64 and x86-64)
 | `/usr/lib/macha/plugins/` | the FUSE and torrent subsystem plugins |
 | `/usr/lib/macha/live/` | the live plugins and the runner that starts them; only their units run these |
 | `/usr/lib/systemd/system/macha.service` | the unit, installed disabled |
-| `/usr/lib/systemd/system/macha-live-http.socket`, `macha-live-http@.service` | the sandbox of the live plugin for HTTP sources, installed disabled; the node does not use it yet |
+| `/usr/lib/systemd/system/macha-live-http.socket`, `macha-live-http@.service` | the sandbox of the live plugin for HTTP sources, installed disabled; enable the socket on a node with `live.sources` |
 | `/usr/lib/sysusers.d/macha.conf` | the `macha` system user, in the `fuse` group |
 | `/etc/macha/config.yaml` | the configuration, a conffile: the example until the operator edits it |
 | `/etc/macha/macha.yaml.example` | the example, kept for comparison |
 | `/usr/share/doc/macha/` | the documentation |
 
-It depends on `libdannan0.13` (0.13.1 or later, below 0.14) and `libdagda0.6.1` through
-`${shlibs:Depends}`, on `fuse3`, and on systemd's sysusers; it recommends `dannan-tools` for
-`dannan-custody`.
+It depends on the Dannan and Dagda runtime libraries it was linked against (through
+`${shlibs:Depends}`), on `fuse3`, and on systemd's sysusers; it recommends `systemd` and
+`dannan-tools` for `dannan-custody`.
 
 ## Installing
 
@@ -83,16 +83,20 @@ and DATA are never deleted by the package.
 
 ## Building the package
 
-On Debian trixie, with the stack's packages installed (`libdannan-dev`, `libdagda-dev`):
+On Debian trixie, from the top of the source tree, with the stack's `-dev` packages
+(`libdannan-dev`, `libdagda-dev`) available from the apt repository:
 
 ```bash
-sudo apt install dpkg-dev devscripts equivs
-sudo mk-build-deps -i -r debian/control
+sudo apt install dpkg-dev
+sudo apt build-dep ./
 tools/build-deb.sh
 lintian build-deb/*.changes
 ```
 
+Extra arguments to `tools/build-deb.sh` go to `dpkg-buildpackage`. The `macha` and `macha-dbgsym`
+packages, the `.buildinfo` and the `.changes` land in `build-deb/`.
+
 The version comes from `git describe`: the tag `0.97.0` gives `0.97.0`; a build three commits later
-`0.97.0+git3.gabc1234`. A tag must match `project(macha VERSION ...)` in `CMakeLists.txt`. The tests
-are not run by the package build (`nocheck` by default): they run at the release gate on the build
-machines, under sanitizers too.
+`0.97.0+git3.gabc1234`; a tree with uncommitted changes adds `.dirty`. A tag must match `project(macha VERSION ...)` in `CMakeLists.txt`. The tests
+are not run by the package build (`nocheck` by default): they run at the release gate and in CI
+(`tools/ci.sh`, `.github/workflows/ci.yml`).

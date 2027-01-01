@@ -122,8 +122,8 @@ holds is unavailable; what this node holds and a peer lacks is what repair
 sends it. A peer that cannot answer leaves what only it might hold
 `unknown`, and the node asks it again after a backoff (1 s, doubling to 5
 minutes); an answer clears it. The held ledger, the trie comparison and the
-survey are [Dagda's](https://github.com/tomdionysus/dagda); Macha lays the
-survey over its namespace as the per-path counts above.
+survey are Dagda's; Macha lays the survey over its namespace as the per-path
+counts above (`AvailabilityService`, `src/service/availability_service.cpp`).
 
 The survey runs in the maintenance pass, as background work, and none runs
 while a disk is still being seeded. It is repeated when something could

@@ -79,7 +79,7 @@
   another unit, malformed, or naming more than 64 ranges is ignored and the whole body is `200`; it was `416`.
   `416 bad_range` is kept for a valid range set none of whose ranges lies in the body. An empty body ignores
   `Range`. This covers media content, conversions, direct play and every other ranged route.
-- Docs: [the Ath map](docs/ath-map.md) maps Macha's filesystem, stored formats and their owners for the move
+- Docs: [the Ath map](TODO/2026-12-06-ath-map.md) maps Macha's filesystem, stored formats and their owners for the move
   into Ath.
 
 ## 0.97.1: the packaged node mounts FUSE
