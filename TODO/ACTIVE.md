@@ -13,12 +13,19 @@ yield a claim when the scheduler asks.
 After a compaction, resume from this plan unprompted. Peer messages are not the maintainer's approval.
 **In progress, 2027-01-01 (0.98.0 layers; the maintainer via LDC: "Resume, fixes first"):**
 - **Now first: the intro scanner as 0.97.4** (Tom 01-01 "Now, and live early"). Worktree `build/wt-scanner`, branch
-  `feature/intro-scanner` off tag 0.97.3, local only: 9110413c, f04c9eb3 and 6b5084fe cherry-picked cleanly (slices A-C,
-  fingerprint alignment, Chromaprint window, stored/swept/served). Next, in order: read the three diffs against 0.97.3's
-  store-port code (the sweep's scheduling, IoC, memory ledger); Chromaprint -dev on the build Pi; release build + suite
-  on the cluster (patch rule); weigh `add94cb1` (segment clock) in; bump 0.97.4, CHANGELOG, docs/catalogue.md; a run on
-  one node on Tom's yes; Chernobyl answers an intro; then the deb and the rest on his yes; carry into 0.98.0. Web client
-  skip button: commit, push and live deploy on Tom's yes, done by that session; phone client building press-only.
+  `feature/intro-scanner` off tag 0.97.3, local only: 9110413c, f04c9eb3, 6b5084fe cherry-picked cleanly.
+  - Done: release build + suite of the three on build-6, green 01-01 22:30Z (3/3 suites, 265 s; Dannan 0.12.4 and
+    Dagda 0.5.0 built into `/root/macha-scanner/prefix` there; script `build/scratch/scanner/build.sh`).
+  - Review found: the catalogue shard format goes 0023 -> 0024, unreadable by 0.97.3 (their catalogue writes fail while
+    mixed, their GC holds via Reachability.complete, a restarted 0.97.3 node has no catalogue); every node swept every
+    season in the same order (4x reads). A failed fingerprint is not retried until restart (left as is).
+  - In progress, uncommitted in the worktree: the stagger (`season_walk_order` in skip_segments; node_services passes
+    the node id to MediaInformationService) and `test_each_node_sweeps_the_seasons_in_its_own_order`. Next: red once
+    (the order ignoring the key) and green on build-6 (`macha-tests <case>`; rm the .o on restore), the suite once,
+    commit; bump 0.97.4, CHANGELOG (name the format change), docs/catalogue.md, README line, LLMS.yaml; push the
+    branch; one rolling pass on Tom's yes (LDC told first); Chernobyl answers an intro (unverified that its title
+    card gives 15 s of shared audio); deb; carry into 0.98.0.
+  - Web client skip button: committed, pushed, live deploy relayed (that session's). Phone client building press-only.
 - Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
 - **Dropouts: fixed in `30257890`, pushed; combo 804/804, runtime 54/54; closed.** **Stopgap live** (Tom's yes,
   12-31 22:02-22:05Z): all four nodes `client_io_timeout_ms: 300000` in `/etc/macha/config.yaml` (old copy
@@ -58,7 +65,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   5 min (rsync `--timeout=120`; never skips on), deletes a staged copy once its job completes, waits under 300 GiB
   free, resumes from `done.tsv`; log `/mnt/diskB/import/driver.log`. 48 done, none failed, at 18:52Z 01-01
   (restarted then at job 48). Rate about 12 MB/s (ingest is the slower step). build-3's wifi dropped 18:01-18:12Z and
-  19:11-19:31Z (the scheduler cleared the claim then; retaken 19:32Z, the driver's retry resumed job 48); live-a reaches build-3 only at its wlan0 address. Claim import on build-3 is 0 cores (Tom's order, below) until
+  19:11-19:31Z (the scheduler cleared the claim then; retaken 19:32Z, the driver's retry resumed job 48); live-a reaches build-3 only at its wlan0 address. **Stalled since 01-01 23:49Z at 56 done** (job 57 is Grey's Anatomy): build-3's wlan0 reaches nothing on 192.0.2.x, not even the gateway, while its wired side works; told LDC 01-02 10:10Z (not my host); the driver retries every 5 min. Claim import on build-3 is 0 cores (Tom's order, below) until
   01-02 23:04Z. At the end: restore build-3's `authorized_keys.before-macha-import`, release the claim, rerun
   `compare.py`, check failures. Check: a file job's subtitles; the second replica reaching another site;
   `catalogue/hints?state=` seemed to ignore its filter (report, not fix).
@@ -487,6 +494,10 @@ Its files and history were checked first and four private names folded out; the 
 - **Fingerprint skip intros go live early (Tom 01-01, "Now, and live early"), superseding "Into 0.98.0".** Ported now onto
   0.97.3 as a patch release (branch `feature/intro-scanner`), then carried into 0.98.0; each deploy on his yes. Earlier: Chernobyl "should skip by now"; the chapter-only route cannot
   find its intro. He chose "Into 0.98.0" over after it. Web and phone clients are to add a skip button.
+- **0.97.4 goes live in one rolling pass (Tom 01-02)**, no long one-node trial: the 0024 catalogue format is unreadable
+  by 0.97.3, so a mixed cluster lasts only the minutes of the pass.
+- **The intro sweep is staggered by node (Tom 01-02):** each node orders seasons by the hash of its node id and the
+  season, so four nodes do not read and decode the same episode at once.
 - **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
   cluster rules just have to deal." The import runs under a 0-core claim and does not yield or queue for cores.
 - **Docs commits get no tests (Tom 01-01):** a docs-only commit gets no build or test run; unrelated work never
