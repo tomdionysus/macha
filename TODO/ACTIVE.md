@@ -80,7 +80,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     cancels it; plus fingerprint attempted only for a lasting outcome. Then -Werror build, platform check, the whole
     suite once on the final head, the diff with counts to LDC, then the install request to Tom. If a red test's code
     changes after its red run, run it again without the mend and say so in the commit.
-    **Progress (14:40Z):** all three mend steps written in the worktree. Full versions set aside in
+    **Progress (15:55Z):** all three mend steps written in the worktree. Full versions set aside in
     `build/scratch/reds-0975/full/` and `all-steps.patch`; the worktree holds step (2) only (`step1.patch`).
     - Step (2), the union, built and run on mars: R4a failed at its LAST check (line 964, the dot), R4b at its LAST
       (line 1009, 60 s back over 120 s), as LDC required. The old tests brought to the rules passed
@@ -102,12 +102,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       docs/catalogue.md (the fingerprint retry). They go in with the commits they describe.
     - Reds rerun at 78591675 with the fixed helper (`reds-rerun.log`): all eight red, R1 at 843/844 conflicts == 1,
       R1b 873-875 and its 60 s timeout, R2 387, R3 911-917, R4a 963, R4b 1007, (5) 1388, the new test 1434.
-    - Full mend (steps 2-4) built on mars, 14:30Z (`full-run.log`): seven of eight reds green, and
-      hydration_catalogue 75/75, metadata_merge 21/21, storage_metadata 59/59, media_playback 27/27. R1b still fails,
-      now by the 60 s timeout (service_root 18/19). The debug run (`r1b-debug.log`) shows the conflict reconciled
-      (items=4); why the later write is not seen is being traced.
-    - Next: find R1b's cause and mend it; all green; commits in order; -Werror build, platform check, suite once;
-      report to LDC with R1's test fault; the install request to Tom.
+    - Full mend (steps 2-4) green on mars (`full-run.log`, `r1b-fix-run.log`): all eight reds, hydration_catalogue
+      75/75, metadata_merge 21/21, storage_metadata 59/59, media_playback 27/27, service_root 19/19. R1b's 60 s was a
+      test fault (nodes stopped by hand while the repair gates were shut); the stops are removed, R1b rerun red at
+      873-875 without the mend.
+    - Commits on `fix/catalogue-merge-loss` (local, unpushed): 109828dc the reds. The final file states are in
+      `build/scratch/reds-0975/final/`; the worktree's catalogue.cpp/hpp hold the union step (from step1.patch).
+    - Next: commit the union (catalogue.cpp/hpp step 2, metadata.cpp/hpp, the three adapted old tests from final/),
+      build it and run R4a/R4b (last assertions) and the adapted tests once; commit two-stage (final catalogue.cpp/hpp,
+      docs/metadata.md); commit the retry (media_information.cpp/hpp, docs/catalogue.md); -Werror build, platform
+      check, suite once on the head; report to LDC with both test faults; the install request to Tom.
     **Install request must say:** until 0.98.0 something a person deletes from the catalogue during heavy writing can
     occasionally reappear, and deleting it again removes it (agreed known limit); no person-edit marker exists on items,
     so a person's edit can lose to a later automatic one at a higher revision (known limit for 0.98.0); it can be undone
