@@ -58,8 +58,18 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     stop pruning such a conflict stands for ever): a third red for that. Design in a few lines plus the reds to LDC
     before the mend is written in full.
     **0.97.5 state (01-02):** worktree `build/wt-merge`, branch `fix/catalogue-merge-loss` off 78591675, local only.
-    Written, not built: R2 `test_a_skip_entry_changed_on_both_sides_merges_the_same_either_way`
-    (tests/test_hydration_catalogue.cpp). Design sent to LDC and accepted in shape: (1) writes stop pruning
+    Written, not built, uncommitted in the worktree: R2
+    `test_a_skip_entry_changed_on_both_sides_merges_the_same_either_way` (tests/test_hydration_catalogue.cpp); R1
+    `test_a_catalogue_write_after_a_head_merge_keeps_both_sides`, R1b
+    `test_another_nodes_catalogue_write_after_a_head_merge_keeps_both_sides`, R3
+    `test_history_keeps_a_standing_catalogue_conflicts_ancestor` (end of tests/test_service_root.cpp; helper
+    fork_catalogue stores a foreign head forked from the ancestor record, the catalogue repair held at its
+    maintenance gate). R1 must go red at `catalogue_conflicts == 1` after the write; if it passes, the upsert did
+    not merge the heads first and the test is wrong. Next: R2 with sides exchanged is in R2 already; the test for
+    (5) in tests/test_media_playback.cpp beside `test_the_information_service_finds_a_seasons_intro` (a lost
+    fingerprint is made again: the catalogue has erase_media_skip inside its draft only, so the loss is simulated
+    through the fork helper or a new public erase, to decide); R4a/R4b and the DISABLED_ deletion case; build on a
+    Pi, each red alone, then reds to LDC together. Design sent to LDC and accepted in shape: (1) writes stop pruning
     catalogue_root conflicts, only reconcile or resolve_conflict removes one; (2) reconcile does M = merge(ancestor,
     left, right), then merge(installed, live, M); (3) merge_catalogue_snapshots never fails: both sides changed an item
     -> higher revision, then later updated_ns, then operator<=>, WARN naming the item, both revisions and both root
@@ -71,7 +81,16 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     a head that never saw it merges in (the head union, metadata_merge.cpp "Standing conflicts from either head"), so
     an item deleted since the reconcile reappears. R4 tests it. Told LDC it cannot be told apart without a format
     change (the conflict holds installed_dot only); proposed (b) known limit for 0.97.5 and (a) an alternative dot
-    in 0.98.0; awaiting LDC's ruling. Also owed: a person's edit must not lose to a scan by "later write wins" (or it
+    in 0.98.0. **LDC ruled (b) for 0.97.5, (a) in 0.98.0** (union always: a returned conflict costs an unwanted
+    change, never a lost write), with: in the second merge (installed, live, M) live wins where both changed a value
+    with no revision (profile, index, skip); a reconcile whose result equals live writes no new root or dot, only
+    removes the conflict (own path if commit always sets the dot); the limit in full (an item the losing side added or
+    edited and someone deleted after the reconcile comes back). R4a: reconcile on one head, unrelated write on the
+    other, merge, repair: root and dot unchanged, C gone. R4b: as R4a with a profile or skip changed after the
+    reconcile: the later change stands. The deletion case as a DISABLED_ test with its cause, enabled in 0.98.0.
+    The install request tells Tom in plain words: until 0.98.0 something a person deletes from the catalogue during
+    heavy writing can occasionally reappear, and deleting it again removes it; a known limit agreed with the install.
+    **0.98.0 item:** the conflict records the alternative root's dot (format change, own design, for the roll then). Also owed: a person's edit must not lose to a scan by "later write wins" (or it
     is named to Tom as a known limit); the mixed 0.97.4/0.97.5 roll stated from the code (who remakes a merge, that
     they settle on one head); keep.sh runs until all four are on 0.97.5. Reds R1 (also with the write from another
     node), R2 (also with sides exchanged), R3, R4 and the test for (5), each red at its own assertion.
