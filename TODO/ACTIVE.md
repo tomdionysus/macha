@@ -57,43 +57,42 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     happens when the merge's ancestor is compacted away (reconcile `continue`s, catalogue.cpp:1436-1439; once writes
     stop pruning such a conflict stands for ever): a third red for that. Design in a few lines plus the reds to LDC
     before the mend is written in full.
-    **0.97.5 state (01-02):** worktree `build/wt-merge`, branch `fix/catalogue-merge-loss` off 78591675, local only.
-    Written, not built, uncommitted in the worktree: R2
-    `test_a_skip_entry_changed_on_both_sides_merges_the_same_either_way` (tests/test_hydration_catalogue.cpp); R1
-    `test_a_catalogue_write_after_a_head_merge_keeps_both_sides`, R1b
-    `test_another_nodes_catalogue_write_after_a_head_merge_keeps_both_sides`, R3
-    `test_history_keeps_a_standing_catalogue_conflicts_ancestor` (end of tests/test_service_root.cpp; helper
-    fork_catalogue stores a foreign head forked from the ancestor record, the catalogue repair held at its
-    maintenance gate). R1 must go red at `catalogue_conflicts == 1` after the write; if it passes, the upsert did
-    not merge the heads first and the test is wrong. Next: R2 with sides exchanged is in R2 already; the test for
-    (5) in tests/test_media_playback.cpp beside `test_the_information_service_finds_a_seasons_intro` (a lost
-    fingerprint is made again: the catalogue has erase_media_skip inside its draft only, so the loss is simulated
-    through the fork helper or a new public erase, to decide); R4a/R4b and the DISABLED_ deletion case; build on a
-    Pi, each red alone, then reds to LDC together. Design sent to LDC and accepted in shape: (1) writes stop pruning
-    catalogue_root conflicts, only reconcile or resolve_conflict removes one; (2) reconcile does M = merge(ancestor,
-    left, right), then merge(installed, live, M); (3) merge_catalogue_snapshots never fails: both sides changed an item
-    -> higher revision, then later updated_ns, then operator<=>, WARN naming the item, both revisions and both root
-    ids; deleted on one side and edited on the other -> kept, WARN; profile/index/skip -> operator<=> (skip: one with
-    segments first); check the profile double gives a total order; (4) history is not compacted past a standing
-    conflict's ancestor, the hold ending with the conflict; with no ancestor anywhere the conflict waits (never
-    blocking the next), its roots retained, its count in status, and the restore decides it by resolve_conflict;
-    (5) fingerprint attempted only for a lasting outcome. Open (LDC's hole): a reconciled conflict can come back when
-    a head that never saw it merges in (the head union, metadata_merge.cpp "Standing conflicts from either head"), so
-    an item deleted since the reconcile reappears. R4 tests it. Told LDC it cannot be told apart without a format
-    change (the conflict holds installed_dot only); proposed (b) known limit for 0.97.5 and (a) an alternative dot
-    in 0.98.0. **LDC ruled (b) for 0.97.5, (a) in 0.98.0** (union always: a returned conflict costs an unwanted
-    change, never a lost write), with: in the second merge (installed, live, M) live wins where both changed a value
-    with no revision (profile, index, skip); a reconcile whose result equals live writes no new root or dot, only
-    removes the conflict (own path if commit always sets the dot); the limit in full (an item the losing side added or
-    edited and someone deleted after the reconcile comes back). R4a: reconcile on one head, unrelated write on the
-    other, merge, repair: root and dot unchanged, C gone. R4b: as R4a with a profile or skip changed after the
-    reconcile: the later change stands. The deletion case as a DISABLED_ test with its cause, enabled in 0.98.0.
-    The install request tells Tom in plain words: until 0.98.0 something a person deletes from the catalogue during
-    heavy writing can occasionally reappear, and deleting it again removes it; a known limit agreed with the install.
-    **0.98.0 item:** the conflict records the alternative root's dot (format change, own design, for the roll then). Also owed: a person's edit must not lose to a scan by "later write wins" (or it
-    is named to Tom as a known limit); the mixed 0.97.4/0.97.5 roll stated from the code (who remakes a merge, that
-    they settle on one head); keep.sh runs until all four are on 0.97.5. Reds R1 (also with the write from another
-    node), R2 (also with sides exchanged), R3, R4 and the test for (5), each red at its own assertion.
+    **0.97.5 state (01-02, 12:40Z):** worktree `build/wt-merge`, branch `fix/catalogue-merge-loss` off 78591675,
+    local only, nothing committed (Tom's rule: commit once the layer is green; LDC agreed). **Reds done and accepted by
+    LDC** (log and patch in `build/scratch/reds-0975/`): R2 `test_a_skip_entry_changed_on_both_sides_merges_the_same_either_way`
+    red at REQUIRE one.has_value(); R1 `test_a_catalogue_write_after_a_head_merge_keeps_both_sides` red at
+    conflicts == 1; R1b `test_another_nodes_catalogue_write_after_a_head_merge_keeps_both_sides` same; R3
+    `test_history_keeps_a_standing_catalogue_conflicts_ancestor` red at the ancestor after compaction; (5)
+    `test_a_fingerprint_that_failed_once_is_tried_again` red at its 20s wait; R4a
+    `test_a_returning_reconciled_conflict_leaves_the_catalogue_as_it_is` and R4b `..._keeps_a_later_change` red at
+    REQUIRE conflicts == 1 (the union step). The deletion case `test_a_returning_reconciled_conflict_keeps_a_later_deletion`
+    is an unregistered [[maybe_unused]] function (the framework has no DISABLED_). Red runs on mars `/root/macha-scanner`
+    (b-macha, prefix; rsync the worktree there, build `--target macha-tests` -j1, run `--serial --filter <name>`).
+    **LDC's order for the mend, commits made once all green, in this order:** (1) the reds; (2) the union: merge never
+    fails, writes and head merges keep catalogue conflicts, history held for a standing conflict's ancestor, reconcile
+    still one-stage: R4a and R4b must then fail at their LAST assertion (new root/dot; 60 s value back); if either
+    passes, stop and tell LDC; this commit must never ship alone; (3) two-stage reconcile M = merge(ancestor, left,
+    right), live' = merge(installed, live, M) with live winning unrevised values, and a reconcile equal to live writes
+    nothing but removes the conflict: all green; (4) the sweep retry for (5): the delay through the scheduler or clock
+    the service already has (no sleep, no new thread), growing to a cap on repeated failure, one failing episode not
+    stopping the others (name the test that shows it, add it red first if none), at most one retry pending, stop
+    cancels it; plus fingerprint attempted only for a lasting outcome. Then -Werror build, platform check, the whole
+    suite once on the final head, the diff with counts to LDC, then the install request to Tom. If a red test's code
+    changes after its red run, run it again without the mend and say so in the commit.
+    **Step (2) written, not built (12:40Z):** merge_catalogue_snapshots rewritten (CatalogueMergeRules; items by
+    revision, updated_ns, value; deletion gives way to edit; unrevised values by fixed total order, skip with segments
+    first; a deleted parent, author or series named by the other side restored; WARN with both sides' names);
+    prune_superseded_conflicts no longer touches catalogue conflicts; compact_history_if_safe refuses while a
+    later_installed catalogue conflict's heads have a common ancestor in history. Old tests brought to the rules:
+    test_catalogue_three_way_merge, the storage prune case ("removed" now prunes 1), test_the_catalogue_root_follows_its_dot
+    (the decided conflict comes back). Still to do in (2): reconcile passes its root names to the rules.
+    **Install request must say:** until 0.98.0 something a person deletes from the catalogue during heavy writing can
+    occasionally reappear, and deleting it again removes it (agreed known limit); no person-edit marker exists on items,
+    so a person's edit can lose to a later automatic one at a higher revision (known limit for 0.98.0); it can be undone
+    (no format change); the store-copy stop minutes; the mixed 0.97.4/0.97.5 roll stated from the code. keep.sh runs
+    until all four are on 0.97.5. Chernobyl had no segments on any node at 12:00Z (5 catalogue_root lines in 25 min).
+    **0.98.0 list, by name:** the conflict records the alternative root's dot, and
+    test_a_returning_reconciled_conflict_keeps_a_later_deletion is registered with it.
     **Tom 01-02, into 0.98.0:** media marked segment-scanned or not, and a reset that queues a rescan; with the web
     client's per-source scan state (chapter, fingerprint: not attempted, in progress, done, failed, when; chapter count;
     post-credits as a kind). Contract to web client and Core before building. Next: watch the conflict rate
@@ -581,6 +580,12 @@ Its files and history were checked first and four private names folded out; the 
 - **Catalogue merge rules (LDC 01-02, accepted in shape):** the same inputs give the same root on every node; a
   one-item clash holds back nothing else; deleted-vs-edited keeps the item with a WARN; a conflict with no ancestor
   anywhere waits and is decided by the restore through resolve_conflict.
+- **Catalogue conflicts stand until reconciled (LDC R4 ruling 01-02):** the head union always keeps them; a later
+  root does not supersede one, since it still lacks the other side. A returning conflict costs an unwanted change
+  (a deletion can come back until 0.98.0 records the alternative dot), never a lost write.
+- **0.97.5 commit order (LDC 01-02, under Tom's commit-when-green rule):** reds, union, two-stage reconcile, sweep
+  retry, as separate commits made once all are green; the red runs' logs kept; a red re-run without the mend if its
+  code changes.
 - **The intro sweep is staggered by node (Tom 01-02):** each node orders seasons by the hash of its node id and the
   season, so four nodes do not read and decode the same episode at once.
 - **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
