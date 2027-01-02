@@ -1268,6 +1268,29 @@ MACHA_FAST_TEST("media_playback", test_a_seasons_fingerprints_become_its_intro_s
            SkipSegment{SkipSegmentKind::intro, 60'000, 90'000, SkipSegmentSource::chapter}));
 }
 
+MACHA_FAST_TEST("media_playback", test_each_node_sweeps_the_seasons_in_its_own_order) {
+    std::vector<std::string> seasons;
+    for (int s = 0; s < 16; ++s)
+        seasons.push_back("test:season:show-" + std::to_string(s));
+    const auto rank = [](std::string_view key, const std::string& season) {
+        const auto text = std::string(key) + "\n" + season;
+        return object_id(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    };
+    std::set<std::string> firsts;
+    for (const std::string key : {"node-a", "node-b", "node-c", "node-d"}) {
+        const auto order = season_walk_order(seasons, key);
+        // Every season once, ordered by the hash of the key and the season.
+        REQUIRE(order.size() == seasons.size());
+        CHECK(std::set<std::string>(order.begin(), order.end()).size() == seasons.size());
+        for (size_t i = 1; i < order.size(); ++i)
+            CHECK(rank(key, order[i - 1]) < rank(key, order[i]));
+        CHECK(season_walk_order(seasons, key) == order);
+        firsts.insert(order.front());
+    }
+    // Four nodes do not all start on the same season.
+    CHECK(firsts.size() > 1);
+}
+
 namespace {
 
 // Answers each file's fingerprint from the words given for its path.

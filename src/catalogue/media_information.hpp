@@ -76,6 +76,8 @@ class MediaInformationService {
     // last matched.
     std::set<std::string, std::less<>> fingerprint_attempted_;
     std::map<std::string, std::string, std::less<>> season_matched_;
+    // The node id: this node's season order, so the nodes share the sweep out.
+    const std::string sweep_key_;
 
     std::optional<std::pair<std::string, FsEntry>> source_for(std::string_view media_id) const;
     bool media_is_live(std::string_view media_id) const;
@@ -95,7 +97,7 @@ class MediaInformationService {
 
     MediaInformationService(FileSystem&, CatalogueManager&, std::shared_ptr<MediaEngine>,
                             const std::filesystem::path& state_path,
-                            ProfilePublisher profile_publisher = {});
+                            ProfilePublisher profile_publisher = {}, std::string sweep_key = {});
     ~MediaInformationService();
 
     void start();

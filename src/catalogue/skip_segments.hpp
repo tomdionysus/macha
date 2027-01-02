@@ -55,6 +55,12 @@ inline constexpr int64_t skip_segment_min_shared_ms = 15'000;
 std::map<std::string, std::vector<SkipSegment>, std::less<>>
 season_intro_segments(const std::map<std::string, MediaAudioFingerprint, std::less<>>& season);
 
+// The order a node sweeps seasons in: by the hash of its key (the node id), a
+// newline and the season id, so each node starts where the others do not and
+// skips what another has stored.
+std::vector<std::string> season_walk_order(std::vector<std::string> season_ids,
+                                           std::string_view walk_key);
+
 // The segments a media answers with: its chapters', and a fingerprint segment
 // only of a kind no chapter names. In start order.
 std::vector<SkipSegment> merge_skip_segments(std::vector<SkipSegment> chapters,

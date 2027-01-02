@@ -70,9 +70,11 @@ struct MediaInformationService::Flight {
 MediaInformationService::MediaInformationService(FileSystem& fs, CatalogueManager& catalogue,
                                                  std::shared_ptr<MediaEngine> engine,
                                                  const std::filesystem::path& state_path,
-                                                 ProfilePublisher profile_publisher)
+                                                 ProfilePublisher profile_publisher,
+                                                 std::string sweep_key)
     : fs_(fs), catalogue_(catalogue), engine_(std::move(engine)),
-      hints_(state_path / "media-information"), profile_publisher_(std::move(profile_publisher)) {}
+      hints_(state_path / "media-information"), profile_publisher_(std::move(profile_publisher)),
+      sweep_key_(std::move(sweep_key)) {}
 
 MediaInformationService::~MediaInformationService() {
     stop();
@@ -505,9 +507,14 @@ bool MediaInformationService::sweep_skip_segments(const std::stop_token& stop) {
         if (episode.parent_id)
             for (const auto& media_id : episode.media_ids)
                 seasons[*episode.parent_id].push_back(media_id);
-    for (const auto& [season_id, media_ids] : seasons) {
+    std::vector<std::string> season_ids;
+    season_ids.reserve(seasons.size());
+    for (const auto& [season_id, _] : seasons)
+        season_ids.push_back(season_id);
+    for (const auto& season_id : season_walk_order(std::move(season_ids), sweep_key_)) {
         if (stop.stop_requested())
             return false;
+        const auto& media_ids = seasons.at(season_id);
         if (media_ids.size() < 3)
             continue;
         std::map<std::string, ObjectId, std::less<>> stored;

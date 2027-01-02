@@ -2,6 +2,7 @@
 #include "catalogue/skip_segments.hpp"
 
 #include "codec.hpp"
+#include "crypto.hpp"
 #include "media/fingerprint_alignment.hpp"
 
 #include <algorithm>
@@ -159,6 +160,28 @@ season_intro_segments(const std::map<std::string, MediaAudioFingerprint, std::le
             static_cast<int64_t>(std::llround(static_cast<double>(ranges[i]->length) * item_ms));
         out[ids[i]].push_back({SkipSegmentKind::intro, start, end, SkipSegmentSource::fingerprint});
     }
+    return out;
+}
+
+std::vector<std::string> season_walk_order(std::vector<std::string> season_ids,
+                                           std::string_view walk_key) {
+    const auto rank = [&](const std::string& season_id) {
+        std::string text(walk_key);
+        text += '\n';
+        text += season_id;
+        return object_id(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+    };
+    std::vector<std::pair<ObjectId, std::string>> ranked;
+    ranked.reserve(season_ids.size());
+    for (auto& season_id : season_ids) {
+        auto id = rank(season_id);
+        ranked.emplace_back(id, std::move(season_id));
+    }
+    std::sort(ranked.begin(), ranked.end());
+    std::vector<std::string> out;
+    out.reserve(ranked.size());
+    for (auto& [_, season_id] : ranked)
+        out.push_back(std::move(season_id));
     return out;
 }
 
