@@ -57,7 +57,7 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     happens when the merge's ancestor is compacted away (reconcile `continue`s, catalogue.cpp:1436-1439; once writes
     stop pruning such a conflict stands for ever): a third red for that. Design in a few lines plus the reds to LDC
     before the mend is written in full.
-    **0.97.5 state (01-02, 12:40Z):** worktree `build/wt-merge`, branch `fix/catalogue-merge-loss` off 78591675,
+    **0.97.5 state (01-02, 13:05Z):** worktree `build/wt-merge`, branch `fix/catalogue-merge-loss` off 78591675,
     local only, nothing committed (Tom's rule: commit once the layer is green; LDC agreed). **Reds done and accepted by
     LDC** (log and patch in `build/scratch/reds-0975/`): R2 `test_a_skip_entry_changed_on_both_sides_merges_the_same_either_way`
     red at REQUIRE one.has_value(); R1 `test_a_catalogue_write_after_a_head_merge_keeps_both_sides` red at
@@ -79,13 +79,28 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     cancels it; plus fingerprint attempted only for a lasting outcome. Then -Werror build, platform check, the whole
     suite once on the final head, the diff with counts to LDC, then the install request to Tom. If a red test's code
     changes after its red run, run it again without the mend and say so in the commit.
-    **Step (2) written, not built (12:40Z):** merge_catalogue_snapshots rewritten (CatalogueMergeRules; items by
-    revision, updated_ns, value; deletion gives way to edit; unrevised values by fixed total order, skip with segments
-    first; a deleted parent, author or series named by the other side restored; WARN with both sides' names);
-    prune_superseded_conflicts no longer touches catalogue conflicts; compact_history_if_safe refuses while a
-    later_installed catalogue conflict's heads have a common ancestor in history. Old tests brought to the rules:
-    test_catalogue_three_way_merge, the storage prune case ("removed" now prunes 1), test_the_catalogue_root_follows_its_dot
-    (the decided conflict comes back). Still to do in (2): reconcile passes its root names to the rules.
+    **Progress (13:05Z):** all three mend steps written in the worktree. Full versions set aside in
+    `build/scratch/reds-0975/full/` and `all-steps.patch`; the worktree holds step (2) only (`step1.patch`).
+    - Step (2), the union, built and run on mars: R4a failed at its LAST check (line 964, the dot), R4b at its LAST
+      (line 1009, 60 s back over 120 s), as LDC required. The old tests brought to the rules passed
+      (three-way merge, root-follows-dot, storage_metadata 59/59). merge.cpp had been written against stack-config:
+      `added_ns` and `articles` do not exist at 78591675 and were removed (carry them into 0.98.0).
+    - R1's red was for the wrong reason: accept_commit merges the heads about 1 s later, so R1 wrote before any
+      conflict existed. fork_catalogue now waits for the merge's conflict. That changes every red's code: all eight
+      reds are being rerun at 78591675 from `build/scratch/reds-0975/tree-reds` (log `reds-rerun.log`). Say so in
+      the reds commit.
+    - R1b still red after (2): the one-stage reconcile drops the later write; step (3) fixes it.
+    - Step (3) written: reconcile merges M over the ancestor, then M into live over the installed root (installed =
+      left for a head-merge conflict, base otherwise) with live winning unrevised values; a result equal to live only
+      removes the conflict (CatalogueManager::remove_conflict, root and dot untouched); old_artwork is live's.
+    - Step (4) written: a thrown fingerprint is retried per file (1 s doubling to 10 min) while the season goes on;
+      a thrown sweep is retried the same way; one pending retry time (skip_sweep_retry_at_) in the worker's existing
+      wait; attempted only for a lasting answer. New red for the third property:
+      `test_a_file_that_keeps_failing_to_fingerprint_does_not_hold_up_its_season` (red on the step (2) tree).
+    - Docs in the worktree: docs/metadata.md (catalogue conflicts stand until reconciled; the two-stage merge),
+      docs/catalogue.md (the fingerprint retry). They go in with the commits they describe.
+    - Next: read reds-rerun.log; build the full tree; all named cases green; commits in order; -Werror build,
+      platform check, suite once; report to LDC with R1's test fault; the install request to Tom.
     **Install request must say:** until 0.98.0 something a person deletes from the catalogue during heavy writing can
     occasionally reappear, and deleting it again removes it (agreed known limit); no person-edit marker exists on items,
     so a person's edit can lose to a later automatic one at a higher revision (known limit for 0.98.0); it can be undone
