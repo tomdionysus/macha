@@ -106,12 +106,13 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
       75/75, metadata_merge 21/21, storage_metadata 59/59, media_playback 27/27, service_root 19/19. R1b's 60 s was a
       test fault (nodes stopped by hand while the repair gates were shut); the stops are removed, R1b rerun red at
       873-875 without the mend.
-    - Commits on `fix/catalogue-merge-loss` (local, unpushed): 109828dc the reds. The final file states are in
-      `build/scratch/reds-0975/final/`; the worktree's catalogue.cpp/hpp hold the union step (from step1.patch).
-    - Next: commit the union (catalogue.cpp/hpp step 2, metadata.cpp/hpp, the three adapted old tests from final/),
-      build it and run R4a/R4b (last assertions) and the adapted tests once; commit two-stage (final catalogue.cpp/hpp,
-      docs/metadata.md); commit the retry (media_information.cpp/hpp, docs/catalogue.md); -Werror build, platform
-      check, suite once on the head; report to LDC with both test faults; the install request to Tom.
+    - Commits on `fix/catalogue-merge-loss` (local, unpushed): 109828dc the reds, 1a9c01a8 the union, eb0e773a
+      two-stage reconcile, 9b7617f5 the retry; the head equals `build/scratch/reds-0975/final/`. The union tree on
+      mars (`union-run.log`): R4a fails at its last check (973, the dot), R4b at its last (1018, 120 s); the adapted
+      test_catalogue_three_way_merge, test_the_catalogue_root_follows_its_dot, the skip-entry and history tests and
+      storage_metadata 59/59 pass.
+    - Next: -Werror build, platform check, suite once on 9b7617f5; report to LDC with both test faults; the install
+      request to Tom.
     **Install request must say:** until 0.98.0 something a person deletes from the catalogue during heavy writing can
     occasionally reappear, and deleting it again removes it (agreed known limit); no person-edit marker exists on items,
     so a person's edit can lose to a later automatic one at a higher revision (known limit for 0.98.0); it can be undone
