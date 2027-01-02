@@ -12,7 +12,7 @@ sudo apt update && sudo apt install build-essential cmake pkg-config \
   libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev \
   fuse3 libfuse3-dev \
   libavformat-dev libavcodec-dev libavutil-dev \
-  libswscale-dev libswresample-dev \
+  libswscale-dev libswresample-dev libchromaprint-dev \
   libboost-dev libtorrent-rasterbar-dev
 
 # Fedora

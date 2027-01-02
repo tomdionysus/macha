@@ -1,5 +1,20 @@
 # Current release
 
+## 0.97.4: intros found by their audio
+
+- Catalogue: a season's intros are found from the audio its episodes share, not only from chapter titles. Each
+  node, in the background and at speculative priority, fingerprints an episode's opening window (the first ten
+  minutes, or the first quarter of a shorter file) with Chromaprint and stores the fingerprint as an immutable
+  DATA object. A season of at least three fingerprinted episodes is matched: an episode's intro is the longest
+  run of audio, at least 15 s, it shares with at least two others. `GET .../segments` serves these as
+  `source: "fingerprint"`, and a chapter's segment of the same kind wins. Each node walks the seasons in its own
+  order, drawn from its node id, so the nodes share the sweep. A build without libchromaprint serves chapter
+  segments alone; the package now builds with it.
+- Upgrade: the catalogue shard format moves from MCAT0023 to MCAT0024 to hold the fingerprints. A 0.97.3 node
+  cannot read a 0024 shard: its catalogue writes fail and it keeps serving its last view until it is upgraded,
+  and a 0.97.3 node restarted in that time starts with no catalogue. Nothing is lost meanwhile: a node collects
+  garbage only once it has read the whole current catalogue. Upgrade every node in one rolling pass.
+
 ## 0.97.3: unforeseeable multipart boundaries; the unit starts after the clock is set
 
 - API: each `multipart/byteranges` response separates its parts with a boundary drawn from 16 random bytes. In

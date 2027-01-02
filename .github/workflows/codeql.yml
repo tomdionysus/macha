@@ -34,7 +34,7 @@ jobs:
             build-essential cmake pkg-config git ca-certificates \
             libssl-dev libcurl4-openssl-dev libyaml-cpp-dev zlib1g-dev libboost-dev \
             fuse3 libfuse3-dev \
-            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev libchromaprint-dev \
             libtorrent-rasterbar-dev
 
       - name: Build and install Dannan

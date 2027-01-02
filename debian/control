@@ -17,6 +17,7 @@ Build-Depends:
  libavutil-dev,
  libswscale-dev,
  libswresample-dev,
+ libchromaprint-dev,
  libtorrent-rasterbar-dev,
  libdannan-dev (>= 0.12.4),
  libdannan-dev (<< 0.13~),

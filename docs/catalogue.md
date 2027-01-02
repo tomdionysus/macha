@@ -153,7 +153,8 @@ start order. A media with none answers an empty list.
 
 Fingerprint segments are background work, never on a request's path. Each node
 sweeps when it starts and after each new profile, one file or one season at a
-time between its other media work: an episode's opening window (the first ten
+time between its other media work, walking the seasons in an order drawn from
+its node id so the nodes start apart and share the work: an episode's opening window (the first ten
 minutes, or the first quarter of a shorter file) is decoded at speculative
 priority and fingerprinted with Chromaprint, and the fingerprint is stored as
 an immutable DATA object beside the media's keyframe index. A season of at
