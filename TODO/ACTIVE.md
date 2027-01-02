@@ -56,7 +56,25 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     keep the copies on the nodes, read them at leisure, union; remove after the restore. Fix design must say what
     happens when the merge's ancestor is compacted away (reconcile `continue`s, catalogue.cpp:1436-1439; once writes
     stop pruning such a conflict stands for ever): a third red for that. Design in a few lines plus the reds to LDC
-    before the mend is written in full. Worktree for the fix: off 78591675, not 0.98.0's work.
+    before the mend is written in full.
+    **0.97.5 state (01-02):** worktree `build/wt-merge`, branch `fix/catalogue-merge-loss` off 78591675, local only.
+    Written, not built: R2 `test_a_skip_entry_changed_on_both_sides_merges_the_same_either_way`
+    (tests/test_hydration_catalogue.cpp). Design sent to LDC and accepted in shape: (1) writes stop pruning
+    catalogue_root conflicts, only reconcile or resolve_conflict removes one; (2) reconcile does M = merge(ancestor,
+    left, right), then merge(installed, live, M); (3) merge_catalogue_snapshots never fails: both sides changed an item
+    -> higher revision, then later updated_ns, then operator<=>, WARN naming the item, both revisions and both root
+    ids; deleted on one side and edited on the other -> kept, WARN; profile/index/skip -> operator<=> (skip: one with
+    segments first); check the profile double gives a total order; (4) history is not compacted past a standing
+    conflict's ancestor, the hold ending with the conflict; with no ancestor anywhere the conflict waits (never
+    blocking the next), its roots retained, its count in status, and the restore decides it by resolve_conflict;
+    (5) fingerprint attempted only for a lasting outcome. Open (LDC's hole): a reconciled conflict can come back when
+    a head that never saw it merges in (the head union, metadata_merge.cpp "Standing conflicts from either head"), so
+    an item deleted since the reconcile reappears. R4 tests it. Told LDC it cannot be told apart without a format
+    change (the conflict holds installed_dot only); proposed (b) known limit for 0.97.5 and (a) an alternative dot
+    in 0.98.0; awaiting LDC's ruling. Also owed: a person's edit must not lose to a scan by "later write wins" (or it
+    is named to Tom as a known limit); the mixed 0.97.4/0.97.5 roll stated from the code (who remakes a merge, that
+    they settle on one head); keep.sh runs until all four are on 0.97.5. Reds R1 (also with the write from another
+    node), R2 (also with sides exchanged), R3, R4 and the test for (5), each red at its own assertion.
     **Tom 01-02, into 0.98.0:** media marked segment-scanned or not, and a reset that queues a rescan; with the web
     client's per-source scan state (chapter, fingerprint: not attempted, in progress, done, failed, when; chapter count;
     post-credits as a kind). Contract to web client and Core before building. Next: watch the conflict rate
@@ -537,6 +555,13 @@ Its files and history were checked first and four private names folded out; the 
 - **No way back from a stored-format change; mend forward (LDC 01-02, after the 0.97.4 pass):** once a node writes
   MCAT0024, 0.97.3 cannot read it, so a fault is fixed forward and 0.97.3 is never reinstalled. A stored-format change
   that rules out going back is named in the request for the yes, and belongs in a minor version, not a patch.
+- **0.97.5 now, for the catalogue merge loss (Tom 01-02, "0.97.5 now"):** reds first, no stored-format change so it can
+  be undone, nothing else in it; release build and suite on the cluster, rolling pass on his yes. The import pauses at
+  the job boundary until it is live ("Pause at next job"). All lost data on the live cluster is found and restored
+  (Tom: "You must also discover and fix all lost data"), by LDC's plan: store copies taken in each node's install stop.
+- **Catalogue merge rules (LDC 01-02, accepted in shape):** the same inputs give the same root on every node; a
+  one-item clash holds back nothing else; deleted-vs-edited keeps the item with a WARN; a conflict with no ancestor
+  anywhere waits and is decided by the restore through resolve_conflict.
 - **The intro sweep is staggered by node (Tom 01-02):** each node orders seasons by the hash of its node id and the
   season, so four nodes do not read and decode the same episode at once.
 - **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
