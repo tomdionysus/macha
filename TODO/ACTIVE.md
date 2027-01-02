@@ -30,7 +30,36 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     11:15Z, live-b 11:17Z, live-c 11:18Z, node-e 11:20Z; each health ok at 0.97.4, config kept (client_io_timeout_ms
     300000), web 200, all peers connected. After: all four 12800 catalogue items, no open conflicts; a burst of
     resolved `catalogue_root` merge conflicts while all four swept at start (11 on live-b in 15 min, then about 1),
-    none open. The 0.97.3 deb is marked DO-NOT-INSTALL (no way back: MCAT0024). Next: watch the conflict rate
+    none open. The 0.97.3 deb is marked DO-NOT-INSTALL (no way back: MCAT0024).
+    **Suspected loss, being checked (LDC 01-02):** merge_catalogue_snapshots returns {} when both sides changed one
+    media_skip entry (catalogue.cpp:892-911); the root conflict is then pruned as superseded by the next ordinary
+    catalogue write (prune_superseded_conflicts, metadata.cpp:691, via mutate_delta), dropping everything the losing
+    side wrote since the ancestor, not only skip entries. fingerprint_media marks attempted before it fingerprints.
+    Journals since 11:15Z: 69 catalogue_root conflicts recorded, 3 reconciled (against 3 and 1 in the day before).
+    Items gone since the 01-01 13:20Z listing: 2 movies (Judex episode 10, Color Me Bad), cause not known yet.
+    Owed: fingerprints made and now absent, dunfaire's journal, a losing root diffed against the live one, the
+    setting that stops the sweep; then to Tom with a recommendation (a patch release now if loss is real). The fix
+    (LDC's acceptance): reds for different items on two heads plus an upsert before repair, and for a skip entry on
+    both sides; a write never discards a standing catalogue conflict; derived data merges by a fixed rule; attempted
+    only for a lasting outcome.
+    **Tom 01-02: "0.97.5 now", import paused at the job boundary (driver stopped 11:29Z, no ingest running; resume
+    line in driver.log), and "You must also discover and fix all lost data on the live cluster."** LDC's order: (1)
+    reds, fix, 0.97.5 (no stored-format change, so it can be undone; same root on every node; a one-item clash holds
+    back nothing else; -Werror, platform check, suite once; diff and reds to LDC before the install request); (2) read
+    one stopped node's control store (not live-a) during the install's own stop, read-only, tried first on a test store,
+    its length in the install request; (3) a report of what differs, sorted into on-purpose / regenerated / really
+    lost, with people's edits listed for Tom; (4) restore only the really lost, through the ordinary write path, on Tom's
+    yes. Evidence: `build/scratch/merge-evidence/` (history copies every 3 min by keep.sh; 54 conflicts, 32 losing
+    roots in losing-roots.txt; decoder catalogue_conflicts.cpp). Grace 30 days on all four (shards kept to about
+    2027-02-01). Stores: live-a 7.3G, live-b 6.9G, node-e 628M, live-c 1.7G. LDC later: copy each node's control
+    store during its own install stop (after the service is down; all four, live-a included, minutes in the request),
+    keep the copies on the nodes, read them at leisure, union; remove after the restore. Fix design must say what
+    happens when the merge's ancestor is compacted away (reconcile `continue`s, catalogue.cpp:1436-1439; once writes
+    stop pruning such a conflict stands for ever): a third red for that. Design in a few lines plus the reds to LDC
+    before the mend is written in full. Worktree for the fix: off 78591675, not 0.98.0's work.
+    **Tom 01-02, into 0.98.0:** media marked segment-scanned or not, and a reset that queues a rescan; with the web
+    client's per-source scan state (chapter, fingerprint: not attempted, in progress, done, failed, when; chapter count;
+    post-credits as a kind). Contract to web client and Core before building. Next: watch the conflict rate
     settle; Chernobyl (season `tmdb:season:87108:1`) had no segments yet at 11:25Z, recheck with
     `build/cutover/stage-0.97.4/segs.py` on live-a; report to Tom (including that the yes was asked without saying
     there is no way back); tag and merge on his word; sanitizers on CI once it reaches develop (CI runs on develop and main only); carry into 0.98.0.
