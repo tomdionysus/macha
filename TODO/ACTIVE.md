@@ -19,12 +19,21 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   - Review found: the catalogue shard format goes 0023 -> 0024, unreadable by 0.97.3 (their catalogue writes fail while
     mixed, their GC holds via Reachability.complete, a restarted 0.97.3 node has no catalogue); every node swept every
     season in the same order (4x reads). A failed fingerprint is not retried until restart (left as is).
-  - In progress, uncommitted in the worktree: the stagger (`season_walk_order` in skip_segments; node_services passes
-    the node id to MediaInformationService) and `test_each_node_sweeps_the_seasons_in_its_own_order`. Next: red once
-    (the order ignoring the key) and green on build-6 (`macha-tests <case>`; rm the .o on restore), the suite once,
-    commit; bump 0.97.4, CHANGELOG (name the format change), docs/catalogue.md, README line, LLMS.yaml; push the
-    branch; one rolling pass on Tom's yes (LDC told first); Chernobyl answers an intro (unverified that its title
-    card gives 15 s of shared audio); deb; carry into 0.98.0.
+  - Done: the stagger (`season_walk_order` in skip_segments; node_services passes
+    the node id to MediaInformationService) and `test_each_node_sweeps_the_seasons_in_its_own_order`. 01-02: red
+    (the order ignoring the key: 3 rank checks and `firsts.size() > 1` failed) and green with `macha-tests --serial
+    --filter <case>` on build-6, suite 3/3 (285 s); committed `021ba6d3`. Bump `78591675` (0.97.4: CHANGELOG names
+    MCAT0024 and the rolling pass; libchromaprint-dev added to debian/control, both CI workflows and the quickstart,
+    since the package built without it); branch pushed to origin. Deb `macha_0.97.4+git.g78591675_arm64.deb` built in a
+    trixie container on build-6 (`build/scratch/scanner/deb.sh`; lintian clean; depends libchromaprint1) in
+    `build/debs/0.97.4/`. **Rolling pass done 01-02 on Tom's yes** (`build/cutover/stage-0.97.4/node.sh`): live-a
+    11:15Z, live-b 11:17Z, live-c 11:18Z, node-e 11:20Z; each health ok at 0.97.4, config kept (client_io_timeout_ms
+    300000), web 200, all peers connected. After: all four 12800 catalogue items, no open conflicts; a burst of
+    resolved `catalogue_root` merge conflicts while all four swept at start (11 on live-b in 15 min, then about 1),
+    none open. The 0.97.3 deb is marked DO-NOT-INSTALL (no way back: MCAT0024). Next: watch the conflict rate
+    settle; Chernobyl (season `tmdb:season:87108:1`) had no segments yet at 11:25Z, recheck with
+    `build/cutover/stage-0.97.4/segs.py` on live-a; report to Tom (including that the yes was asked without saying
+    there is no way back); tag and merge on his word; sanitizers on CI once it reaches develop (CI runs on develop and main only); carry into 0.98.0.
   - Web client skip button: committed, pushed, live deploy relayed (that session's). Phone client building press-only.
 - Backup plan, the maintainer's answers: daily copies of state and `/etc/macha` on each node's diskB, 7 daily plus 4 weekly, the lock first, no media copy. The draft is `build/2026-12-29-backup-plan.md`, untracked. Losing every node loses `cluster.key` and the backups with it; told plainly, accepted.
 - **Dropouts: fixed in `30257890`, pushed; combo 804/804, runtime 54/54; closed.** **Stopgap live** (Tom's yes,
@@ -65,8 +74,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
   5 min (rsync `--timeout=120`; never skips on), deletes a staged copy once its job completes, waits under 300 GiB
   free, resumes from `done.tsv`; log `/mnt/diskB/import/driver.log`. 48 done, none failed, at 18:52Z 01-01
   (restarted then at job 48). Rate about 12 MB/s (ingest is the slower step). build-3's wifi dropped 18:01-18:12Z and
-  19:11-19:31Z (the scheduler cleared the claim then; retaken 19:32Z, the driver's retry resumed job 48); live-a reaches build-3 only at its wlan0 address. **Stalled since 01-01 23:49Z at 56 done** (job 57 is Grey's Anatomy): build-3's wlan0 reaches nothing on 192.0.2.x, not even the gateway, while its wired side works; told LDC 01-02 10:10Z (not my host); the driver retries every 5 min. Claim import on build-3 is 0 cores (Tom's order, below) until
-  01-02 23:04Z. At the end: restore build-3's `authorized_keys.before-macha-import`, release the claim, rerun
+  19:11-19:31Z (the scheduler cleared the claim then; retaken 19:32Z, the driver's retry resumed job 48); live-a reaches build-3 only at its wlan0 address. Stalled 01-01 23:49Z to 01-02 10:12Z at 56 done (build-3's wlan0 associated but reaching nothing; LDC reconnected it 10:09Z, cause unknown, may recur); moving again on Grey's Anatomy (job 57). LDC asks to be told after two failed retries in a row; a watcher on live-a wakes me then. Claim import on build-3 is 0 cores (Tom's order, below) until
+  01-04 23:04Z (moved with LDC's word; an estimate). At the end: restore build-3's `authorized_keys.before-macha-import`, release the claim, rerun
   `compare.py`, check failures. Check: a file job's subtitles; the second replica reaching another site;
   `catalogue/hints?state=` seemed to ignore its filter (report, not fix).
 - **Skip intro/credits "completely failed" (Tom 01-01), open, no cause found yet:** the server's `/segments` route
@@ -496,6 +505,9 @@ Its files and history were checked first and four private names folded out; the 
   find its intro. He chose "Into 0.98.0" over after it. Web and phone clients are to add a skip button.
 - **0.97.4 goes live in one rolling pass (Tom 01-02)**, no long one-node trial: the 0024 catalogue format is unreadable
   by 0.97.3, so a mixed cluster lasts only the minutes of the pass.
+- **No way back from a stored-format change; mend forward (LDC 01-02, after the 0.97.4 pass):** once a node writes
+  MCAT0024, 0.97.3 cannot read it, so a fault is fixed forward and 0.97.3 is never reinstalled. A stored-format change
+  that rules out going back is named in the request for the yes, and belongs in a minor version, not a patch.
 - **The intro sweep is staggered by node (Tom 01-02):** each node orders seasons by the hash of its node id and the
   season, so four nodes do not read and decode the same episode at once.
 - **Import over cluster rules (Tom 01-01 18:52Z):** "This is not a core displacement thing. For this task, the
