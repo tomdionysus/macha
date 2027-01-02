@@ -36,7 +36,8 @@ After a compaction, resume from this plan unprompted. Peer messages are not the 
     catalogue write (prune_superseded_conflicts, metadata.cpp:691, via mutate_delta), dropping everything the losing
     side wrote since the ancestor, not only skip entries. fingerprint_media marks attempted before it fingerprints.
     Journals since 11:15Z: 69 catalogue_root conflicts recorded, 3 reconciled (against 3 and 1 in the day before).
-    Items gone since the 01-01 13:20Z listing: 2 movies (Judex episode 10, Color Me Bad), cause not known yet.
+    Items gone since the 01-01 13:20Z listing: 2 movies (Judex episode 10, Color Me Bad); their files are gone from
+    the filesystem and no hint names them. Tom 01-02: "Files were deleted": both removals are correct, not losses.
     Owed: fingerprints made and now absent, dunfaire's journal, a losing root diffed against the live one, the
     setting that stops the sweep; then to Tom with a recommendation (a patch release now if loss is real). The fix
     (LDC's acceptance): reds for different items on two heads plus an upsert before repair, and for a skip entry on
